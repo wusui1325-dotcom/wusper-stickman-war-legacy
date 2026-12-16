@@ -23,6 +23,8 @@ export const ASSETS = {
     diffHard: '/assets/ui/diff_hard.png',
     diffInsane: '/assets/ui/diff_insane.png',
     coiBanner: '/assets/ui/coi_banner.png',
+    upgradePoint: '/assets/ui/upgrade_point.png',
+    endlessLoss: '/assets/ui/endless_loss.jpg',
   },
   modes: {
     campaign: '/assets/modes/campaign.png',

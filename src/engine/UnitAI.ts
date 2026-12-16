@@ -134,7 +134,7 @@ export function fireProjectileFromUnit(
 
   let dmg = shooter.damage;
   if (kind === 'spear') {
-    dmg = shooter.damage * (shooter.isUserControlled ? 4.2 : 2.6);
+    dmg = shooter.damage * 2.5;
     if (shooter.madnessTimer > 0) dmg *= 2;
   } else if (kind === 'fire_arrow') {
     dmg *= 1.15;
@@ -168,10 +168,10 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
   const dmgMult =
     (unit.rageTimer > 0 ? 1.25 : 1) *
     (unit.madnessTimer > 0 ? 2.0 : 1) *
-    (unit.state === 'leap' ? 1.85 : 1);
+    (unit.state === 'leap' ? 1.65 : 1);
   const dmg = unit.damage * dmgMult;
 
-  // Healer (Meric)
+  // Healer (Meric) — Official SW:L doubles healing when User Controlled!
   if (unit.type === 'meric') {
     let bestAlly: BattleUnit | null = null;
     let lowestRatio = 0.99;
@@ -187,7 +187,8 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
       }
     }
     if (bestAlly) {
-      const heal = Math.round(35 + bestAlly.maxHp * 0.08);
+      const baseHeal = 35 + bestAlly.maxHp * 0.08;
+      const heal = Math.round(baseHeal * (unit.isUserControlled ? 2.0 : 1.0));
       bestAlly.hp = Math.min(bestAlly.maxHp, bestAlly.hp + heal);
       bestAlly.poisonTimer = 0;
       bestAlly.burnTimer = 0;
@@ -238,10 +239,11 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
     });
     spawnParticles(ctx, blastX, unit.y, 20, 14, 'spark', '#ffad33', 165, 4.5, 0.5);
     let hits = 0;
+    const stunDur = 0.9 * (1 + unit.weaponTier * 0.15);
     for (const u of ctx.units) {
       if (u.team !== unit.team && u.state !== 'dead' && u.state !== 'garrisoned') {
         if (Math.abs(u.x - blastX) <= 115 && hits < 6) {
-          applyDamageToUnit(ctx, unit, u, dmg, { isMagic: true, knockback: 180, stunDuration: 0.9 });
+          applyDamageToUnit(ctx, unit, u, dmg, { isMagic: true, knockback: 185, stunDuration: stunDur });
           hits++;
         }
       }
@@ -385,8 +387,17 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     unit.x = unit.team === 'player' ? ownStatue.x + 30 : ownStatue.x - 30;
   }
 
-  // MINER ECONOMY AI
+  // MINER ECONOMY AI (with authentic danger fleeing when enemies get close!)
   if (unit.type === 'miner') {
+    const closeThreat = findNearestEnemy(ctx, unit, 115);
+    if (closeThreat && Math.abs(unit.x - ownStatue.x) > 85) {
+      const dx = ownStatue.x - unit.x;
+      unit.state = 'move';
+      unit.facing = dx >= 0 ? 1 : -1;
+      unit.x += Math.sign(dx) * effectiveSpeed * 1.15 * dt;
+      return;
+    }
+
     const cap = unit.goldCapacity * (ctx.minerHustleTimer[unit.team] > 0 ? 2 : 1);
     const mineSpeed =
       (unit.team === 'player' ? ctx.playerUpgradesMinerSpeed : ctx.enemyUpgradesMinerSpeed) *
@@ -418,7 +429,6 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
 
     const mine = assignMineToMiner(ctx, unit);
     if (!mine) {
-      // No gold left on map; stand by statue
       const idleX = ownStatue.x + forwardDir * 90;
       const dx = idleX - unit.x;
       if (Math.abs(dx) > 25) {
@@ -535,6 +545,29 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   const enemy = findNearestEnemy(ctx, unit, searchRange);
   const enemyBarricade = findNearestEnemyBarricade(ctx, unit);
 
+  // Authentic Swordwrath AI Leap Attack when closing into melee!
+  if (
+    (unit.type === 'swordwrath' || unit.type === 'elite_swordwrath') &&
+    effectiveCommand === 'attack' &&
+    unit.leapCooldown <= 0 &&
+    unit.state !== 'attack' &&
+    unit.state !== 'leap' &&
+    enemy &&
+    Math.abs(enemy.x - unit.x) >= 105 &&
+    Math.abs(enemy.x - unit.x) <= 205
+  ) {
+    unit.leapCooldown = 6.2;
+    unit.state = 'leap';
+    unit.isBlocking = false;
+    unit.attackAnimProgress = 0;
+    unit.attackDealtHit = false;
+    unit.facing = enemy.x >= unit.x ? 1 : -1;
+    unit.vx = unit.facing * 365;
+    unit.jumpVz = 285;
+    soundEngine.playSwordSlash();
+    return;
+  }
+
   // Spearton Madness auto Spear Throw!
   if (
     unit.madnessTimer > 0 &&
@@ -582,9 +615,17 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   // Currently playing attack animation?
   if (unit.state === 'attack' || unit.state === 'leap') {
     const asMult = (unit.rageTimer > 0 ? 1.85 : 1.0) * (unit.slowTimer > 0 ? 0.65 : 1.0);
-    const animSpeed = stats.role === 'giant' || stats.role === 'boss' ? 1.1 : stats.isRanged ? 1.45 : 2.5;
+    const animSpeed =
+      unit.state === 'leap'
+        ? 1.75
+        : stats.role === 'giant' || stats.role === 'boss'
+        ? 1.1
+        : stats.isRanged
+        ? 1.45
+        : 2.55;
     unit.attackAnimProgress += dt * animSpeed * asMult;
-    if (!unit.attackDealtHit && unit.attackAnimProgress >= 0.48) {
+    const hitPoint = unit.state === 'leap' ? 0.56 : 0.48;
+    if (!unit.attackDealtHit && unit.attackAnimProgress >= hitPoint) {
       unit.attackDealtHit = true;
       executeUnitAttackHit(ctx, unit, enemy, enemyStatue, enemyBarricade);
     }
@@ -614,17 +655,35 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       : enemyStatue.x;
     unit.facing = targetX >= unit.x ? 1 : -1;
 
-    // Spearton raises shield between attacks in Defend or vs archers!
+    // Archidon AI slight back-step kiting when melee enemies press close during reload!
+    if (
+      stats.isRanged &&
+      enemy &&
+      !UNIT_STATS[enemy.type].isRanged &&
+      Math.abs(enemy.x - unit.x) < 135 &&
+      unit.attackTimer > 0.35 &&
+      Math.abs(unit.x - ownStatue.x) > 95
+    ) {
+      unit.state = 'move';
+      unit.x -= forwardDir * effectiveSpeed * 0.72 * dt;
+      return;
+    }
+
+    // Spearton raises shield between attacks; Swordwrath briefly guards if cooling down vs heavy melee
     unit.isBlocking =
-      (unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton') &&
-      unit.attackTimer > 0.25;
+      ((unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton') &&
+        unit.attackTimer > 0.25) ||
+      ((unit.type === 'swordwrath' || unit.type === 'elite_swordwrath') &&
+        unit.attackTimer > 0.35 &&
+        !!enemy &&
+        UNIT_STATS[enemy.type].role === 'heavy');
 
     if (unit.attackTimer <= 0) {
       unit.isBlocking = false;
       unit.state = 'attack';
       unit.attackAnimProgress = 0;
       unit.attackDealtHit = false;
-      unit.attackVariant = Math.random() < 0.5 ? 0 : 1;
+      unit.attackVariant = (unit.attackVariant + 1) % 3;
       const cdMult = (unit.rageTimer > 0 ? 0.52 : 1.0) * (unit.slowTimer > 0 ? 1.45 : 1.0);
       unit.attackTimer = unit.attackCooldown * cdMult;
     }
@@ -633,7 +692,6 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
 
   // Movement: Defend vs Attack
   if (effectiveCommand === 'defend') {
-    // Engage enemy if they came close to defend line!
     const threatClose = enemy && Math.abs(enemy.x - ownStatue.x) < 760;
     if (threatClose && enemy) {
       const dx = enemy.x - unit.x;
@@ -678,6 +736,19 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     if (distToBar > 0 && distToBar < distToGoal) {
       goalX = enemyBarricade.x;
     }
+  }
+
+  // Swordwrath & Minions raise sword block when marching under incoming arrow fire!
+  if (unit.type === 'swordwrath' || unit.type === 'elite_swordwrath' || unit.type === 'minion') {
+    const incomingArrow = ctx.projectiles.some(
+      (p) => p.active && p.team !== unit.team && Math.abs(p.x - unit.x) < 160 && p.z < 95
+    );
+    unit.isBlocking = incomingArrow;
+  } else if (unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton') {
+    const incomingProj = ctx.projectiles.some(
+      (p) => p.active && p.team !== unit.team && Math.abs(p.x - unit.x) < 220 && p.z < 115
+    );
+    unit.isBlocking = incomingProj;
   }
 
   const dx = goalX - unit.x;

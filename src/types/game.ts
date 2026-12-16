@@ -618,4 +618,6 @@ export interface BattleResult {
   remainingBarricadeHp?: number;
   stageId?: string;
   weeklyId?: string;
+  stageTitle?: string;
+  endlessNight?: number;
 }

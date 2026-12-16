@@ -71,7 +71,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     role: 'ranged',
     cost: 300,
     population: 1,
-    trainTime: 10,
+    trainTime: 7,
     baseHp: 70,
     baseDamage: 10,
     attackRange: 560,
@@ -170,9 +170,9 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 0,
     trainTime: 0,
-    baseHp: 65,
-    baseDamage: 9,
-    attackRange: 42,
+    baseHp: 46,
+    baseDamage: 14,
+    attackRange: 44,
     attackCooldown: 0.78,
     moveSpeed: 138,
     sizeScale: 0.78,
@@ -684,8 +684,8 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'minion': {
-      hp = 65 + upgrades.magikillMinions * 18;
-      damage = 9 + upgrades.magikillMinions * 2.5;
+      hp = 46 + upgrades.magikillMinions * 12;
+      damage = 14 + upgrades.magikillMinions * 2;
       break;
     }
     default:

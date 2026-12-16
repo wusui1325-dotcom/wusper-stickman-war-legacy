@@ -130,6 +130,7 @@ export class GameEngine {
     isAimingBow: false,
   };
   public bowCharge = 0;
+  private ucHealTimer = 5.0;
 
   // Buffs & Timers
   public minerHustleTimer: Record<Team, number> = { player: 0, enemy: 0 };
@@ -470,6 +471,28 @@ export class GameEngine {
       remaining: time,
       cost: eff.cost,
     });
+    return true;
+  }
+
+  public cancelQueuedUnit(team: Team, type: OrderUnitType): boolean {
+    if (this.finished) return false;
+    const queue = team === 'player' ? this.playerQueue : this.enemyQueue;
+    // Cancel the most recently queued item of this type (or active one if only one)
+    let idx = -1;
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].type === type) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) return false;
+    const [removed] = queue.splice(idx, 1);
+    if (team === 'player') {
+      this.playerGold += removed.cost;
+      soundEngine.playClick();
+    } else {
+      this.enemyGold += removed.cost;
+    }
     return true;
   }
 
@@ -918,10 +941,34 @@ export class GameEngine {
     // Particles & Floating Texts
     this.updateParticlesAndTexts(clampedDt);
 
-    // Camera follow controlled unit or smooth pan
+    // Official SW:L Shared User Control Passive Heal (+10 HP every 5s, cooldown tied to player!)
+    if (this.ucHealTimer > 0) this.ucHealTimer = Math.max(0, this.ucHealTimer - clampedDt);
+    if (controlled && controlled.hp > 0 && controlled.hp < controlled.maxHp && this.ucHealTimer <= 0) {
+      this.ucHealTimer = 5.0;
+      const heal = Math.min(10, controlled.maxHp - controlled.hp);
+      controlled.hp += heal;
+      spawnParticles(ctx, controlled.x, controlled.y, 28, 4, 'circle', '#66ff9e', 55, 3.5, 0.45);
+      addFloatingText(ctx, controlled.x, controlled.y, 54 * controlled.sizeScale, `+${heal}`, '#66ff9e', 0.9, 0.75);
+    }
+
+    // Camera follow controlled unit (or track airborne Archidon arrow while holding Block/Track!)
     if (controlled && !this.manualCameraControl) {
-      const desired = controlled.x - this.viewportWidth * 0.42;
-      this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, desired));
+      const isArch =
+        controlled.type === 'archidon' ||
+        controlled.type === 'golden_archidon' ||
+        controlled.type === 'elite_archidon';
+      const trackedArrow =
+        isArch && this.manualInput.block
+          ? this.projectiles.find((p) => p.active && p.team === 'player' && p.userControlled)
+          : null;
+      if (trackedArrow) {
+        const desired = trackedArrow.x - this.viewportWidth * 0.46;
+        this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, desired));
+      } else {
+        const anchorFrac = isArch ? (controlled.facing >= 0 ? 0.24 : 0.76) : 0.42;
+        const desired = controlled.x - this.viewportWidth * anchorFrac;
+        this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, desired));
+      }
     }
     this.cameraX += (this.targetCameraX - this.cameraX) * Math.min(1, clampedDt * 8);
 
@@ -1280,14 +1327,15 @@ export class GameEngine {
     const enemyStatue = this.enemyStatue;
     const enemyBarricade = findNearestEnemyBarricade(ctx, u);
 
-    // Classic Swordwrath & Savage skin UC speed bonus!
+    // Official SW:L Skin UC movement bonuses: Classic Swordwrath, Leaf (non-Giant), Savage!
     const ucSpeedBoost =
       (u.skin === 'classic' && u.type === 'swordwrath' ? 1.2 : 1.0) *
+      (u.skin === 'leaf' && u.type !== 'giant' ? 1.2 : 1.0) *
       (u.skin === 'savage' ? 1.25 : 1.0) *
       (u.rageTimer > 0 ? 1.55 : 1.0) *
       (u.slowTimer > 0 ? 0.55 : 1.0);
 
-    // Block stance (Shift / Block button)
+    // Block stance (Shift / Block button) — Swordwrath retains 100% speed, Spearton slows to 55%!
     const canBlock =
       u.type === 'swordwrath' ||
       u.type === 'elite_swordwrath' ||
@@ -1330,11 +1378,17 @@ export class GameEngine {
         (u.skin === 'classic' && u.type === 'swordwrath' ? 1.25 : 1.0) *
         (u.skin === 'savage' ? 1.28 : 1.0) *
         (u.rageTimer > 0 ? 1.85 : 1.0);
-      const animSpeed = stats.role === 'giant' || stats.role === 'boss' ? 1.2 : 2.8;
+      const animSpeed =
+        u.state === 'leap'
+          ? 1.75
+          : stats.role === 'giant' || stats.role === 'boss'
+          ? 1.2
+          : 2.85;
       u.attackAnimProgress += dt * animSpeed * asBoost;
-      if (!u.attackDealtHit && u.attackAnimProgress >= 0.44) {
+      const hitAt = u.state === 'leap' ? 0.56 : 0.44;
+      if (!u.attackDealtHit && u.attackAnimProgress >= hitAt) {
         u.attackDealtHit = true;
-        const target = findNearestEnemy(ctx, u, u.attackRange + 55);
+        const target = findNearestEnemy(ctx, u, u.attackRange + (u.state === 'leap' ? 75 : 55));
         executeUnitAttackHit(ctx, u, target, enemyStatue, enemyBarricade);
       }
       if (u.attackAnimProgress >= 1) {
@@ -1351,7 +1405,7 @@ export class GameEngine {
         this.bowCharge = Math.min(1, this.bowCharge + dt * 1.45);
       } else if (this.bowCharge > 0.15 && u.attackTimer <= 0) {
         const dx = inp.aimWorldX - u.x;
-        const dyScreen = 500 - inp.aimWorldY; // elevation above ground
+        const dyScreen = 500 - inp.aimWorldY;
         const angle = Math.atan2(Math.max(40, dyScreen * 0.75), Math.abs(dx) < 30 ? u.facing * 200 : dx);
         const kind = u.weaponTier >= 3 || u.type === 'golden_archidon' ? 'fire_arrow' : 'arrow';
         fireProjectileFromUnit(ctx, u, inp.aimWorldX, u.y, kind, angle, 0.75 + this.bowCharge * 0.45);
@@ -1366,7 +1420,6 @@ export class GameEngine {
     // Primary Attack / Manual Mining
     if (inp.attack && u.attackTimer <= 0) {
       if (u.type === 'miner') {
-        // Mine nearby gold vein rapidly!
         const nearMine = this.mines.find((m) => (m.infinite || m.gold > 0) && Math.abs(m.x - u.x) < 75);
         if (nearMine) {
           u.state = 'mine';
@@ -1380,7 +1433,7 @@ export class GameEngine {
             spawnParticles(ctx, nearMine.x, nearMine.y, 18, 5, 'gold', '#ffe14d', 95, 3.5, 0.45);
             addFloatingText(ctx, u.x, u.y, 44, `${u.goldCarried}/${cap}`, '#ffd84d', 0.85, 0.55);
           }
-          u.attackTimer = 0.42;
+          u.attackTimer = 0.36;
           return;
         }
       }
@@ -1388,23 +1441,26 @@ export class GameEngine {
       u.state = 'attack';
       u.attackAnimProgress = 0;
       u.attackDealtHit = false;
-      u.attackVariant = (u.attackVariant + 1) % 2;
-      const cdMult = (u.rageTimer > 0 ? 0.52 : 1.0) * (u.skin === 'savage' ? 0.8 : 1.0);
-      u.attackTimer = u.attackCooldown * cdMult * 0.88;
+      u.attackVariant = (u.attackVariant + 1) % 3;
+      const cdMult =
+        (u.rageTimer > 0 ? 0.52 : 1.0) *
+        (u.skin === 'savage' ? 0.8 : 1.0) *
+        (u.skin === 'classic' && u.type === 'swordwrath' ? 0.84 : 1.0);
+      u.attackTimer = u.attackCooldown * cdMult * 0.86;
       return;
     }
 
     // Special Abilities (`F` / Special button)
     if (inp.special) {
       inp.special = false;
-      // Swordwrath LEAP SLASH!
+      // Swordwrath LEAP SLASH (exact 5s cooldown, high overhead jump arc!)
       if ((u.type === 'swordwrath' || u.type === 'elite_swordwrath') && u.leapCooldown <= 0) {
         u.leapCooldown = 5.0;
         u.state = 'leap';
         u.attackAnimProgress = 0;
         u.attackDealtHit = false;
-        u.vx = u.facing * 360;
-        u.jumpVz = 270;
+        u.vx = u.facing * 395;
+        u.jumpVz = 310;
         soundEngine.playSwordSlash();
         return;
       }
@@ -1416,12 +1472,20 @@ export class GameEngine {
         fireProjectileFromUnit(ctx, u, tx, u.y, 'spear');
         return;
       }
-      // Magikill MANUAL SUMMON MINION!
+      // Magikill MANUAL SUMMON MINION (respects official 2..5 cap per Magikill!)
       if (u.type === 'magikill' && u.summonCooldown <= 0) {
-        u.summonCooldown = 5.0;
-        this.spawnUnit('minion', 'player', u.x + u.facing * 32, u.y, { skin: u.skin, summonerId: u.id });
-        spawnParticles(ctx, u.x + u.facing * 32, u.y, 18, 10, 'smoke', '#9f6bff', 90, 5, 0.5);
-        soundEngine.playSpellCast();
+        const activeMinions = this.units.filter(
+          (m) => m.team === 'player' && m.type === 'minion' && m.summonerId === u.id && m.state !== 'dead'
+        ).length;
+        const maxCap = ctx.maxMinionsPerMagikill.player;
+        if (activeMinions < maxCap) {
+          u.summonCooldown = 5.0;
+          this.spawnUnit('minion', 'player', u.x + u.facing * 32, u.y, { skin: u.skin, summonerId: u.id });
+          spawnParticles(ctx, u.x + u.facing * 32, u.y, 18, 10, 'smoke', '#9f6bff', 90, 5, 0.5);
+          soundEngine.playSpellCast();
+        } else {
+          addFloatingText(ctx, u.x, u.y, 58, `MAX MINIONS (${maxCap})`, '#d8b3ff', 0.9, 0.75);
+        }
         return;
       }
       // Giant / Griffon EARTHQUAKE STOMP (unlocked on any non-classic skin for Giants, always for Griffon/Stone Giant!)
@@ -1435,7 +1499,7 @@ export class GameEngine {
       }
     }
 
-    // Spearton HEADBUTT (`G` key / Headbutt button)!
+    // Spearton HEADBUTT (`G` key / Headbutt button — deals damage & knocks enemy down with stun!)
     if (
       inp.headbutt &&
       (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') &&
@@ -1443,11 +1507,16 @@ export class GameEngine {
     ) {
       inp.headbutt = false;
       u.headbuttCooldown = 4.0;
-      const target = findNearestEnemy(ctx, u, 85);
+      u.vx = u.facing * 235;
+      u.state = 'attack';
+      u.attackAnimProgress = 0.2;
+      u.attackDealtHit = true;
+      soundEngine.playHeadbutt();
+      const target = findNearestEnemy(ctx, u, 95);
       if (target) {
-        soundEngine.playHeadbutt();
-        applyDamageToUnit(ctx, u, target, u.damage * 1.1, { knockback: 185, stunDuration: 1.4 });
-        addFloatingText(ctx, target.x, target.y, 52, 'HEADBUTT!', '#ffaa33', 1.0, 0.8);
+        applyDamageToUnit(ctx, u, target, u.damage * 1.15, { knockback: 220, stunDuration: 1.5 });
+        spawnParticles(ctx, target.x, target.y, 44, 8, 'spark', '#ffe052', 130, 3.8, 0.45);
+        addFloatingText(ctx, target.x, target.y, 56, 'HEADBUTT!', '#ffaa33', 1.1, 0.85);
       }
     }
   }

@@ -5,7 +5,7 @@ import { t, UI_TEXT } from '../data/i18n';
 import { ASSETS } from '../assets/AssetLoader';
 import { GameEngine, MAX_POPULATION, WORLD_WIDTH } from '../engine/GameEngine';
 
-// Authentic crisp black SVG silhouettes for the 6 golden circular unit train buttons (matching hud_3.png & ref_fb1.jpg!)
+// Authentic crisp black SVG silhouettes for the 6 golden circular unit train buttons (matching Battle_to_death.png & Lavish_Attacking_SWL.png!)
 function unitSilhouetteSvg(u: OrderUnitType, useClubmen: boolean): string {
   if (u === 'miner') {
     return `<svg viewBox="0 0 48 48" class="unit-sil-svg"><path d="M12 16 C18 9 30 9 36 16 L32 20 C27 15 21 15 16 20 Z" fill="#111"/><rect x="21.5" y="14" width="5" height="26" rx="2.5" transform="rotate(-40 24 24)" fill="#111"/></svg>`;
@@ -25,13 +25,32 @@ function unitSilhouetteSvg(u: OrderUnitType, useClubmen: boolean): string {
   if (u === 'magikill') {
     return `<svg viewBox="0 0 48 48" class="unit-sil-svg"><path d="M22 7 L34 33 C37 34 39 36 37 37 C28 39 17 39 10 36 C8 35 11 33 14 32 Z" fill="#111"/></svg>`;
   }
-  // Giant Skull silhouette!
+  // Giant Skull silhouette (Battle_to_death.png!)
   return `<svg viewBox="0 0 48 48" class="unit-sil-svg"><path d="M24 7 C14 7 10 14 10 22 C10 27 13 30 16 32 L16 38 L32 38 L32 32 C35 30 38 27 38 22 C38 14 34 7 24 7 Z M18 24 A3.5 3.5 0 1 1 18 17 A3.5 3.5 0 1 1 18 24 Z M30 24 A3.5 3.5 0 1 1 30 17 A3.5 3.5 0 1 1 30 24 Z M22 29 L24 25 L26 29 Z" fill="#111" fill-rule="evenodd"/></svg>`;
+}
+
+// Authentic pure-black vector icons for User Control circular buttons (exact Battle_to_death.png & Lavish_Attacking_SWL.png!)
+function ucSpecialSvg(unitType: string): string {
+  if (unitType === 'swordwrath' || unitType === 'elite_swordwrath') {
+    // Swordwrath Leap Slam arc + blade
+    return `<svg viewBox="0 0 44 44" width="30" height="30"><path d="M7,32 Q20,6 36,16" fill="none" stroke="#111" stroke-width="3.2" stroke-linecap="round"/><path d="M27,9 L38,16 L28,23" fill="none" stroke="#111" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12,36 L34,14" stroke="#111" stroke-width="3.8" stroke-linecap="round"/></svg>`;
+  }
+  if (unitType === 'spearton' || unitType === 'golden_spearton' || unitType === 'elite_spearton') {
+    // Spearton Spear Throw diagonal lance + speed streaks
+    return `<svg viewBox="0 0 44 44" width="30" height="30"><line x1="8" y1="36" x2="32" y2="12" stroke="#111" stroke-width="3.4" stroke-linecap="round"/><polygon points="37,7 24,11 33,20" fill="#111"/><line x1="7" y1="26" x2="15" y2="18" stroke="#111" stroke-width="2.2" stroke-linecap="round"/><line x1="18" y1="37" x2="26" y2="29" stroke="#111" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+  }
+  if (unitType === 'magikill') {
+    // Magikill Summon Minion skull/rune burst
+    return `<svg viewBox="0 0 44 44" width="30" height="30"><path d="M22,6 L25,16 L35,14 L27,22 L35,30 L25,28 L22,38 L19,28 L9,30 L17,22 L9,14 L19,16 Z" fill="#111"/></svg>`;
+  }
+  // Giant / Griffon Earthquake Stomp shockwave
+  return `<svg viewBox="0 0 44 44" width="30" height="30"><path d="M17,8 L27,8 L29,26 L15,26 Z" fill="#111"/><path d="M6,32 Q14,25 22,32 Q30,25 38,32" fill="none" stroke="#111" stroke-width="3.4" stroke-linecap="round"/><path d="M10,38 L34,38" stroke="#111" stroke-width="3" stroke-linecap="round"/></svg>`;
 }
 
 export class BattleHUDController {
   private container: HTMLElement;
   private spellDrawerOpen = false;
+  private spellDrawerTab: 'order' | 'chaos' = 'order';
   private minimapCanvas: HTMLCanvasElement | null = null;
   private goldEl: HTMLElement | null = null;
   private popEl: HTMLElement | null = null;
@@ -66,13 +85,16 @@ export class BattleHUDController {
           ? t(UNIT_STATS.clubman.name, lang)
           : t(UNIT_STATS[u].name, lang);
       return `
-        <button class="swl-unit-circle" data-train-unit="${u}" id="btn-train-${u}" title="${titleName} (${idx + 1})">
-          <div class="swl-unit-progress" id="fill-train-${u}"></div>
-          <span class="swl-hotkey-tag">${idx + 1}</span>
-          ${unitSilhouetteSvg(u, Boolean(engine.config.useClubmen))}
-          <span class="swl-unit-cost" id="cost-train-${u}">${cost}</span>
-          <span class="swl-unit-queue" id="badge-train-${u}" style="display:none;">0</span>
-        </button>
+        <div class="swl-unit-slot">
+          <button class="swl-unit-circle" data-train-unit="${u}" id="btn-train-${u}" title="${titleName} (${idx + 1})">
+            <div class="swl-unit-progress" id="fill-train-${u}"></div>
+            <span class="swl-hotkey-tag">${idx + 1}</span>
+            ${unitSilhouetteSvg(u, Boolean(engine.config.useClubmen))}
+            <span class="swl-unit-cost" id="cost-train-${u}">${cost}</span>
+            <span class="swl-unit-queue-num" id="badge-train-${u}" style="display:none;">0</span>
+          </button>
+          <button class="swl-unit-cancel" data-cancel-unit="${u}" id="cancel-train-${u}" style="display:none;" title="${lang === 'zh-TW' ? '取消訓練並退還金幣' : 'Cancel queued unit (refund)'}">✕</button>
+        </div>
       `;
     }).join('');
 
@@ -98,17 +120,17 @@ export class BattleHUDController {
           </div>
         </div>
 
-        <!-- GOLDEN CIRCULAR LIGHTNING SPELL BUTTON UNDER MINER (exact hud_3.png position!) -->
+        <!-- GOLDEN CIRCULAR LIGHTNING SPELL BUTTON UNDER MINER (exact Battle_to_death.png position!) -->
         <button class="swl-spell-bolt-btn hud-interactive" id="btn-spell-drawer" title="${t(UI_TEXT.spells, lang)}">
           <svg viewBox="0 0 48 48" width="32" height="32">
             <polygon points="28,4 12,26 23,26 19,44 36,21 25,21" fill="#111"/>
           </svg>
         </button>
 
-        <!-- ICONIC TOP-RIGHT QUARTER-CIRCLE WOODEN COMMAND WHEEL (exact hud_3.png & ref_ss5.png!) -->
+        <!-- ICONIC TOP-RIGHT QUARTER-CIRCLE WOODEN COMMAND WHEEL (exact Battle_to_death.png & Lavish_Attacking_SWL.png!) -->
         <div class="swl-cmd-wheel-wrap">
           <div class="swl-cmd-wheel hud-interactive">
-            <!-- Exit User Control red-slashed star tab (anchored cleanly outside curved rim!) -->
+            <!-- Exit User Control dark slate-blue collar tab with Red-Slashed Yellow Star (exact Battle_to_death.png!) -->
             <button class="swl-uc-exit-tab hud-interactive" id="btn-uc-exit-wheel" style="display:none;" title="${t(UI_TEXT.exitControl, lang)} (Esc)">
               <svg viewBox="0 0 44 44" width="34" height="34">
                 <polygon points="22,4 27,16 40,17 30,26 33,39 22,32 11,39 14,26 4,17 17,16" fill="#ffe124" stroke="#805000" stroke-width="1.5"/>
@@ -120,8 +142,8 @@ export class BattleHUDController {
             <!-- Corner Pause Button -->
             <button class="swl-wheel-pause" id="btn-pause" title="${t(UI_TEXT.paused, lang)} (Esc)">
               <svg viewBox="0 0 24 24" width="20" height="20">
-                <rect x="5" y="4" width="4.5" height="16" rx="1.2" fill="#2b1a06"/>
-                <rect x="14.5" y="4" width="4.5" height="16" rx="1.2" fill="#2b1a06"/>
+                <rect x="5" y="4" width="4.5" height="16" rx="1.2" fill="#d9a84c"/>
+                <rect x="14.5" y="4" width="4.5" height="16" rx="1.2" fill="#d9a84c"/>
               </svg>
             </button>
 
@@ -155,10 +177,10 @@ export class BattleHUDController {
 
         <div class="hud-banner-stack" id="hud-banners"></div>
 
-        <!-- OFFICIAL WOODEN SPELL DRAWER -->
+        <!-- OFFICIAL ORDER / CHAOS WOODEN SPELL DRAWER -->
         <div class="swl-wood-modal spell-drawer hud-interactive" id="hud-spell-drawer" style="display:none;"></div>
 
-        <!-- MOBILE & DESKTOP USER CONTROL OVERLAY (Bottom-Left Virtual Joystick + Bottom-Right Circular Action Buttons!) -->
+        <!-- MOBILE & DESKTOP USER CONTROL OVERLAY (Bottom-Left Virtual Joystick + Bottom-Right Official Black-Outline Action Circles!) -->
         <div class="swl-uc-layer" id="hud-uc-layer"></div>
 
         <!-- COMPACT MINIMAP STRIP (Bottom-Center, unobtrusive on mobile!) -->
@@ -181,13 +203,23 @@ export class BattleHUDController {
     this.lastUcKey = '';
     this.spellDrawerOpen = false;
 
-    // Bind Train buttons (pointerdown feels instantaneous on mobile touch!)
+    // Bind Train buttons
     this.container.querySelectorAll<HTMLButtonElement>('[data-train-unit]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         btn.blur();
         const u = btn.dataset.trainUnit as OrderUnitType;
         engine.queueUnit('player', u);
+      });
+    });
+
+    // Bind Red X Cancel Queue buttons (exact Battle_to_death.png feature!)
+    this.container.querySelectorAll<HTMLButtonElement>('[data-cancel-unit]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        btn.blur();
+        const u = btn.dataset.cancelUnit as OrderUnitType;
+        engine.cancelQueuedUnit('player', u);
       });
     });
 
@@ -259,13 +291,15 @@ export class BattleHUDController {
   ): void {
     if (!this.spellDrawerEl) return;
     const lang = save.language;
-    const items = SPELL_LIST.map((id) => {
-      const sp = SPELLS[id];
-      const inv = save.spellInventory[id] || 0;
-      const cd = Math.ceil(engine.spellCooldowns[id] || 0);
-      const affordable = inv > 0 || save.gems >= sp.cost;
-      const orbUrl = ASSETS.spells[id];
-      return `
+    const filtered = SPELL_LIST.filter((id) => SPELLS[id].category === this.spellDrawerTab);
+    const items = filtered
+      .map((id) => {
+        const sp = SPELLS[id];
+        const inv = save.spellInventory[id] || 0;
+        const cd = Math.ceil(engine.spellCooldowns[id] || 0);
+        const affordable = inv > 0 || save.gems >= sp.cost;
+        const orbUrl = ASSETS.spells[id];
+        return `
         <button class="swl-spell-orb-card ${sp.category}" data-cast-spell="${id}" ${affordable && cd <= 0 ? '' : 'disabled'}>
           <div class="swl-orb-img-wrap">
             <img src="${orbUrl}" alt="${t(sp.name, lang)}" class="swl-orb-img" />
@@ -277,18 +311,35 @@ export class BattleHUDController {
           </span>
         </button>
       `;
-    }).join('');
+      })
+      .join('');
 
+    const isOrder = this.spellDrawerTab === 'order';
     this.spellDrawerEl.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <strong style="font-family:var(--font-display); color:#ffe552; font-size:18px; text-shadow:0 2px 3px #000;">${t(UI_TEXT.spells, lang)}</strong>
-          <span class="swl-gem-badge"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ${save.gems}</span>
+      <div class="swl-drawer-head">
+        <div class="swl-drawer-tabs">
+          <button class="swl-drawer-tab order ${isOrder ? 'active' : ''}" data-spell-tab="order">
+            ${lang === 'zh-TW' ? '秩序法術' : 'ORDER'}
+          </button>
+          <button class="swl-drawer-tab chaos ${!isOrder ? 'active' : ''}" data-spell-tab="chaos">
+            ${lang === 'zh-TW' ? '混沌法術' : 'CHAOS'}
+          </button>
         </div>
-        <button class="swl-red-x-btn" id="btn-close-spells">✕</button>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span class="swl-gem-badge"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ${save.gems}</span>
+          <button class="swl-red-x-btn" id="btn-close-spells">✕</button>
+        </div>
       </div>
-      <div class="spell-mini-grid">${items}</div>
+      <div class="spell-mini-grid ${isOrder ? 'order-cloth-bg' : 'chaos-cloth-bg'}">${items}</div>
     `;
+
+    this.spellDrawerEl.querySelectorAll<HTMLButtonElement>('[data-spell-tab]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.spellDrawerTab = btn.dataset.spellTab as 'order' | 'chaos';
+        this.renderSpellDrawer(engine, save, onCastSpell);
+      });
+    });
 
     document.getElementById('btn-close-spells')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -336,7 +387,7 @@ export class BattleHUDController {
       document.getElementById(`cmd-${cmd}`)?.classList.toggle('active', engine.playerCommand === cmd);
     });
 
-    // Golden Circular Unit Buttons radial training progress & affordability
+    // Golden Circular Unit Buttons radial training progress, centered white queue count & red X cancel button!
     for (const u of ORDER_UNIT_LIST) {
       const btn = document.getElementById(`btn-train-${u}`) as HTMLButtonElement | null;
       if (!btn) continue;
@@ -353,13 +404,17 @@ export class BattleHUDController {
         badge.style.display = queuedCount > 0 ? 'flex' : 'none';
         badge.textContent = String(queuedCount);
       }
+      const cancelBtn = document.getElementById(`cancel-train-${u}`);
+      if (cancelBtn) {
+        cancelBtn.style.display = queuedCount > 0 ? 'flex' : 'none';
+      }
 
       const fill = document.getElementById(`fill-train-${u}`);
       if (fill) {
         const active = engine.playerQueue[0];
         if (active && active.type === u) {
           const deg = Math.max(0, Math.min(360, (1 - active.remaining / active.totalTime) * 360));
-          fill.style.background = `conic-gradient(rgba(18,12,4,0.48) ${360 - deg}deg, transparent 0deg)`;
+          fill.style.background = `conic-gradient(rgba(18,12,4,0.56) ${360 - deg}deg, transparent 0deg)`;
           fill.style.opacity = '1';
         } else {
           fill.style.opacity = '0';
@@ -375,11 +430,59 @@ export class BattleHUDController {
       if (this.bannersEl.innerHTML !== html) this.bannersEl.innerHTML = html;
     }
 
-    // Mobile/Desktop User Control Joystick & Action Buttons!
+    // Mobile/Desktop User Control Joystick, Official Action Circles & Live Cooldown Sweeps!
     this.syncUserControlOverlay(engine, lang);
+    this.syncUserControlCooldowns(engine);
 
     // Minimap
     this.drawMinimap(engine);
+  }
+
+  private syncUserControlCooldowns(engine: GameEngine): void {
+    const u = engine.getControlledUnit();
+    if (!u) return;
+
+    const spcCdEl = document.getElementById('uc-cd-spc');
+    const spcBtn = document.getElementById('uc-spc');
+    if (spcCdEl && spcBtn) {
+      let rem = 0;
+      let max = 1;
+      if (u.type === 'swordwrath' || u.type === 'elite_swordwrath') {
+        rem = u.leapCooldown;
+        max = 5.0;
+      } else if (u.type === 'magikill') {
+        rem = u.summonCooldown;
+        max = 5.0;
+      } else if (u.type === 'griffon' || u.type === 'stone_giant' || (u.type === 'giant' && u.skin !== 'classic')) {
+        rem = u.earthquakeCooldown;
+        max = 7.0;
+      }
+      if (rem > 0.05) {
+        const pct = Math.min(1, rem / max);
+        spcCdEl.style.display = 'flex';
+        spcCdEl.style.background = `conic-gradient(rgba(12,10,8,0.68) ${pct * 360}deg, transparent 0deg)`;
+        spcCdEl.textContent = String(Math.ceil(rem));
+        spcBtn.classList.add('on-cd');
+      } else {
+        spcCdEl.style.display = 'none';
+        spcBtn.classList.remove('on-cd');
+      }
+    }
+
+    const hbCdEl = document.getElementById('uc-cd-hb');
+    const hbBtn = document.getElementById('uc-hb');
+    if (hbCdEl && hbBtn) {
+      if (u.headbuttCooldown > 0.05) {
+        const pct = Math.min(1, u.headbuttCooldown / 4.0);
+        hbCdEl.style.display = 'flex';
+        hbCdEl.style.background = `conic-gradient(rgba(12,10,8,0.68) ${pct * 360}deg, transparent 0deg)`;
+        hbCdEl.textContent = String(Math.ceil(u.headbuttCooldown));
+        hbBtn.classList.add('on-cd');
+      } else {
+        hbCdEl.style.display = 'none';
+        hbBtn.classList.remove('on-cd');
+      }
+    }
   }
 
   private syncUserControlOverlay(engine: GameEngine, lang: 'zh-TW' | 'en'): void {
@@ -411,17 +514,18 @@ export class BattleHUDController {
       u.type === 'elite_spearton';
     const specialInfo =
       u.type === 'swordwrath' || u.type === 'elite_swordwrath'
-        ? { label: lang === 'zh-TW' ? '跳斬' : 'LEAP', icon: '⚡' }
+        ? { label: lang === 'zh-TW' ? '跳斬' : 'LEAP' }
         : (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') && u.hasSpear
-        ? { label: lang === 'zh-TW' ? '擲矛' : 'THROW', icon: '↗' }
+        ? { label: lang === 'zh-TW' ? '擲矛' : 'THROW' }
         : u.type === 'magikill'
-        ? { label: lang === 'zh-TW' ? '召喚' : 'SUMMON', icon: '✦' }
+        ? { label: lang === 'zh-TW' ? '召喚' : 'SUMMON' }
         : u.type === 'griffon' || u.type === 'stone_giant' || (u.type === 'giant' && u.skin !== 'classic')
-        ? { label: lang === 'zh-TW' ? '震地' : 'STOMP', icon: '💥' }
+        ? { label: lang === 'zh-TW' ? '震地' : 'STOMP' }
         : null;
     const hasHeadbutt = u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton';
 
-    // Exact ref_ss5.png Mobile Controls: Bottom-Left 3D Virtual Joystick + Bottom-Right Circular Glass Action Buttons!
+    // Exact Battle_to_death.png & Lavish_Attacking_SWL.png Mobile Controls:
+    // Bottom-Left Translucent Joystick + Bottom-Right Transparent Thin-Black-Outline Circles with Pure Black Vector Icons!
     this.ucLayerEl.innerHTML = `
       <div class="swl-joystick-base hud-interactive" id="swl-joystick-base">
         <div class="swl-joystick-knob" id="swl-joystick-knob"></div>
@@ -432,36 +536,66 @@ export class BattleHUDController {
           ${
             hasBlock
               ? `<button class="swl-act-circle swl-act-sm" id="uc-blk" title="${lang === 'zh-TW' ? '格擋' : 'Block'} (Shift)">
-                   <svg viewBox="0 0 40 40" width="26" height="26"><path d="M10,8 L30,8 L30,20 C30,28 20,34 20,34 C20,34 10,28 10,20 Z" fill="none" stroke="#111" stroke-width="3.2"/><path d="M20,8 L30,8 L30,20 C30,28 20,34 20,34 Z" fill="#111"/></svg>
+                   <!-- Exact Battle_to_death.png black shield with top-right deflection spark! -->
+                   <svg viewBox="0 0 48 48" width="32" height="32">
+                     <path d="M12,11 L32,11 L32,24 C32,33 22,39 22,39 C22,39 12,33 12,24 Z" fill="none" stroke="#111" stroke-width="3.4"/>
+                     <path d="M22,11 L32,11 L32,24 C32,33 22,39 22,39 Z" fill="#111"/>
+                     <path d="M35,8 L32,14 M41,13 L35,16 M39,20 L34,19" stroke="#111" stroke-width="2.6" stroke-linecap="round"/>
+                   </svg>
                    <span class="swl-act-lbl">${lang === 'zh-TW' ? '格擋' : 'BLK'}</span>
+                 </button>`
+              : ''
+          }
+          ${
+            isArchidon
+              ? `<button class="swl-act-circle swl-act-sm" id="uc-track" title="${lang === 'zh-TW' ? '按住追蹤箭矢視角' : 'Hold to Follow Arrow Camera'} (Shift)">
+                   <svg viewBox="0 0 44 44" width="28" height="28">
+                     <circle cx="22" cy="22" r="13" fill="none" stroke="#111" stroke-width="3"/>
+                     <circle cx="22" cy="22" r="4" fill="#111"/>
+                     <line x1="22" y1="4" x2="22" y2="12" stroke="#111" stroke-width="3" stroke-linecap="round"/>
+                     <line x1="22" y1="32" x2="22" y2="40" stroke="#111" stroke-width="3" stroke-linecap="round"/>
+                     <line x1="4" y1="22" x2="12" y2="22" stroke="#111" stroke-width="3" stroke-linecap="round"/>
+                     <line x1="32" y1="22" x2="40" y2="22" stroke="#111" stroke-width="3" stroke-linecap="round"/>
+                   </svg>
+                   <span class="swl-act-lbl">${lang === 'zh-TW' ? '追箭' : 'TRACK'}</span>
                  </button>`
               : ''
           }
           ${
             specialInfo
               ? `<button class="swl-act-circle swl-act-sm" id="uc-spc" title="${specialInfo.label} (F)">
-                   <span style="font-size:20px; font-weight:900; color:#111; line-height:1;">${specialInfo.icon}</span>
+                   ${ucSpecialSvg(u.type)}
                    <span class="swl-act-lbl">${specialInfo.label}</span>
+                   <div class="swl-act-cd" id="uc-cd-spc" style="display:none;"></div>
                  </button>`
               : ''
           }
           ${
             hasHeadbutt
-              ? `<button class="swl-act-circle swl-act-sm" id="uc-hb" title="${lang === 'zh-TW' ? '頭錘' : 'Headbutt'} (G)">
-                   <svg viewBox="0 0 40 40" width="24" height="24"><circle cx="20" cy="20" r="10" fill="#111"/><path d="M8,12 L13,16 M32,12 L27,16 M20,4 L20,9" stroke="#111" stroke-width="3" stroke-linecap="round"/></svg>
+              ? `<button class="swl-act-circle swl-act-sm" id="uc-hb" title="${lang === 'zh-TW' ? '頭錘暈眩' : 'Headbutt Stun'} (G)">
+                   <svg viewBox="0 0 44 44" width="28" height="28">
+                     <path d="M13,26 C13,16 19,12 26,14 C31,15 34,20 33,27 L27,25 L26,20 L22,20 L21,26 L13,26 Z" fill="#111"/>
+                     <path d="M35,14 L41,11 M37,20 L43,20 M35,26 L41,29" stroke="#111" stroke-width="2.6" stroke-linecap="round"/>
+                   </svg>
                    <span class="swl-act-lbl">${lang === 'zh-TW' ? '頭錘' : 'BASH'}</span>
+                   <div class="swl-act-cd" id="uc-cd-hb" style="display:none;"></div>
                  </button>`
               : ''
           }
         </div>
 
-        <!-- Primary Large Action Circle (exact starburst icon from ref_ss5.png!) -->
+        <!-- Primary Large Action Circle (exact starburst / miner-ore-pick / bow icon from Battle_to_death.png & Lavish_Attacking_SWL.png!) -->
         <button class="swl-act-circle swl-act-main" id="uc-atk" title="${isArchidon ? (lang === 'zh-TW' ? '長按拖曳瞄準' : 'Hold & Drag Aim') : (lang === 'zh-TW' ? '攻擊' : 'Attack')} (Space)">
           ${
             isArchidon
               ? `<svg viewBox="0 0 48 48" width="44" height="44"><path d="M15,9 C31,13 33,33 15,39" fill="none" stroke="#111" stroke-width="3.6" stroke-linecap="round"/><line x1="15" y1="9" x2="15" y2="39" stroke="#111" stroke-width="2"/><line x1="9" y1="24" x2="39" y2="24" stroke="#111" stroke-width="3"/><polygon points="35,19 43,24 35,29" fill="#111"/></svg>`
               : u.type === 'miner'
-              ? `<svg viewBox="0 0 48 48" width="42" height="42"><path d="M11,16 C18,8 30,8 37,16 L33,20 C27,15 21,15 15,20 Z" fill="#111"/><rect x="21.5" y="14" width="5" height="27" rx="2.5" transform="rotate(-40 24 24)" fill="#111"/></svg>`
+              ? `<!-- Exact Lavish_Attacking_SWL.png pickaxe striking gold rock pile! -->
+                 <svg viewBox="0 0 52 52" width="46" height="46">
+                   <path d="M12,18 C19,10 31,10 38,18 L34,22 C28,16 21,16 15,22 Z" fill="#111"/>
+                   <rect x="23" y="15" width="4.5" height="22" rx="2" transform="rotate(-38 25 25)" fill="#111"/>
+                   <path d="M13,42 L18,32 L25,35 L31,29 L39,34 L42,42 Z" fill="#111"/>
+                 </svg>`
               : `<svg viewBox="0 0 56 56" width="48" height="48"><polygon points="29,6 34,20 48,14 39,26 51,33 36,34 40,48 28,37 15,49 22,33 7,30 22,24 14,11 26,20" fill="#111"/><path d="M9,46 L26,29" stroke="#111" stroke-width="4" stroke-linecap="round"/></svg>`
           }
           <span class="swl-act-lbl">${isArchidon ? (lang === 'zh-TW' ? '拖曳射擊' : 'AIM') : u.type === 'miner' ? (lang === 'zh-TW' ? '採礦' : 'MINE') : (lang === 'zh-TW' ? '攻擊' : 'ATK')}</span>
@@ -545,7 +679,6 @@ export class BattleHUDController {
       });
       atkBtn.addEventListener('pointermove', (e) => {
         if (!isArchidon || e.pointerId !== atkPid) return;
-        // Dragging on the Archidon attack button pulls back / adjusts aim arc!
         const dx = startX - e.clientX;
         const dy = e.clientY - startY;
         const aimDir = Math.abs(dx) > 12 ? (dx > 0 ? 1 : -1) : u.facing;
@@ -563,22 +696,22 @@ export class BattleHUDController {
       atkBtn.addEventListener('pointercancel', releaseAtk);
     }
 
-    // ---- BLOCK / SHIELD HOLD BUTTON ----
-    const blkBtn = document.getElementById('uc-blk');
-    if (blkBtn) {
-      blkBtn.addEventListener('pointerdown', (e) => {
+    // ---- BLOCK / SHIELD HOLD OR ARCHIDON ARROW-FOLLOW CAMERA HOLD ----
+    const holdBtn = document.getElementById('uc-blk') || document.getElementById('uc-track');
+    if (holdBtn) {
+      holdBtn.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         e.preventDefault();
-        blkBtn.setPointerCapture?.(e.pointerId);
+        holdBtn.setPointerCapture?.(e.pointerId);
         engine.manualInput.block = true;
-        blkBtn.classList.add('pressed');
+        holdBtn.classList.add('pressed');
       });
-      const upBlk = () => {
+      const upHold = () => {
         engine.manualInput.block = false;
-        blkBtn.classList.remove('pressed');
+        holdBtn.classList.remove('pressed');
       };
-      blkBtn.addEventListener('pointerup', upBlk);
-      blkBtn.addEventListener('pointercancel', upBlk);
+      holdBtn.addEventListener('pointerup', upHold);
+      holdBtn.addEventListener('pointercancel', upHold);
     }
 
     document.getElementById('uc-spc')?.addEventListener('pointerdown', (e) => {
@@ -638,57 +771,214 @@ export class BattleHUDController {
   }
 }
 
+function formatDurationSWL(sec: number, lang: 'zh-TW' | 'en'): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (lang === 'zh-TW') {
+    return m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒`;
+  }
+  return m > 0 ? `${m}m and ${s}s` : `${s}s`;
+}
+
+function unitControlGuideLines(u: OrderUnitType, lang: 'zh-TW' | 'en'): string[] {
+  if (lang === 'zh-TW') {
+    if (u === 'archidon') return ['** 長按拖曳 / SPACE 蓄力射箭', '** Shift / 追箭鈕 追蹤箭矢視角', '** WASD / 虛擬搖桿 移動'];
+    if (u === 'spearton') return ['** SPACE / 攻擊鍵 刺擊', '** Shift / 格擋鍵 舉盾格擋', '** F 擲出長矛 · G 盾擊頭錘', '** WASD / 虛擬搖桿 移動'];
+    if (u === 'magikill') return ['** SPACE / 攻擊鍵 雷電爆破', '** F / 召喚鍵 召喚傀儡小兵', '** WASD / 虛擬搖桿 移動'];
+    if (u === 'giant') return ['** SPACE / 攻擊鍵 巨棒重擊', '** F / 震地鍵 地震踐踏 (造型)', '** WASD / 虛擬搖桿 移動'];
+    return ['** SPACE / 攻擊鍵 三連揮斬', '** Shift / 格擋鍵 舉劍格擋', '** F / 跳斬鍵 躍起猛擊', '** WASD / 虛擬搖桿 移動'];
+  }
+  if (u === 'archidon') return ['** Hold/Drag or SPACE to shoot.', '** Shift / TRACK to follow arrow.', '** WASD / Joystick to move.'];
+  if (u === 'spearton') return ['** SPACE to attack.', '** Shift / BLK to block.', '** F to throw spear · G headbutt.', '** WASD or Joystick to move.'];
+  if (u === 'magikill') return ['** SPACE for electric blast.', '** F to summon Minions.', '** WASD or Joystick to move.'];
+  if (u === 'giant') return ['** SPACE for club smash.', '** F for Earthquake Stomp.', '** WASD or Joystick to move.'];
+  return ['** SPACE to attack.', '** Shift / BLK to block.', '** F for Leap Attack.', '** WASD or Joystick to move.'];
+}
+
 export function renderBattleResultModalHTML(
   result: BattleResult,
   lang: 'zh-TW' | 'en',
   newAchievements: string[]
 ): string {
+  // 1:1 OFFICIAL ENDLESS DEADS LOSS SCREEN (LossScreen_Stick_War_Legacy.jpg!)
+  if (result.mode === 'endless_deads' && !result.victory) {
+    const nights = Math.max(0, (result.endlessNight || 1) - 1);
+    const headline =
+      lang === 'zh-TW'
+        ? `你撐過了 ${nights} 個夜晚！`
+        : `You have survived for ${nights} ${nights === 1 ? 'night' : 'nights'}!`;
+    return `
+      <div class="modal-backdrop swl-endless-loss-backdrop">
+        <div class="swl-endless-loss-frame" style="background-image:url('${ASSETS.ui.endlessLoss}');">
+          <div class="swl-endless-loss-top">
+            <h2 class="swl-endless-loss-headline">${headline}</h2>
+            <div class="swl-endless-loss-stats">
+              <span>☠️ ${lang === 'zh-TW' ? '擊殺僵屍' : 'Deads Killed'}: ${result.kills}</span>
+              <span>⏱ ${formatDurationSWL(result.durationSec, lang)}</span>
+              <span>⛏️ ${result.goldMined}</span>
+            </div>
+          </div>
+          <div class="swl-endless-loss-actions">
+            <button class="swl-btn-blue swl-endless-mainmenu-btn" id="btn-result-continue">
+              ${lang === 'zh-TW' ? '主選單' : 'Main Menu'}
+            </button>
+            <button class="swl-btn-wood swl-endless-retry-btn" id="btn-result-retry">
+              ↺ ${t(UI_TEXT.restart, lang)}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // 1:1 OFFICIAL DEFEAT PARCHMENT SCROLL (Defeat_Scroll_The_War_Begins.png!)
+  if (!result.victory) {
+    return `
+      <div class="modal-backdrop">
+        <div class="swl-scroll-modal swl-result-scroll swl-defeat-scroll">
+          <h2 class="swl-scroll-type-h2">
+            ${lang === 'zh-TW' ? '你的雕像已被摧毀' : 'Your statue has been destroyed'}
+          </h2>
+          <p class="swl-scroll-subtext">
+            ${
+              lang === 'zh-TW'
+                ? '敵軍攻破了秩序陣線。調整軍械升級與法術配置，再戰一場！'
+                : 'The Order line has fallen. Revisit the Armory or adjust your strategy and strike back!'
+            }
+          </p>
+          <div class="swl-result-ledger">
+            <span>⏱ ${formatDurationSWL(result.durationSec, lang)}</span>
+            <span>⚔️ ${lang === 'zh-TW' ? '擊殺' : 'Kills'}: ${result.kills}</span>
+            <span>🎯 ${lang === 'zh-TW' ? '爆頭' : 'Headshots'}: ${result.headshots}</span>
+            <span>⛏️ ${lang === 'zh-TW' ? '採金' : 'Gold'}: ${result.goldMined}</span>
+          </div>
+          <div class="swl-scroll-footer-actions">
+            <button class="swl-scroll-splat-btn" id="btn-result-retry">
+              <span class="splat-mark"></span>
+              <span>${lang === 'zh-TW' ? '再試一次' : 'Try Again'}</span>
+            </button>
+            <button class="swl-scroll-secondary-link" id="btn-result-continue">
+              ◀ ${lang === 'zh-TW' ? '返回地圖' : 'Return to Map'}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // 1:1 OFFICIAL VICTORY PARCHMENT SCROLL (Victory_Scroll_Attack_the_Spearton.png!)
+  const titleText = result.stageTitle
+    ? lang === 'zh-TW'
+      ? `勝利！已征服 ${result.stageTitle}`
+      : `You Have Defeated ${result.stageTitle}!`
+    : t(UI_TEXT.victory, lang);
+
   const unlockHtml = result.unlockedUnit
-    ? `<div style="margin:12px 0; padding:10px 14px; background:rgba(245,198,42,0.22); border:2px solid #b88116; border-radius:8px; font-weight:900; color:#5c3405;">
-         🔓 ${t(UI_TEXT.newTechUnlocked, lang)} ${t(UNIT_STATS[result.unlockedUnit].name, lang)}!
-       </div>`
+    ? `
+      <div class="swl-scroll-unlock-section">
+        <div class="swl-scroll-unlock-blue">
+          ${lang === 'zh-TW' ? `你已解鎖新兵種：${t(UNIT_STATS[result.unlockedUnit].name, lang)}！` : 'You have unlocked a new unit.'}
+        </div>
+        <div class="swl-scroll-unlock-row">
+          <canvas id="victory-unlock-canvas" width="96" height="120" class="swl-unlock-unit-cv"></canvas>
+          <div class="swl-unlock-controls">
+            <div class="swl-unlock-ctrl-title">${t(UNIT_STATS[result.unlockedUnit].name, lang)} ${lang === 'zh-TW' ? '操控指南：' : 'Controls:'}</div>
+            ${unitControlGuideLines(result.unlockedUnit, lang)
+              .map((line) => `<div>${line}</div>`)
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `
     : '';
+
   const achHtml =
     newAchievements.length > 0
-      ? `<div style="margin:8px 0; font-weight:800; color:#1f6128;">🏆 +${newAchievements.length} Achievement(s) Unlocked!</div>`
+      ? `<div class="swl-scroll-ach-line">🏆 +${newAchievements.length} ${lang === 'zh-TW' ? '項成就解鎖！' : 'Achievement(s) Unlocked!'}</div>`
+      : '';
+
+  const starsHtml =
+    result.starsEarned > 0
+      ? `<span class="swl-reward-pill stars">★ +${result.starsEarned}</span>`
       : '';
 
   return `
     <div class="modal-backdrop">
-      <div class="swl-scroll-modal" style="text-align:center;">
-        <div style="margin-bottom:6px;">
-          <img src="${result.victory ? ASSETS.ui.crownHard : ASSETS.ui.chestIcon}" style="width:62px; height:62px; object-fit:contain; filter:${result.victory ? 'none' : 'grayscale(1) brightness(0.6)'};" />
-        </div>
-        <h2 style="font-size:34px; color:${result.victory ? '#8c1710' : '#2e2420'};">
-          ${result.victory ? t(UI_TEXT.victory, lang) : t(UI_TEXT.defeat, lang)}
-        </h2>
+      <div class="swl-scroll-modal swl-result-scroll swl-victory-scroll">
+        <h2 class="swl-scroll-type-h2">${titleText}</h2>
         ${unlockHtml}
         ${achHtml}
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:14px 0; text-align:left; background:rgba(70,45,15,0.14); padding:12px 14px; border-radius:8px; font-weight:800; color:#2b1a08;">
-          <span>⏱ ${result.durationSec}s</span>
+
+        <div class="swl-scroll-time-line">
+          ${
+            lang === 'zh-TW'
+              ? `通關耗時：${formatDurationSWL(result.durationSec, lang)}`
+              : `Level completed in ${formatDurationSWL(result.durationSec, lang)}`
+          }
+        </div>
+
+        <div class="swl-result-rewards-row">
+          ${
+            result.gemsEarned > 0
+              ? `<span class="swl-reward-pill gems"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> +${result.gemsEarned}</span>`
+              : ''
+          }
+          ${
+            result.upgradePointsEarned > 0
+              ? `<span class="swl-reward-pill pts"><img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" /> +${result.upgradePointsEarned}</span>`
+              : ''
+          }
+          ${starsHtml}
+        </div>
+
+        <div class="swl-result-ledger">
           <span>⚔️ ${lang === 'zh-TW' ? '擊殺' : 'Kills'}: ${result.kills}</span>
           <span>🎯 ${lang === 'zh-TW' ? '爆頭' : 'Headshots'}: ${result.headshots}</span>
           <span>⛏️ ${lang === 'zh-TW' ? '採金' : 'Gold'}: ${result.goldMined}</span>
-          ${result.victory ? `<span style="color:#a1178c;"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> +${result.gemsEarned}</span>` : '<span></span>'}
-          ${result.victory && result.upgradePointsEarned > 0 ? `<span style="color:#8c5806;">⭐ +${result.upgradePointsEarned}</span>` : '<span></span>'}
+          <span>🛡 ${lang === 'zh-TW' ? '損失' : 'Lost'}: ${result.unitsLost}</span>
         </div>
-        <div style="display:flex; justify-content:center; gap:12px; margin-top:16px; flex-wrap:wrap;">
-          <button class="swl-btn-wood" id="btn-result-retry">↺ ${t(UI_TEXT.restart, lang)}</button>
-          <button class="swl-btn-red" id="btn-result-continue">${t(UI_TEXT.continue, lang)} ▶</button>
+
+        <div class="swl-scroll-footer-actions">
+          <button class="swl-scroll-splat-btn" id="btn-result-continue">
+            <span class="splat-mark"></span>
+            <span>${t(UI_TEXT.continue, lang)}</span>
+          </button>
+          <button class="swl-scroll-secondary-link" id="btn-result-retry">
+            ↺ ${t(UI_TEXT.restart, lang)}
+          </button>
         </div>
       </div>
     </div>
   `;
 }
 
-export function renderPauseModalHTML(lang: 'zh-TW' | 'en'): string {
+export function renderPauseModalHTML(save: GlobalSaveData): string {
+  const lang = save.language;
+  const sfxOn = save.sfxVolume > 0.01;
+  const musicOn = save.musicVolume > 0.01;
   return `
     <div class="modal-backdrop" id="pause-backdrop">
-      <div class="swl-wood-modal" style="max-width:360px; text-align:center;">
-        <h2 style="font-family:var(--font-display); color:#ffe552; margin-bottom:16px; text-shadow:0 2px 4px #000;">${t(UI_TEXT.paused, lang)}</h2>
-        <div style="display:flex; flex-direction:column; gap:10px;">
+      <div class="swl-wood-modal swl-pause-plank">
+        <div class="swl-pause-banner-head">${t(UI_TEXT.paused, lang)}</div>
+
+        <div class="swl-pause-quick-row">
+          <button class="swl-quick-pill ${sfxOn ? 'on' : ''}" id="btn-pause-sfx">
+            <span>${sfxOn ? '🔊' : '🔇'}</span>
+            <span>${lang === 'zh-TW' ? '音效' : 'SFX'}</span>
+          </button>
+          <button class="swl-quick-pill ${musicOn ? 'on' : ''}" id="btn-pause-music">
+            <span>${musicOn ? '🎵' : '🔕'}</span>
+            <span>${lang === 'zh-TW' ? '音樂' : 'BGM'}</span>
+          </button>
+          <button class="swl-quick-pill ${save.bloodEnabled ? 'on' : ''}" id="btn-pause-blood">
+            <span>🩸</span>
+            <span>${lang === 'zh-TW' ? '血跡' : 'Blood'}</span>
+          </button>
+        </div>
+
+        <div class="swl-pause-btn-col">
           <button class="swl-btn-green" id="btn-pause-resume">▶ ${t(UI_TEXT.resume, lang)}</button>
-          <button class="swl-btn-blue" id="btn-pause-settings">⚙️ ${t(UI_TEXT.settings, lang)}</button>
+          <button class="swl-btn-blue" id="btn-pause-settings">⚙ ${t(UI_TEXT.settings, lang)}</button>
           <button class="swl-btn-wood" id="btn-pause-restart">↺ ${t(UI_TEXT.restart, lang)}</button>
           <button class="swl-btn-red" id="btn-pause-exit">🏳 ${t(UI_TEXT.surrender, lang)}</button>
         </div>

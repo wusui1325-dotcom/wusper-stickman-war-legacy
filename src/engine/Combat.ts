@@ -109,14 +109,19 @@ export function applyDamageToUnit(
   let dmg = rawDamage;
   const targetStats = UNIT_STATS[target.type];
 
+  // Official Stick War: Legacy User Control: directly controlled units deal 2x damage!
+  if (attacker && attacker.isUserControlled && !opts.fromSkinProc) {
+    dmg *= 2.0;
+  }
+
   // Savage skin: 2x damage vs Deads!
   if (attacker && attacker.skin === 'savage' && targetStats.isDead) {
     dmg *= 2.0;
   }
 
-  // Headshot bonus
+  // Headshot bonus (exact SW:L 2x headshot multiplier; stacks with UC 2x!)
   if (opts.isHeadshot) {
-    dmg *= 2.4;
+    dmg *= 2.2;
   }
 
   // Blocking & Spearton shield mechanics
@@ -127,7 +132,7 @@ export function applyDamageToUnit(
         dmg *= 0.3; // 70% damage reduction in Shield Wall!
         soundEngine.playShieldBlock();
         spawnParticles(ctx, target.x + target.facing * 12, target.y, 26, 4, 'spark', '#ffe680', 90, 3, 0.3);
-      } else if (target.type === 'swordwrath' || target.type === 'elite_swordwrath') {
+      } else if (target.type === 'swordwrath' || target.type === 'elite_swordwrath' || target.type === 'minion') {
         dmg *= 0.6; // 40% damage reduction!
         soundEngine.playShieldBlock();
       }

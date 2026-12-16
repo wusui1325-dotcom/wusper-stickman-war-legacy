@@ -1,5 +1,6 @@
 import './styles/main.css';
 import {
+  ArmoryUpgrades,
   BattleConfig,
   BattleResult,
   Difficulty,
@@ -77,8 +78,14 @@ class StickWarApp {
   private showPause = false;
   private skinsTab: 'units' | 'statues' = 'units';
   private selectedSkinUnit: OrderUnitType = 'spearton';
+  private previewSkinId: SkinId | undefined = undefined;
   private shopTab: 'spells' | 'chests' = 'spells';
+  private shopPage: 'order' | 'chaos' = 'order';
+  private selectedSpellId: SpellId | undefined = undefined;
   private armoryTarget: 'campaign' | 'endless' | 'tournament' = 'campaign';
+  private selectedArmoryKey: keyof ArmoryUpgrades = 'minerPickaxe';
+  private selectedContestantId: string | undefined = undefined;
+  private selectedWeeklyId: string | undefined = undefined;
   private toastMessage: string | null = null;
   private chestRewardModal: {
     gems: number;
@@ -340,7 +347,16 @@ class StickWarApp {
       this.renderer.render(this.ctx, this.engine, w, h);
       this.hud.sync(this.engine, saveManager.data);
     } else {
-      const bgMode = this.screen === 'title' ? 'title' : this.screen === 'skins' ? 'skins' : 'menu';
+      const bgMode =
+        this.screen === 'title'
+          ? 'title'
+          : this.screen === 'skins'
+          ? 'skins'
+          : this.screen === 'armory'
+          ? 'armory'
+          : this.screen === 'endless_hub'
+          ? 'endless'
+          : 'menu';
       renderTitleBackground(this.ctx, w, h, this.animTime, bgMode);
     }
 
@@ -392,6 +408,15 @@ class StickWarApp {
     modalWrap.innerHTML = renderBattleResultModalHTML(result, lang, newAch);
     this.uiRoot.appendChild(modalWrap);
 
+    // Draw authentic live stickman unit beside controls guide on Victory Scroll (Victory_Scroll_Attack_the_Spearton.png!)
+    if (result.victory && result.unlockedUnit) {
+      const unlockCv = modalWrap.querySelector<HTMLCanvasElement>('#victory-unlock-canvas');
+      if (unlockCv) {
+        const skin = saveManager.data.equippedSkins[result.unlockedUnit] || 'classic';
+        drawSkinPreviewStickman(unlockCv, result.unlockedUnit, skin, 0, false);
+      }
+    }
+
     modalWrap.querySelector('#btn-result-retry')?.addEventListener('click', () => {
       soundEngine.playClick();
       if (this.lastBattleConfig) this.startBattle(this.lastBattleConfig);
@@ -413,7 +438,6 @@ class StickWarApp {
   private renderBattleOverlay(): void {
     document.getElementById('pause-backdrop')?.remove();
     document.getElementById('settings-backdrop')?.remove();
-    const lang = saveManager.data.language;
 
     if (this.showSettings) {
       const wrap = document.createElement('div');
@@ -428,8 +452,31 @@ class StickWarApp {
 
     if (this.showPause) {
       const wrap = document.createElement('div');
-      wrap.innerHTML = renderPauseModalHTML(lang);
+      wrap.innerHTML = renderPauseModalHTML(saveManager.data);
       this.uiRoot.appendChild(wrap);
+
+      // Quick SFX / Music / Blood toggle pills right inside Pause Plank
+      document.getElementById('btn-pause-sfx')?.addEventListener('click', () => {
+        saveManager.data.sfxVolume = saveManager.data.sfxVolume > 0.01 ? 0 : 0.8;
+        soundEngine.setVolumes(saveManager.data.musicVolume, saveManager.data.sfxVolume);
+        saveManager.save();
+        soundEngine.playClick();
+        this.renderBattleOverlay();
+      });
+      document.getElementById('btn-pause-music')?.addEventListener('click', () => {
+        saveManager.data.musicVolume = saveManager.data.musicVolume > 0.01 ? 0 : 0.45;
+        soundEngine.setVolumes(saveManager.data.musicVolume, saveManager.data.sfxVolume);
+        saveManager.save();
+        soundEngine.playClick();
+        this.renderBattleOverlay();
+      });
+      document.getElementById('btn-pause-blood')?.addEventListener('click', () => {
+        saveManager.setBloodEnabled(!saveManager.data.bloodEnabled);
+        if (this.engine) this.engine.bloodEnabled = saveManager.data.bloodEnabled;
+        soundEngine.playClick();
+        this.renderBattleOverlay();
+      });
+
       document.getElementById('btn-pause-resume')?.addEventListener('click', () => {
         soundEngine.playClick();
         this.togglePause();
@@ -512,44 +559,47 @@ class StickWarApp {
     const lang = save.language;
     let html = '';
 
-    // ---- 1:1 OFFICIAL TITLE SCREEN (exact match to screen_1.png!) ----
+    // ---- 1:1 OFFICIAL TITLE SCREEN (exact match to Screenshot_20201014-170655.png) ----
     if (this.screen === 'title') {
       const canDaily = saveManager.canClaimDailyReward();
       html = `
         <div class="swl-title-screen">
+          <button class="swl-title-settings-corner" id="btn-open-settings" title="${t(UI_TEXT.settings, lang)}" aria-label="Settings">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="#ffd21f"><path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.05 7.05 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.74 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.05.3-.08.63-.08.94s.03.64.08.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.49.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
+          </button>
+
           <div class="swl-title-right-col">
             <img src="${ASSETS.ui.swlLogo}" alt="Stick War: Legacy" class="swl-official-logo" />
-            <div class="swl-title-sub-tag">${lang === 'zh-TW' ? '火柴人戰爭：遺產' : 'THE ORDER EMPIRE'}</div>
 
             <div class="swl-title-cta-stack">
               <button class="swl-big-candy-btn btn-candy-red" id="btn-title-play">
-                ${lang === 'zh-TW' ? '開始遊戲' : 'PLAY'}
+                <span>${lang === 'zh-TW' ? '開始遊戲' : 'PLAY'}</span>
               </button>
               <button class="swl-big-candy-btn btn-candy-blue" data-nav="skins">
-                ${lang === 'zh-TW' ? '皮膚裝備' : 'SKINS'}
+                <span>${lang === 'zh-TW' ? '皮膚裝備' : 'SKINS'}</span>
               </button>
             </div>
           </div>
 
-          <!-- Official Circular Golden Bottom-Right Icon Bar (exact screen_1.png!) -->
+          <!-- Exact Official 6 Bottom-Right Circular Translucent Gold-Vector Icon Bar -->
           <div class="swl-title-icon-dock">
-            <button class="swl-circle-gold-ico ${canDaily ? 'has-dot' : ''}" data-nav="achievements" title="${t(UI_TEXT.achievements, lang)}">
-              <span>🏆</span>
+            <button class="swl-circle-gold-ico ico-gamepad ${canDaily ? 'has-dot' : ''}" data-nav="achievements" title="${lang === 'zh-TW' ? '每日登入與成就' : 'Daily & Play Games'}">
+              <svg viewBox="0 0 28 28" width="28" height="28" fill="#cde034"><path d="M7.5 7C4.5 7 2.5 9.6 2 14.2c-.4 3.5.7 6.8 2.8 6.8 1.5 0 2.5-1.4 3.7-3h11c1.2 1.6 2.2 3 3.7 3 2.1 0 3.2-3.3 2.8-6.8C25.5 9.6 23.5 7 20.5 7h-13zm1 3.2h2v2h2v2h-2v2h-2v-2h-2v-2h2v-2zm10.2 1a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6zm2.8 2.3a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6zm-2.8 2.2a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6z"/></svg>
             </button>
-            <button class="swl-circle-gold-ico" id="btn-replay-story" title="${lang === 'zh-TW' ? '世界觀序章' : 'Story Lore'}">
-              <span>📖</span>
+            <button class="swl-circle-gold-ico" data-nav="achievements" title="${t(UI_TEXT.achievements, lang)}">
+              <svg viewBox="0 0 28 28" width="26" height="26" fill="#ffd21f"><path d="M8 4h12v3h3v3c0 2.8-1.9 5-4.6 5.5A6.2 6.2 0 0 1 15.5 18v3h3.5v3H9v-3h3.5v-3a6.2 6.2 0 0 1-2.9-2.5C6.9 15 5 12.8 5 10V7h3V4zm-1 5v1c0 1.4.8 2.6 2 3.1V9H7zm14 0h-2v4.1c1.2-.5 2-1.7 2-3.1V9z"/></svg>
+            </button>
+            <button class="swl-circle-gold-ico" id="btn-replay-story" title="${lang === 'zh-TW' ? '世界觀與指南' : 'Story & Guide'}">
+              <svg viewBox="0 0 28 28" width="26" height="26" fill="#ffd21f"><path d="M3 6.5c3.5-.8 7.4-.2 10 1.7V22c-2.6-1.7-6.5-2.2-10-1.5v-14zm22 0c-3.5-.8-7.4-.2-10 1.7V22c2.6-1.7 6.5-2.2 10-1.5v-14zm-19.5 3.3v1.6c2.2-.2 4.3.2 6 .9v-1.6c-1.7-.7-3.8-1.1-6-.9zm0 3.6V15c2.2-.2 4.3.2 6 .9v-1.6c-1.7-.7-3.8-1.1-6-.9zm17-3.6c-2.2-.2-4.3.2-6 .9v1.6c1.7-.7 3.8-1.1 6-.9V9.8zm0 3.6c-2.2-.2-4.3.2-6 .9v1.6c1.7-.7 3.8-1.1 6-.9v-1.6z"/></svg>
             </button>
             <button class="swl-circle-gold-ico" data-set-lang="${lang === 'zh-TW' ? 'en' : 'zh-TW'}" title="${t(UI_TEXT.language, lang)}">
-              <span style="font-size:16px; font-weight:900;">${lang === 'zh-TW' ? 'Aa' : '繁'}</span>
+              <svg viewBox="0 0 28 28" width="27" height="27" fill="#ffd21f"><path d="M4 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3.5V17H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm18 5h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2v3l-3.5-3H14v-3h6a2 2 0 0 0 2-2v-7z"/><text x="6" y="14.5" fill="#183310" font-size="9" font-weight="900" font-family="sans-serif">${lang === 'zh-TW' ? 'Aa' : '繁'}</text></svg>
             </button>
             <button class="swl-circle-gold-ico" data-open-shop-tab="spells" title="${t(UI_TEXT.shop, lang)}">
-              <span>🛒</span>
+              <svg viewBox="0 0 28 28" width="26" height="26" fill="#ffd21f"><path d="M3 5h3.2l2.4 11h12.2l2.6-8.5H8.5l-.5-2H25l-3.4 11.5a1.5 1.5 0 0 1-1.4 1H8.4l-.6 2H21v2H6.5a1.2 1.2 0 0 1-1.1-1.6l1-3L4.4 7H3V5zm6.5 17a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm9.5 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg>
             </button>
             <button class="swl-circle-gold-ico ${save.chestsAvailable > 0 ? 'has-dot' : ''}" data-open-shop-tab="chests" title="${t(UI_TEXT.chests, lang)}">
-              <img src="${ASSETS.ui.chestIcon}" style="width:28px; height:28px;" />
-            </button>
-            <button class="swl-circle-gold-ico" id="btn-open-settings" title="${t(UI_TEXT.settings, lang)}">
-              <span>⚙️</span>
+              <svg viewBox="0 0 28 28" width="26" height="26" fill="#ffd21f"><path d="M5 8c0-2.2 1.8-4 4-4h10c2.2 0 4 1.8 4 4v3H5V8zm0 5h7v2.5c0 .8.7 1.5 1.5 1.5h1c.8 0 1.5-.7 1.5-1.5V13h7v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-9zm8.2 1.5a.8.8 0 1 0 1.6 0 .8.8 0 0 0-1.6 0z"/></svg>
             </button>
           </div>
         </div>
@@ -609,7 +659,7 @@ class StickWarApp {
             'modes',
             `<div class="swl-wood-tabs-rack">
                <button class="swl-tab-pill tab-gold active" id="btn-open-armory">
-                 ⚒️ ${t(UI_TEXT.armory, lang)} ${slot.upgradePoints > 0 ? `(+${slot.upgradePoints})` : ''}
+                 <img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" style="vertical-align:-3px;" /> ${t(UI_TEXT.armory, lang)} ${slot.upgradePoints > 0 ? `(+${slot.upgradePoints})` : ''}
                </button>
                <button class="swl-tab-pill tab-orange" data-nav="skins">${t(UI_TEXT.skins, lang)}</button>
                <button class="swl-tab-pill tab-green" data-open-shop-tab="spells">${t(UI_TEXT.spells, lang)}</button>
@@ -623,45 +673,59 @@ class StickWarApp {
         html += renderStageScrollModalHTML(this.selectedStageModal, slot, lang);
       }
     } else if (this.screen === 'armory') {
+      const armBack: ScreenId =
+        this.armoryTarget === 'endless'
+          ? 'endless_hub'
+          : this.armoryTarget === 'tournament'
+          ? 'tournament_hub'
+          : 'campaign_map';
       html = `
-        <div class="screen-full swl-armory-backdrop" style="background-image: linear-gradient(rgba(15,10,5,0.58), rgba(15,10,5,0.72)), url('${ASSETS.ui.armoryBg}');">
-          ${this.renderWoodenTopBar('campaign_map', `<div class="swl-wood-title-sign">⚒️ ${t(UI_TEXT.armory, lang)}</div>`)}
-          <div class="meta-body">${renderArmoryHTML(save, this.armoryTarget)}</div>
+        <div class="screen-full swl-armory-screen">
+          ${this.renderWoodenTopBar(armBack, `<div class="swl-wood-title-sign">${t(UI_TEXT.armory, lang)}</div>`)}
+          ${renderArmoryHTML(save, this.armoryTarget, this.selectedArmoryKey)}
         </div>
       `;
     } else if (this.screen === 'skins') {
       html = `
         <div class="screen-full">
           ${this.renderWoodenTopBar(this.prevMetaScreen, this.renderShopSkinsTabs())}
-          <div class="meta-body">${renderSkinsHTML(save, this.skinsTab, this.selectedSkinUnit)}</div>
+          ${
+            this.skinsTab === 'units'
+              ? renderSkinsHTML(save, this.skinsTab, this.selectedSkinUnit, this.previewSkinId)
+              : `<div class="meta-body">${renderSkinsHTML(save, this.skinsTab, this.selectedSkinUnit, this.previewSkinId)}</div>`
+          }
         </div>
       `;
     } else if (this.screen === 'shop') {
       html = `
         <div class="screen-full">
           ${this.renderWoodenTopBar(this.prevMetaScreen, this.renderShopSkinsTabs())}
-          <div class="meta-body">${renderShopHTML(save, this.shopTab)}</div>
+          ${renderShopHTML(save, this.shopTab, this.shopPage, this.selectedSpellId)}
         </div>
       `;
     } else if (this.screen === 'endless_hub') {
       html = `
         <div class="screen-full">
-          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">🧟 ${t(UI_TEXT.endlessDeads, lang)}</div>`)}
-          <div class="meta-body">${renderEndlessHubHTML(save)}</div>
+          ${this.renderWoodenTopBar('modes', save.endlessSave.active ? `<div class="swl-wood-title-sign">🌙 ${t(UI_TEXT.endlessDeads, lang)}</div>` : '')}
+          ${
+            save.endlessSave.active
+              ? `<div class="meta-body">${renderEndlessHubHTML(save, this.selectedArmoryKey)}</div>`
+              : renderEndlessHubHTML(save, this.selectedArmoryKey)
+          }
         </div>
       `;
     } else if (this.screen === 'tournament_hub') {
       html = `
         <div class="screen-full">
           ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">👑 ${t(UI_TEXT.tournament, lang)}</div>`)}
-          <div class="meta-body">${renderTournamentHTML(save)}</div>
+          <div class="meta-body">${renderTournamentHTML(save, this.selectedContestantId, this.selectedArmoryKey)}</div>
         </div>
       `;
     } else if (this.screen === 'weekly_hub') {
       html = `
         <div class="screen-full">
           ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">📜 ${t(UI_TEXT.weeklyMissions, lang)}</div>`)}
-          <div class="meta-body">${renderWeeklyMissionsHTML(save)}</div>
+          ${renderWeeklyMissionsHTML(save, this.selectedWeeklyId)}
         </div>
       `;
     } else if (this.screen === 'achievements') {
@@ -893,11 +957,19 @@ class StickWarApp {
       });
     });
 
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-select-upgrade]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.selectedArmoryKey = el.dataset.selectUpgrade as keyof ArmoryUpgrades;
+        this.renderUI();
+      });
+    });
+
     this.uiRoot.querySelectorAll<HTMLElement>('[data-upgrade-key]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
         const target = el.dataset.upgradeTarget as 'campaign' | 'endless' | 'tournament';
-        saveManager.spendUpgradePoint(target, el.dataset.upgradeKey as keyof typeof saveManager.activeSlot.upgrades);
+        saveManager.spendUpgradePoint(target, el.dataset.upgradeKey as keyof ArmoryUpgrades);
         this.renderUI();
       });
     });
@@ -920,6 +992,14 @@ class StickWarApp {
         soundEngine.playClick();
         this.skinsTab = 'units';
         this.selectedSkinUnit = el.dataset.skinUnit as OrderUnitType;
+        this.previewSkinId = saveManager.data.equippedSkins[this.selectedSkinUnit];
+        this.renderUI();
+      });
+    });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-preview-skin]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.previewSkinId = el.dataset.previewSkin as SkinId;
         this.renderUI();
       });
     });
@@ -929,6 +1009,7 @@ class StickWarApp {
         const skin = el.dataset.buySkin as SkinId;
         const unit = el.dataset.forUnit as OrderUnitType;
         saveManager.buyOrEquipSkin(unit, skin);
+        this.previewSkinId = skin;
         this.renderUI();
       });
     });
@@ -954,6 +1035,21 @@ class StickWarApp {
       });
     });
 
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-shop-page]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.shopPage = el.dataset.shopPage as 'order' | 'chaos';
+        this.selectedSpellId = undefined;
+        this.renderUI();
+      });
+    });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-select-spell]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.selectedSpellId = el.dataset.selectSpell as SpellId;
+        this.renderUI();
+      });
+    });
     this.uiRoot.querySelectorAll<HTMLElement>('[data-buy-spell]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
@@ -1020,6 +1116,20 @@ class StickWarApp {
       });
     });
 
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-select-contestant]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.selectedContestantId = el.dataset.selectContestant;
+        this.renderUI();
+      });
+    });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-select-weekly]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.selectedWeeklyId = el.dataset.selectWeekly;
+        this.renderUI();
+      });
+    });
     this.uiRoot.querySelectorAll<HTMLElement>('[data-start-tournament]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();

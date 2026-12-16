@@ -100,6 +100,18 @@ export function renderInamortaMapHTML(
     })
     .join('');
 
+  // Order Homeland Red Crown Banner (exact campaign.png homeland flag!)
+  const orderBannerHTML = `
+    <div class="map-order-banner" style="left:85.5%; top:43.5%;" title="Order Homeland">
+      <svg viewBox="0 0 46 62" width="38" height="52">
+        <rect x="20" y="3" width="6" height="54" rx="2" fill="#8b6b3e" stroke="#180d04" stroke-width="2.2"/>
+        <rect x="4" y="10" width="38" height="5" rx="2" fill="#8b6b3e" stroke="#180d04" stroke-width="2"/>
+        <path d="M9 14h28v29l-7-5-7 5-7-5-7 5V14z" fill="#e61c10" stroke="#180d04" stroke-width="2.4"/>
+        <path d="M14 29l2.5-8 4 4.5 2.5-5.5 2.5 5.5 4-4.5 2.5 8H14z" fill="#ffd81c" stroke="#180d04" stroke-width="1.6"/>
+      </svg>
+    </div>
+  `;
+
   return `
     <div class="map-container">
       <div class="map-wood-frame">
@@ -110,6 +122,7 @@ export function renderInamortaMapHTML(
             ${roadPaths}
             ${trailDots}
           </svg>
+          ${orderBannerHTML}
           ${nodesHTML}
         </div>
       </div>
@@ -117,7 +130,7 @@ export function renderInamortaMapHTML(
   `;
 }
 
-// 1:1 Official Rolled Parchment Mission Briefing Scroll (exact match to ref_ss6.png!)
+// 1:1 Official Rolled Parchment Mission Briefing Scroll (exact match to Stage1Scroll.png!)
 export function renderStageScrollModalHTML(
   stage: StageConfig,
   slot: CampaignSaveSlot,
@@ -126,8 +139,8 @@ export function renderStageScrollModalHTML(
   const completed = slot.completedStages.includes(stage.id);
   const unlocked = isStageUnlocked(stage, slot);
   const unlockBadge = stage.unlocksUnit
-    ? `<div style="margin:10px 0; padding:7px 12px; background:rgba(214,154,28,0.25); border:2px solid #966614; border-radius:6px; font-weight:900; color:#573004;">
-         🔓 ${lang === 'zh-TW' ? '過關解鎖新兵種：' : 'Victory Unlocks: '}${t(UNIT_STATS[stage.unlocksUnit].name, lang)}
+    ? `<div class="scroll-unlock-banner">
+         ${lang === 'zh-TW' ? '過關解鎖新兵種：' : 'You will unlock a new unit: '}<strong>${t(UNIT_STATS[stage.unlocksUnit].name, lang)}</strong>
        </div>`
     : '';
 
@@ -135,24 +148,30 @@ export function renderStageScrollModalHTML(
     <div class="modal-backdrop" id="stage-scroll-backdrop">
       <div class="swl-scroll-modal">
         <h2>${t(stage.scrollTitle, lang)}</h2>
-        <div style="font-size:14px; font-weight:800; color:#6b3f16; margin-bottom:10px; text-align:center;">
+        <div class="scroll-nation-sub">
           ${t(stage.nationName, lang)} ${completed ? `· ★ ${t(UI_TEXT.completed, lang)}` : ''}
         </div>
         <p>${t(stage.scrollBody, lang)}</p>
         <div class="scroll-objective">
           <strong>${lang === 'zh-TW' ? '勝利條件：' : 'To win:'}</strong><br/>
-          * ${t(stage.objectiveText, lang)}
+          • ${t(stage.objectiveText, lang)}
         </div>
         ${unlockBadge}
-        <div style="display:flex; justify-content:center; gap:18px; font-weight:800; font-size:15px; color:#4f3112; margin-bottom:16px;">
-          <span style="display:inline-flex; align-items:center; gap:5px;"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> +${stage.rewardGems}</span>
-          <span>⭐ +${stage.rewardPoints} ${t(UI_TEXT.upgradePoints, lang)}</span>
+        <div class="scroll-rewards-row">
+          <span class="scroll-reward-chip"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> +${stage.rewardGems}</span>
+          <span class="scroll-reward-chip"><img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" /> +${stage.rewardPoints} ${t(UI_TEXT.upgradePoints, lang)}</span>
         </div>
-        <div style="display:flex; justify-content:space-between; gap:12px;">
+        <div class="scroll-actions-row">
           <button class="swl-btn-wood" id="btn-close-scroll">${t(UI_TEXT.back, lang)}</button>
           ${
             unlocked
-              ? `<button class="swl-btn-red" id="btn-start-stage" data-stage-id="${stage.id}">⚔️ ${t(UI_TEXT.attackBtn, lang)}</button>`
+              ? `<button class="swl-scroll-splat-btn" id="btn-start-stage" data-stage-id="${stage.id}">
+                   <svg class="scroll-blood-splat" viewBox="0 0 64 64" width="42" height="42">
+                     <path d="M32 6l4 15 11-11-6 15 17-3-14 9 13 9-16-2 6 16-12-11-5 15-4-15-13 10 6-15-16 1 13-9-14-10 17 3-6-15 11 11z" fill="#b80d06"/>
+                     <circle cx="52" cy="14" r="3" fill="#b80d06"/><circle cx="11" cy="48" r="2.5" fill="#b80d06"/>
+                   </svg>
+                   <span>${t(UI_TEXT.attackBtn, lang)}</span>
+                 </button>`
               : `<button class="swl-btn-wood" disabled>🔒 ${t(UI_TEXT.locked, lang)}</button>`
           }
         </div>

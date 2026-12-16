@@ -229,9 +229,9 @@ export function drawStickmanUnit(
     drawMinerGroundSack(ctx, u, shoulderX, hipY, walkCycle, bodyColor, gearColor, accentColor);
   }
 
-  // ---- GIANT DRAGGED LIMP CORPSE BEHIND ANKLES (iconic SW:L Giant signature!) ----
+  // ---- GIANT DRAGGED LIMP CORPSE BEHIND ANKLES (iconic SW:L Giant signature; Enemy Giants drag black corpse!) ----
   if (isGiant && u.type !== 'stone_giant') {
-    drawGiantDraggedCorpse(ctx, hipX, hipY, walkCycle, bodyColor);
+    drawGiantDraggedCorpse(ctx, hipX, hipY, walkCycle, u.type === 'giant' && u.team === 'enemy' ? '#121212' : bodyColor);
   }
 
   // ---- BACK & FRONT CHUNKY ROUNDED LEGS + ICONIC FLAT CAPSULE BOOTS/FEET! ----
@@ -769,7 +769,7 @@ function drawHeadgear(
     return;
   }
 
-  // 4. MAGIKILL — REAL OFFICIAL GOLDEN CONICAL WIZARD HAT (Classic Lv2-3) or Skinned Conical Hat!
+  // 4. MAGIKILL — REAL OFFICIAL GOLDEN CONICAL WIZARD HAT (Classic Lv2-3) or Exact MagikillLegacy.png Tall Hat with Top Pom-Pom!
   if (u.type === 'magikill') {
     if (u.skin === 'classic' && u.armorTier >= 2) {
       const img = getLoadedImage(ASSETS.equip.magikillHat);
@@ -778,20 +778,24 @@ function drawHeadgear(
         return;
       }
     }
-    ctx.fillStyle = u.skin === 'classic' ? (u.armorTier >= 1 ? '#b8941c' : '#262036') : gearColor;
+    ctx.fillStyle = u.skin === 'classic' ? (u.armorTier >= 1 ? '#b8941c' : '#0a0a0a') : gearColor;
     ctx.strokeStyle = '#18141e';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.ellipse(hx, hy - hr + 3, hr + 9, 4.2, -0.08, 0, Math.PI * 2);
+    ctx.ellipse(hx, hy - hr + 3, hr + 9.5, 3.8, -0.06, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(hx - hr - 1, hy - hr + 2);
-    ctx.lineTo(hx - 2, hy - hr - 22);
-    ctx.lineTo(hx + hr + 1, hy - hr + 2);
+    ctx.moveTo(hx - hr - 1.5, hy - hr + 2);
+    ctx.quadraticCurveTo(hx - 4, hy - hr - 11, hx - 1, hy - hr - 24);
+    ctx.lineTo(hx + hr + 1.5, hy - hr + 2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    // Exact MagikillLegacy.png pom-pom ball at hat peak
+    ctx.beginPath();
+    ctx.arc(hx - 1, hy - hr - 26.5, 2.3, 0, Math.PI * 2);
+    ctx.fill();
     return;
   }
 
@@ -844,15 +848,37 @@ function drawHeadgear(
     return;
   }
 
-  // 7. MINION POINTED HOOD
+  // 7. MINION — Exact Minion2.png Cracked Bone Skull Helmet with Dorsal Crest & Dark Eye Socket!
   if (u.type === 'minion') {
-    ctx.fillStyle = '#241c30';
+    ctx.save();
+    ctx.fillStyle = '#c8bfb0';
+    ctx.strokeStyle = '#362d24';
+    ctx.lineWidth = 1.5;
+    // Skull dome + swept dorsal fin crest + jagged jaw cheek
     ctx.beginPath();
-    ctx.moveTo(hx - hr - 1, hy + 1);
-    ctx.lineTo(hx - 2, hy - hr - 11);
-    ctx.lineTo(hx + hr + 1, hy + 1);
+    ctx.moveTo(hx - hr + 1, hy - 2);
+    ctx.quadraticCurveTo(hx - 3, hy - hr - 3, hx - 1, hy - hr - 9);
+    ctx.quadraticCurveTo(hx + 7, hy - hr - 4, hx + hr + 3, hy - 1);
+    ctx.lineTo(hx + hr + 1, hy + 7.5);
+    ctx.lineTo(hx + 3, hy + 8.5);
+    ctx.lineTo(hx + 1, hy + 3);
+    ctx.lineTo(hx - 4, hy + 6);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
+    // Hollow dark skull eye socket
+    ctx.fillStyle = '#120e0b';
+    ctx.beginPath();
+    ctx.ellipse(hx + 5.5, hy, 3.3, 2.3, 0.18, 0, Math.PI * 2);
+    ctx.fill();
+    // Fine bone crack line
+    ctx.strokeStyle = '#3b3228';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(hx - 2, hy - 3);
+    ctx.lineTo(hx + 2, hy - 6);
+    ctx.stroke();
+    ctx.restore();
     return;
   }
 
@@ -988,9 +1014,47 @@ function drawWeaponsAndArms(
     return;
   }
 
-  // 2. ARCHIDON / GOLDEN ARCHIDON: Huge Curved Black/Gold Recurve Bow!
+  // 2. ARCHIDON / GOLDEN ARCHIDON: Exact Archidon_sws.png low diagonal carry pose when walking/idle, raised curved bow when shooting!
   if (u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon') {
-    const drawBack = u.state === 'attack' ? Math.sin(u.attackAnimProgress * Math.PI) * 9 : 0;
+    const isDrawing = u.state === 'attack' || u.isUserControlled;
+    const drawBack = u.state === 'attack' ? Math.sin(u.attackAnimProgress * Math.PI) * 10 : u.isUserControlled ? 3 : 0;
+
+    if (!isDrawing) {
+      // Exact Archidon_sws.png carry stance: arm down at waist holding bow tilted ~35 deg with horizontal arrow!
+      drawLimb(ctx, sx, sy + 2, sx + 4, sy + 11, sx + 8, sy + 16);
+      ctx.save();
+      ctx.translate(sx + 5, sy + 13);
+      ctx.rotate(0.76);
+      ctx.strokeStyle = isGoldUnit ? '#141414' : u.skin === 'classic' ? '#0e0e0e' : gearColor;
+      ctx.lineWidth = 3.8;
+      ctx.beginPath();
+      ctx.arc(-8, 0, 22, -Math.PI * 0.43, Math.PI * 0.43);
+      ctx.stroke();
+      ctx.strokeStyle = '#181818';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-3, -21);
+      ctx.lineTo(-3, 21);
+      ctx.stroke();
+      ctx.restore();
+
+      // Horizontal arrow gripped at hip
+      ctx.strokeStyle = u.weaponTier >= 3 || isGoldUnit ? '#ff7b1a' : '#101010';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(sx - 6, sy + 17);
+      ctx.lineTo(sx + 25, sy + 17);
+      ctx.stroke();
+      ctx.fillStyle = u.weaponTier >= 3 ? '#ff941a' : '#101010';
+      ctx.beginPath();
+      ctx.moveTo(sx + 23, sy + 14.5);
+      ctx.lineTo(sx + 30, sy + 17);
+      ctx.lineTo(sx + 23, sy + 19.5);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+
     drawLimb(ctx, sx, sy + 2, sx + 9, sy + 4, sx + 17, sy + 1);
     drawLimb(ctx, sx, sy + 2, sx + 3 - drawBack, sy + 5, sx + 9 - drawBack, sy + 1);
 
@@ -1025,7 +1089,6 @@ function drawWeaponsAndArms(
     ctx.moveTo(sx + 6 - drawBack, sy + 1);
     ctx.lineTo(sx + 32 - drawBack * 0.4, sy + 1);
     ctx.stroke();
-    // Arrowhead
     ctx.fillStyle = u.weaponTier >= 3 ? '#ff941a' : '#121212';
     ctx.beginPath();
     ctx.moveTo(sx + 30 - drawBack * 0.4, sy - 2.5);
@@ -1119,10 +1182,12 @@ function drawWeaponsAndArms(
     return;
   }
 
-  // 4. MAGIKILL / MERIC / DEADKAI: Official Trident Staff!
+  // 4. MAGIKILL / MERIC / DEADKAI: Exact MagikillLegacy.png Two-Handed Tall Vertical Staff!
   if (u.type === 'magikill' || u.type === 'meric' || u.type === 'deadkai') {
-    const raise = u.state === 'attack' ? Math.sin(u.attackAnimProgress * Math.PI) * 12 : 0;
-    drawLimb(ctx, sx, sy + 2, sx + 8, sy + 6 - raise * 0.4, sx + 16, sy + 2 - raise);
+    const raise = u.state === 'attack' ? Math.sin(u.attackAnimProgress * Math.PI) * 14 : 0;
+    // Both hands gripping vertical staff (upper & lower grip!)
+    drawLimb(ctx, sx, sy + 2, sx + 7, sy + 1 - raise * 0.5, sx + 15, sy - 4 - raise);
+    drawLimb(ctx, sx - 1, sy + 4, sx + 6, sy + 10 - raise * 0.3, sx + 15, sy + 7 - raise * 0.6);
 
     if (u.type === 'magikill' && u.skin === 'classic' && u.weaponTier >= 2) {
       const staffImg = getLoadedImage(ASSETS.equip.magikillStaff);
@@ -1138,26 +1203,34 @@ function drawWeaponsAndArms(
         : u.type === 'deadkai'
         ? '#5b2287'
         : u.skin === 'classic'
-        ? '#c91a1a'
+        ? u.weaponTier >= 1
+          ? '#c91a1a'
+          : '#0e0e0e'
         : gearColor;
     ctx.lineWidth = 3.8;
     ctx.beginPath();
     ctx.moveTo(sx + 15, 1 - raise * 0.4);
-    ctx.lineTo(sx + 17, sy - 20 - raise);
+    ctx.lineTo(sx + 16, sy - 19 - raise);
     ctx.stroke();
 
-    const orbColor =
-      u.type === 'meric'
-        ? '#5ef59b'
-        : u.type === 'deadkai'
-        ? '#c26eff'
-        : u.skin !== 'classic'
-        ? accentColor
-        : '#ff9514';
-    ctx.fillStyle = orbColor;
-    ctx.beginPath();
-    ctx.arc(sx + 17, sy - 22 - raise, 5.5 + Math.sin(time * 9) * 0.8, 0, Math.PI * 2);
-    ctx.fill();
+    // Base staff chalice crown / magical orb
+    if (u.type === 'magikill' && u.skin === 'classic' && u.weaponTier === 0) {
+      ctx.fillStyle = '#0e0e0e';
+      ctx.fillRect(sx + 12.5, sy - 22 - raise, 7, 4.5);
+    } else {
+      const orbColor =
+        u.type === 'meric'
+          ? '#5ef59b'
+          : u.type === 'deadkai'
+          ? '#c26eff'
+          : u.skin !== 'classic'
+          ? accentColor
+          : '#ff9514';
+      ctx.fillStyle = orbColor;
+      ctx.beginPath();
+      ctx.arc(sx + 16, sy - 21 - raise, 5.2 + Math.sin(time * 9) * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
     return;
   }
 
@@ -1219,15 +1292,48 @@ function drawWeaponsAndArms(
   ctx.save();
   ctx.translate(sx + 1, sy + 2);
   if (u.isBlocking) {
-    drawLimb(ctx, 0, 0, 8, 4, 14, -2);
-    ctx.strokeStyle = '#e8c42e';
-    ctx.lineWidth = 4.2;
+    // Exact Swordwrath_Block.png: two-handed vertical defensive blade raised straight before face!
+    drawLimb(ctx, 0, 0, 8, 5, 13, -1);
+    drawLimb(ctx, -2, 1, 6, 7, 13, 3);
+    const guardCol = u.skin === 'classic' ? '#c99b18' : accentColor;
+    const bladeCol =
+      u.skin !== 'classic'
+        ? accentColor
+        : u.weaponTier >= 3
+        ? '#e8c426'
+        : u.weaponTier >= 2
+        ? '#e0e6ed'
+        : '#141414';
+    ctx.strokeStyle = '#140f08';
+    ctx.lineWidth = 4.5;
     ctx.beginPath();
-    ctx.moveTo(14, 7);
-    ctx.lineTo(15, -20);
+    ctx.moveTo(14, 9);
+    ctx.lineTo(14, -24);
+    ctx.stroke();
+    ctx.strokeStyle = bladeCol;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(14, 8);
+    ctx.lineTo(14, -23);
+    ctx.stroke();
+    ctx.fillStyle = guardCol;
+    ctx.fillRect(9, 2, 10, 3.6);
+    ctx.strokeStyle = 'rgba(255, 248, 200, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(16, -7, 12, -0.9, 0.9);
     ctx.stroke();
   } else {
-    ctx.rotate(swingAngle);
+    // 3-hit combo & overhead leap slash kinematics!
+    const comboAngle =
+      u.state === 'leap'
+        ? swingAngle * 1.28 - 0.35
+        : u.state === 'attack' && u.attackVariant === 1
+        ? -swingAngle * 0.92 + 0.2
+        : u.state === 'attack' && u.attackVariant === 2
+        ? swingAngle * 1.18 - 0.25
+        : swingAngle;
+    ctx.rotate(comboAngle);
     drawLimb(ctx, 0, 0, 8, 6, 15, 4);
 
     if (u.type === 'clubman') {
@@ -1239,6 +1345,31 @@ function drawWeaponsAndArms(
       ctx.lineTo(21, -16);
       ctx.lineTo(27, -14);
       ctx.lineTo(17, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (u.type === 'minion') {
+      // Exact Minion2.png: brown wrapped handle + jagged barbed lightning-forked silver blade!
+      ctx.strokeStyle = '#8a6220';
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(9, 9);
+      ctx.lineTo(17, 2);
+      ctx.stroke();
+      ctx.fillStyle = '#c4c7cc';
+      ctx.strokeStyle = '#323438';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(16, 2);
+      ctx.lineTo(24, -4);
+      ctx.lineTo(22, -6);
+      ctx.lineTo(31, -9);
+      ctx.lineTo(38, -21);
+      ctx.lineTo(34, -9);
+      ctx.lineTo(39, -8);
+      ctx.lineTo(30, -5);
+      ctx.lineTo(25, -2);
+      ctx.lineTo(18, 4);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -1257,8 +1388,8 @@ function drawWeaponsAndArms(
       ctx.closePath();
       ctx.fill();
     } else {
-      // Iconic Swordwrath Curved Scimitar (matching user_control_swl.jpg!)
-      const bladeLen = 22 + u.weaponTier * 2.8;
+      const bladeLen = 23 + u.weaponTier * 2.8;
+      const isBaseSword = u.skin === 'classic' && u.weaponTier <= 1;
       const bladeCol =
         u.skin === 'lava'
           ? '#ff5a14'
@@ -1273,48 +1404,80 @@ function drawWeaponsAndArms(
           : u.skin === 'pyroblaze'
           ? '#ffaa1d'
           : u.weaponTier >= 3
-          ? '#e8c426'
+          ? '#e5be24'
           : u.weaponTier >= 2
           ? '#d9e0e8'
-          : '#aeb6bf';
+          : '#0e0e0e';
 
-      // Crossguard
-      ctx.strokeStyle = u.skin === 'classic' ? '#c99b18' : accentColor;
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.moveTo(12, 1);
-      ctx.lineTo(19, 6);
-      ctx.stroke();
-
-      // Curved scimitar blade pointing forward-up
-      ctx.fillStyle = bladeCol;
-      ctx.strokeStyle = '#332506';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(15, 2);
-      ctx.quadraticCurveTo(18 + bladeLen * 0.55, -bladeLen * 0.35, 16 + bladeLen * 0.85, -bladeLen * 0.88);
-      ctx.quadraticCurveTo(14 + bladeLen * 0.72, -bladeLen * 0.18, 17, 5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Iconic jewels on Lv3 classic Swordwrath scimitar (from user_control_swl.jpg!)
-      if (u.skin === 'classic' && u.weaponTier >= 3) {
-        ctx.fillStyle = '#e82a2a';
+      if (isBaseSword) {
+        // Exact Swordwrath_SWS.png: straight tapered black-steel blade + flared trapezoidal golden crossguard + oval pommel!
+        ctx.fillStyle = '#a87608';
         ctx.beginPath();
-        ctx.arc(24, -6, 1.8, 0, Math.PI * 2);
+        ctx.ellipse(9, 8.5, 4.4, 2.2, -0.68, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#9932ff';
         ctx.beginPath();
-        ctx.arc(30, -13, 1.8, 0, Math.PI * 2);
+        ctx.moveTo(12, 1);
+        ctx.lineTo(16, -3);
+        ctx.lineTo(17.5, 2.5);
+        ctx.lineTo(22, 6);
+        ctx.lineTo(18.5, 9.2);
+        ctx.lineTo(14.5, 4.5);
+        ctx.closePath();
         ctx.fill();
+        ctx.fillStyle = bladeCol;
+        ctx.beginPath();
+        ctx.moveTo(15.5, 2.5);
+        ctx.lineTo(16 + bladeLen * 0.92, -bladeLen * 0.85);
+        ctx.lineTo(18, 5.2);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        // Lv2 Broadsword / Lv3 Jeweled Curved Scimitar (exact User_Control_in_SWL.png!) / Skinned Blade
+        ctx.strokeStyle = u.skin === 'classic' ? '#c99b18' : accentColor;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(12, 1);
+        ctx.lineTo(19, 6);
+        ctx.stroke();
+
+        ctx.fillStyle = bladeCol;
+        ctx.strokeStyle = '#332506';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(15, 2);
+        ctx.quadraticCurveTo(18 + bladeLen * 0.55, -bladeLen * 0.35, 16 + bladeLen * 0.88, -bladeLen * 0.9);
+        ctx.quadraticCurveTo(14 + bladeLen * 0.72, -bladeLen * 0.18, 17, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Iconic jewels on Lv3 classic Swordwrath scimitar (ruby, sapphire, amethyst!)
+        if (u.skin === 'classic' && u.weaponTier >= 3) {
+          ctx.fillStyle = '#e82a2a';
+          ctx.beginPath();
+          ctx.arc(23.5, -5.5, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#26b7ff';
+          ctx.beginPath();
+          ctx.arc(27, -9.5, 1.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#9932ff';
+          ctx.beginPath();
+          ctx.arc(31, -14, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
-      if ((u.state === 'attack' || u.state === 'leap') && u.attackAnimProgress > 0.34 && u.attackAnimProgress < 0.74) {
-        ctx.strokeStyle = u.rageTimer > 0 ? 'rgba(255, 58, 32, 0.75)' : 'rgba(255, 248, 210, 0.6)';
-        ctx.lineWidth = 4.5;
+      if ((u.state === 'attack' || u.state === 'leap') && u.attackAnimProgress > 0.32 && u.attackAnimProgress < 0.76) {
+        ctx.strokeStyle =
+          u.state === 'leap'
+            ? 'rgba(255, 232, 74, 0.88)'
+            : u.rageTimer > 0
+            ? 'rgba(255, 58, 32, 0.82)'
+            : 'rgba(255, 248, 210, 0.68)';
+        ctx.lineWidth = u.state === 'leap' ? 5.4 : 4.2;
         ctx.beginPath();
-        ctx.arc(12, 0, bladeLen * 0.95, -1.5, 0.45);
+        ctx.arc(12, 0, bladeLen * 0.98, -1.5, 0.45);
         ctx.stroke();
       }
     }
@@ -1335,6 +1498,47 @@ function drawCustomSkinShield(
   const ry = u.isBlocking ? 17 : 18;
   ctx.save();
   ctx.translate(sx, sy);
+
+  // Exact Spearton_SwL.png Lv0 Base Wooden Plank Shield with 2 horizontal bolted bars!
+  if (u.skin === 'classic' && u.type !== 'stone_giant' && !isGoldUnit && u.armorTier <= 0) {
+    ctx.fillStyle = '#733e06';
+    ctx.strokeStyle = '#381c02';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx + 1, ry + 1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.clip();
+    // Vertical plank seams
+    ctx.strokeStyle = 'rgba(40, 18, 2, 0.55)';
+    ctx.lineWidth = 1.4;
+    for (let px = -9; px <= 9; px += 4.5) {
+      ctx.beginPath();
+      ctx.moveTo(px, -ry);
+      ctx.lineTo(px, ry);
+      ctx.stroke();
+    }
+    // 2 Horizontal wooden cross-braces with dark bolt rivets
+    ctx.fillStyle = '#9e5c12';
+    ctx.strokeStyle = '#472504';
+    ctx.lineWidth = 1.2;
+    for (const by of [-7, 5]) {
+      ctx.fillRect(-rx, by, rx * 2, 4.5);
+      ctx.strokeRect(-rx, by, rx * 2, 4.5);
+      ctx.fillStyle = '#301402';
+      ctx.beginPath();
+      ctx.arc(-rx + 4, by + 2.2, 1.3, 0, Math.PI * 2);
+      ctx.arc(rx - 4, by + 2.2, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#9e5c12';
+    }
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
 
   // Outer shield ring & dome
   ctx.fillStyle =

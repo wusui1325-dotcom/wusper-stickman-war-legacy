@@ -12,15 +12,19 @@ import { ORDER_UNIT_LIST, UNIT_STATS } from '../data/units';
 import { SKIN_LIST, SKINS, STATUE_MODELS, STATUE_TEXTURES } from '../data/skins';
 import { SPELL_LIST, SPELLS } from '../data/spells';
 import { ACHIEVEMENTS, DAILY_REWARDS, WEEKLY_MISSIONS } from '../data/missions';
-import { getContestantById, TOURNAMENT_MATCH_TYPES } from '../data/tournament';
+import { getContestantById, TOURNAMENT_CONTESTANTS, TOURNAMENT_MATCH_TYPES } from '../data/tournament';
 import { t, UI_TEXT } from '../data/i18n';
 import { ASSETS, getPortraitUrl } from '../assets/AssetLoader';
 import { saveManager } from '../state/SaveManager';
 
 interface ArmoryTrack {
   key: keyof ArmoryUpgrades;
+  shortTag: { 'zh-TW': string; en: string };
   label: { 'zh-TW': string; en: string };
   desc: { 'zh-TW': string; en: string };
+  // Hotspot box position relative to the pedestal container (%)
+  boxLeft: number;
+  boxTop: number;
 }
 
 const ARMORY_GROUPS: Array<{
@@ -29,69 +33,182 @@ const ARMORY_GROUPS: Array<{
   tracks: ArmoryTrack[];
 }> = [
   {
+    unit: 'statue',
+    title: { 'zh-TW': '秩序雕像 & 城堡', en: 'Statue & Castle' },
+    tracks: [
+      {
+        key: 'statueCrown',
+        shortTag: { 'zh-TW': '皇冠', en: 'Crown' },
+        label: { 'zh-TW': '雕像皇冠 (被動黃金)', en: 'Statue Crown' },
+        desc: { 'zh-TW': '每級自動產出 +2 黃金/秒', en: '+2 gold/second per level.' },
+        boxLeft: -4,
+        boxTop: 6,
+      },
+      {
+        key: 'castleArchidon',
+        shortTag: { 'zh-TW': '城弓', en: 'Castle' },
+        label: { 'zh-TW': '城堡弓箭手', en: 'Castle Archer' },
+        desc: { 'zh-TW': '每級提升 +25% 城堡弓手傷害與數量 (Lv3 火焰箭)', en: '+25% Castle Archidon damage & volley per level (Fire Arrows Lv3).' },
+        boxLeft: -4,
+        boxTop: 38,
+      },
+      {
+        key: 'statueHealth',
+        shortTag: { 'zh-TW': '雕像', en: 'Size' },
+        label: { 'zh-TW': '雕像體積與生命', en: 'Statue Size' },
+        desc: { 'zh-TW': '每級大幅提升 +100% 雕像最大生命值', en: '+100% hitpoints to Statue per level.' },
+        boxLeft: -4,
+        boxTop: 70,
+      },
+    ],
+  },
+  {
     unit: 'miner',
     title: { 'zh-TW': '礦工', en: 'Miner' },
     tracks: [
-      { key: 'minerPickaxe', label: { 'zh-TW': '十字鎬 (採礦速度)', en: 'Pickaxe (Mining Speed)' }, desc: { 'zh-TW': '每級提升 +30% 採礦速度', en: '+30% mining speed per level' } },
-      { key: 'minerBag', label: { 'zh-TW': '金礦袋 (負重容量)', en: 'Miner Bag (Capacity)' }, desc: { 'zh-TW': '40 → 55 → 75 → 100 黃金', en: '40 → 55 → 75 → 100 Gold' } },
+      {
+        key: 'minerPickaxe',
+        shortTag: { 'zh-TW': '鎬', en: 'Pick' },
+        label: { 'zh-TW': '礦工十字鎬', en: 'Miner Pick Axe' },
+        desc: { 'zh-TW': '每級提升 +20% 採礦速度與揮鎬效率', en: '+20% mining rate per level.' },
+        boxLeft: 4,
+        boxTop: 14,
+      },
+      {
+        key: 'minerBag',
+        shortTag: { 'zh-TW': '袋', en: 'Bag' },
+        label: { 'zh-TW': '礦工金礦袋', en: 'Miner Bag' },
+        desc: { 'zh-TW': '每級提升 +20% 金礦負重上限 (40 → 55 → 75 → 100)', en: '+20% Miner bag size per level (40 → 55 → 75 → 100 Gold).' },
+        boxLeft: 2,
+        boxTop: 58,
+      },
     ],
   },
   {
     unit: 'swordwrath',
     title: { 'zh-TW': '劍士', en: 'Swordwrath' },
     tracks: [
-      { key: 'swordwrathSword', label: { 'zh-TW': '利劍 (攻擊傷害)', en: 'Sword (Damage)' }, desc: { 'zh-TW': '12 → 14.4 → 16.8 → 19.2', en: '12 → 14.4 → 16.8 → 19.2' } },
-      { key: 'swordwrathHelmet', label: { 'zh-TW': '頭盔 (生命 & 移速)', en: 'Helmet (HP & Speed)' }, desc: { 'zh-TW': '80 → 96 → 112 → 128 HP + 移速', en: '80 → 96 → 112 → 128 HP + Speed' } },
+      {
+        key: 'swordwrathHelmet',
+        shortTag: { 'zh-TW': '盔', en: 'Helm' },
+        label: { 'zh-TW': '劍士頭盔', en: 'Swordwrath Helmet' },
+        desc: { 'zh-TW': '每級 +20% 生命值與 +10% 移動速度', en: '+20% health & +10% footspeed per level.' },
+        boxLeft: 4,
+        boxTop: 52,
+      },
+      {
+        key: 'swordwrathSword',
+        shortTag: { 'zh-TW': '劍', en: 'Sword' },
+        label: { 'zh-TW': '劍士利劍', en: 'Swordwrath Sword' },
+        desc: { 'zh-TW': '每級提升 +20% 劍士攻擊傷害與連擊威力', en: '+20% Swordwrath damage per level.' },
+        boxLeft: 66,
+        boxTop: 22,
+      },
     ],
   },
   {
     unit: 'archidon',
     title: { 'zh-TW': '弓箭手', en: 'Archidon' },
     tracks: [
-      { key: 'archidonBow', label: { 'zh-TW': '長弓 (傷害 & 火焰箭)', en: 'Bow (Damage & Fire Arrows)' }, desc: { 'zh-TW': '10 → 12.5 → 15 → 18 (3級火焰箭!)', en: '10 → 12.5 → 15 → 18 (Fire Arrows Lv3!)' } },
-      { key: 'archidonHelmet', label: { 'zh-TW': '箭袋與頭盔 (生命 & 射速)', en: 'Helm & Quiver (HP & Rate)' }, desc: { 'zh-TW': '提升生命與拉弓射速', en: 'Increases HP & fire rate' } },
+      {
+        key: 'archidonHelmet',
+        shortTag: { 'zh-TW': '盔', en: 'Helm' },
+        label: { 'zh-TW': '弓箭手頭盔', en: 'Archidon Helmet' },
+        desc: { 'zh-TW': '每級提升生命值與拉弓射擊速度', en: '+15% health & faster bow draw rate per level.' },
+        boxLeft: 6,
+        boxTop: 16,
+      },
+      {
+        key: 'archidonBow',
+        shortTag: { 'zh-TW': '弓', en: 'Bow' },
+        label: { 'zh-TW': '弓箭手長弓與箭袋', en: 'Archidon Bow & Quiver' },
+        desc: { 'zh-TW': '每級 +20% 弓箭傷害 (Lv3 解鎖熾熱火焰箭!)', en: '+20% Archidon damage per level (Lv3 unlocks Fire Arrows!).' },
+        boxLeft: 64,
+        boxTop: 24,
+      },
     ],
   },
   {
     unit: 'spearton',
     title: { 'zh-TW': '矛士', en: 'Spearton' },
     tracks: [
-      { key: 'speartonSpear', label: { 'zh-TW': '長矛 (傷害)', en: 'Spear (Damage)' }, desc: { 'zh-TW': '15 → 18.75 → 22.5 → 26.25', en: '15 → 18.75 → 22.5 → 26.25' } },
-      { key: 'speartonShield', label: { 'zh-TW': '圓盾 (格擋率 & 生命)', en: 'Shield (Block & HP)' }, desc: { 'zh-TW': '提升被動格擋率與 +10% HP', en: 'Passive block chance & +10% HP' } },
-      { key: 'speartonHelmet', label: { 'zh-TW': '斯巴達頭盔 (生命)', en: 'Helmet (HP)' }, desc: { 'zh-TW': '每級大幅提升 +20% 生命值', en: '+20% HP per level' } },
+      {
+        key: 'speartonHelmet',
+        shortTag: { 'zh-TW': '盔', en: 'Helm' },
+        label: { 'zh-TW': '矛士斯巴達頭盔', en: 'Spearton Helmet' },
+        desc: { 'zh-TW': '每級大幅提升 +20% 矛士最大生命值', en: '+20% Spearton health per level.' },
+        boxLeft: 32,
+        boxTop: 2,
+      },
+      {
+        key: 'speartonShield',
+        shortTag: { 'zh-TW': '盾', en: 'Shield' },
+        label: { 'zh-TW': '矛士大圓盾', en: 'Spearton Shield' },
+        desc: { 'zh-TW': '每級 +10% 生命值與 +10% 自動舉盾格擋機率', en: '+10% health & +10% block chance per level.' },
+        boxLeft: 4,
+        boxTop: 46,
+      },
+      {
+        key: 'speartonSpear',
+        shortTag: { 'zh-TW': '矛', en: 'Spear' },
+        label: { 'zh-TW': '矛士戰矛', en: 'Spearton Spear' },
+        desc: { 'zh-TW': '每級提升 +25% 矛刺與擲矛傷害', en: '+25% Spearton melee & spear throw damage per level.' },
+        boxLeft: 66,
+        boxTop: 28,
+      },
     ],
   },
   {
     unit: 'magikill',
     title: { 'zh-TW': '巫師', en: 'Magikill' },
     tracks: [
-      { key: 'magikillStaff', label: { 'zh-TW': '法杖 (爆裂傷害 & 移速)', en: 'Staff (Blast Damage & Speed)' }, desc: { 'zh-TW': '50 → 57.5 → 65 → 72.5 AoE', en: '50 → 57.5 → 65 → 72.5 AoE' } },
-      { key: 'magikillMinions', label: { 'zh-TW': '僕從上限 (2→5名)', en: 'Minions (2 → 5 Max)' }, desc: { 'zh-TW': '每名巫師可召喚更多更強的僕從', en: 'More & tougher summoned Minions' } },
+      {
+        key: 'magikillMinions',
+        shortTag: { 'zh-TW': '帽', en: 'Hat' },
+        label: { 'zh-TW': '巫師尖帽 (僕從上限)', en: 'Magikill Hat (Minions)' },
+        desc: { 'zh-TW': '每級 +1 名召喚僕從上限 (2 → 3 → 4 → 5 名)', en: '+1 max summoned Minions per level (2 → 5).' },
+        boxLeft: 6,
+        boxTop: 10,
+      },
+      {
+        key: 'magikillStaff',
+        shortTag: { 'zh-TW': '杖', en: 'Staff' },
+        label: { 'zh-TW': '巫師魔杖 (爆裂法術)', en: 'Magikill Staff' },
+        desc: { 'zh-TW': '每級 +15% 爆裂衝擊傷害與眩暈時間', en: '+15% Magikill Blast damage & stun time per level.' },
+        boxLeft: 64,
+        boxTop: 14,
+      },
     ],
   },
   {
     unit: 'giant',
     title: { 'zh-TW': '巨人', en: 'Giant' },
     tracks: [
-      { key: 'giantClub', label: { 'zh-TW': '巨棒 (範圍重擊)', en: 'Club (AoE Smash)' }, desc: { 'zh-TW': '25 → 31 → 38 → 46 範圍傷害', en: '25 → 31 → 38 → 46 AoE' } },
-      { key: 'giantGrowth', label: { 'zh-TW': '巨人成長 (生命 & 體型)', en: 'Giant Growth (HP & Size)' }, desc: { 'zh-TW': '1000 → 1300 → 1600 → 1900 HP', en: '1000 → 1300 → 1600 → 1900 HP' } },
-    ],
-  },
-  {
-    unit: 'statue',
-    title: { 'zh-TW': '秩序雕像 & 城堡', en: 'Statue & Castle' },
-    tracks: [
-      { key: 'statueHealth', label: { 'zh-TW': '雕像生命與體積', en: 'Statue Health / Size' }, desc: { 'zh-TW': '大幅提升雕像耐久度', en: 'Massively boosts Statue HP' } },
-      { key: 'statueCrown', label: { 'zh-TW': '雕像皇冠 (被動黃金)', en: 'Statue Crown (Passive Gold)' }, desc: { 'zh-TW': '自動穩定產出黃金', en: 'Boosts automatic Gold income' } },
-      { key: 'castleArchidon', label: { 'zh-TW': '城堡弓箭手', en: 'Castle Archidons' }, desc: { 'zh-TW': '增加城牆守軍與傷害 (3級火箭!)', en: 'More castle archers (Fire Arrows Lv3!)' } },
+      {
+        key: 'giantGrowth',
+        shortTag: { 'zh-TW': '體', en: 'Size' },
+        label: { 'zh-TW': '巨人成長', en: 'Giant Growth' },
+        desc: { 'zh-TW': '每級 +30% 巨人生命值與體型威懾 (1000 → 1900 HP)', en: '+30% Giant health & size per level (1000 → 1900 HP).' },
+        boxLeft: 6,
+        boxTop: 42,
+      },
+      {
+        key: 'giantClub',
+        shortTag: { 'zh-TW': '棒', en: 'Club' },
+        label: { 'zh-TW': '巨人巨木棒', en: 'Giant Club' },
+        desc: { 'zh-TW': '每級提升範圍砸擊與地震衝擊傷害', en: '+24% Giant club & earthquake splash damage per level.' },
+        boxLeft: 64,
+        boxTop: 16,
+      },
     ],
   },
 ];
 
-// 1:1 OFFICIAL ARMORY HALL (with Armory Preview stone hall backdrop!)
+// 1:1 OFFICIAL INTERACTIVE STONE-PEDESTAL ARMORY (exact SWL_Armory_Official.png!)
 export function renderArmoryHTML(
   save: GlobalSaveData,
-  target: 'campaign' | 'endless' | 'tournament'
+  target: 'campaign' | 'endless' | 'tournament',
+  selectedKey: keyof ArmoryUpgrades = 'minerPickaxe'
 ): string {
   const lang = save.language;
   const holder =
@@ -103,88 +220,177 @@ export function renderArmoryHTML(
   const unlocked =
     target === 'campaign' ? saveManager.activeSlot.unlockedUnits : ORDER_UNIT_LIST;
 
-  const cards = ARMORY_GROUPS.map((grp) => {
-    const isLocked = grp.unit !== 'statue' && !unlocked.includes(grp.unit);
-    const tracksHtml = grp.tracks
-      .map((tr) => {
-        const lv = holder.upgrades[tr.key];
-        const pips = [0, 1, 2]
-          .map((i) => `<span class="pip ${i < lv ? 'filled' : ''}"></span>`)
-          .join('');
-        const canBuy = !isLocked && lv < 3 && holder.upgradePoints > 0;
-        return `
-          <div style="border-top:1px solid rgba(240,196,98,0.28); padding-top:8px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <strong style="font-size:15px; color:#fff2cc;">${t(tr.label, lang)}</strong>
-              <button class="swl-btn-sm ${lv >= 3 ? 'swl-btn-wood' : 'swl-btn-gold'}"
-                      data-upgrade-key="${tr.key}" data-upgrade-target="${target}"
-                      ${canBuy ? '' : 'disabled'}>
-                ${lv >= 3 ? t(UI_TEXT.maxed, lang) : '+1'}
-              </button>
-            </div>
-            <div style="font-size:12px; color:#e5cfa0; margin:2px 0 6px;">${t(tr.desc, lang)}</div>
-            <div class="upgrade-pips">${pips}</div>
-          </div>
-        `;
-      })
-      .join('');
+  // Find selected track & group
+  let selGroup = ARMORY_GROUPS[1];
+  let selTrack = selGroup.tracks[0];
+  for (const g of ARMORY_GROUPS) {
+    const f = g.tracks.find((tr) => tr.key === selectedKey);
+    if (f) {
+      selGroup = g;
+      selTrack = f;
+      break;
+    }
+  }
+  const selLocked = selGroup.unit !== 'statue' && !unlocked.includes(selGroup.unit);
+  const selLv = holder.upgrades[selTrack.key];
+  const selCanBuy = !selLocked && selLv < 3 && holder.upgradePoints > 0;
 
+  const renderHotspot = (tr: ArmoryTrack, isLocked: boolean) => {
+    const lv = holder.upgrades[tr.key];
+    const isSel = tr.key === selTrack.key;
+    const canUp = !isLocked && lv < 3 && holder.upgradePoints > 0;
+    const pips = [0, 1, 2]
+      .map((i) => `<span class="arm-box-pip ${i < lv ? 'on' : ''}"></span>`)
+      .join('');
     return `
-      <div class="swl-wood-card" style="${isLocked ? 'opacity:0.74;' : ''}">
-        <div style="display:flex; align-items:center; gap:10px;">
-          ${
-            grp.unit !== 'statue'
-              ? `<canvas class="skin-preview-canvas" data-unit="${grp.unit}" data-skin="${save.equippedSkins[grp.unit]}" data-tier="${Math.max(1, holder.upgrades[grp.tracks[0].key])}" width="66" height="72" style="background:radial-gradient(circle, rgba(255,220,120,0.25), rgba(20,12,4,0.45)); border:2px solid #c48832; border-radius:8px;"></canvas>`
-              : `<canvas class="statue-preview-canvas" data-model="${save.equippedStatueModel}" data-tex="${save.equippedStatueTexture}" width="66" height="72" style="background:radial-gradient(circle, rgba(255,220,120,0.25), rgba(20,12,4,0.45)); border:2px solid #c48832; border-radius:8px;"></canvas>`
-          }
-          <div>
-            <h3 style="font-family:var(--font-display); color:#ffe552; font-size:19px; text-shadow:0 2px 3px #000;">${t(grp.title, lang)}</h3>
-            ${isLocked ? `<span style="font-size:12px; color:#ff948a; font-weight:800;">🔒 ${t(UI_TEXT.locked, lang)}</span>` : ''}
+      <button
+        type="button"
+        class="swl-arm-hotspot ${isSel ? 'selected' : ''} ${lv >= 3 ? 'maxed' : ''} ${isLocked ? 'locked' : ''}"
+        style="left:${tr.boxLeft}%; top:${tr.boxTop}%;"
+        data-select-upgrade="${tr.key}"
+        title="${t(tr.label, lang)} (Lv ${lv}/3)"
+      >
+        ${canUp ? `<img src="${ASSETS.ui.upgradePoint}" class="arm-up-badge" alt="+" />` : ''}
+        <span class="arm-box-tag">${t(tr.shortTag, lang)}</span>
+        <span class="arm-box-pips">${pips}</span>
+      </button>
+    `;
+  };
+
+  const statueGroup = ARMORY_GROUPS[0];
+  const unitGroups = ARMORY_GROUPS.slice(1);
+
+  const statueHotspots = statueGroup.tracks.map((tr) => renderHotspot(tr, false)).join('');
+
+  const pedestalsHtml = unitGroups
+    .map((grp) => {
+      const unitType = grp.unit as OrderUnitType;
+      const isLocked = !unlocked.includes(unitType);
+      const primaryTier = Math.max(
+        1,
+        ...grp.tracks.map((tr) => holder.upgrades[tr.key])
+      );
+      const hotspots = grp.tracks.map((tr) => renderHotspot(tr, isLocked)).join('');
+      const isGiant = unitType === 'giant';
+      return `
+        <div class="swl-arm-pedestal ${isLocked ? 'is-locked' : ''} ${selGroup.unit === grp.unit ? 'is-active-unit' : ''}">
+          <div class="swl-arm-unit-stage">
+            <canvas
+              class="skin-preview-canvas swl-arm-unit-canvas ${isGiant ? 'is-giant' : ''}"
+              data-unit="${unitType}"
+              data-skin="${save.equippedSkins[unitType]}"
+              data-tier="${primaryTier}"
+              width="126"
+              height="148"
+            ></canvas>
+            ${hotspots}
+            ${isLocked ? `<div class="arm-lock-pill">🔒</div>` : ''}
+          </div>
+          <div class="swl-stone-slab">
+            <span>${t(grp.title, lang)}</span>
           </div>
         </div>
-        ${tracksHtml}
-      </div>
-    `;
-  }).join('');
+      `;
+    })
+    .join('');
+
+  const detailPips = [0, 1, 2]
+    .map((i) => `<span class="pip ${i < selLv ? 'filled' : ''}"></span>`)
+    .join('');
 
   return `
-    <div class="meta-wrap">
-      <div class="swl-wood-bar-strip">
-        <div class="swl-pill-gold">
-          ⭐ ${t(UI_TEXT.upgradePoints, lang)}: <strong>${holder.upgradePoints}</strong>
+    <div class="swl-armory-stage">
+      <!-- UPPER HALF: Statue + 3 Red Upgrade Boxes (left) & Hanging Wooden Detail Board (right) -->
+      <div class="swl-armory-upper">
+        <div class="swl-armory-statue-zone">
+          <div class="swl-arm-statue-hotspots">${statueHotspots}</div>
+          <div class="swl-arm-statue-figure">
+            <canvas
+              class="statue-preview-canvas swl-arm-statue-canvas"
+              data-model="${save.equippedStatueModel}"
+              data-tex="${save.equippedStatueTexture}"
+              width="150"
+              height="190"
+            ></canvas>
+            <div class="swl-stone-slab statue-slab">${t(statueGroup.title, lang)}</div>
+          </div>
         </div>
-        <button class="swl-btn-sm swl-btn-wood" id="btn-refund-upgrades" data-upgrade-target="${target}">
-          ↺ ${t(UI_TEXT.resetPoints, lang)}
-        </button>
+
+        <div class="swl-armory-board-col">
+          <div class="swl-armory-subsigns">
+            <div class="swl-hanging-wood-chip">
+              <img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" alt="pts" />
+              <span>${lang === 'zh-TW' ? '升級點數' : 'UPGRADES'}: <strong>${holder.upgradePoints}</strong></span>
+            </div>
+            <button class="swl-hanging-wood-chip btn-reset-chip" id="btn-refund-upgrades" data-upgrade-target="${target}" type="button">
+              ↺ ${t(UI_TEXT.resetPoints, lang)}
+            </button>
+          </div>
+
+          <div class="swl-armory-detail-plank">
+            <div class="arm-detail-top">
+              <div>
+                <div class="arm-detail-unit">${t(selGroup.title, lang)}</div>
+                <h3 class="arm-detail-title">${t(selTrack.label, lang)}</h3>
+              </div>
+              <div class="arm-detail-lv">Lv ${selLv} / 3</div>
+            </div>
+            <p class="arm-detail-desc">${t(selTrack.desc, lang)}</p>
+            <div class="arm-detail-foot">
+              <div class="upgrade-pips">${detailPips}</div>
+              <button
+                class="${selLocked ? 'swl-btn-wood' : selLv >= 3 ? 'swl-btn-wood' : 'swl-btn-green'}"
+                data-upgrade-key="${selTrack.key}"
+                data-upgrade-target="${target}"
+                ${selCanBuy ? '' : 'disabled'}
+              >
+                ${
+                  selLocked
+                    ? `🔒 ${t(UI_TEXT.locked, lang)}`
+                    : selLv >= 3
+                    ? `✓ ${t(UI_TEXT.maxed, lang)}`
+                    : `<img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" /> ${lang === 'zh-TW' ? '升級 (1點)' : 'UPGRADE'}`
+                }
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
-      <div class="card-grid">${cards}</div>
+
+      <!-- BOTTOM ROW: 6 Official Stone Pedestals standing on emerald hill (exact SWL_Armory_Official.png!) -->
+      <div class="swl-armory-pedestals-row">
+        ${pedestalsHtml}
+      </div>
     </div>
   `;
 }
 
-// 1:1 OFFICIAL SKINS MENU (exact match to skin_menu.png! Live Army Parade on the Green Hill + Wooden Skin Selector!)
+// 1:1 OFFICIAL SKINS MENU (exact match to SkinMenuSWL.png: Army Parade on green hill + Double-Decker Wooden Cabinet Showcase & Horizontal 10-Skin Carousel!)
 export function renderSkinsHTML(
   save: GlobalSaveData,
   activeTab: 'units' | 'statues',
-  selectedUnit: OrderUnitType
+  selectedUnit: OrderUnitType,
+  previewSkinId?: SkinId
 ): string {
   const lang = save.language;
   const fullSet = saveManager.getMatchingFullSetSkin();
+  const activeSkin: SkinId = previewSkinId || save.equippedSkins[selectedUnit] || 'classic';
 
   // Live Interactive Army Parade on Green Hill (Statue + 6 Order Units side by side!)
   const paradeHTML = `
     <div class="swl-parade-stage">
       <button class="swl-parade-slot ${activeTab === 'statues' ? 'selected' : ''}" data-skins-tab="statues" type="button">
-        <canvas class="statue-preview-canvas" data-model="${save.equippedStatueModel}" data-tex="${save.equippedStatueTexture}" width="110" height="128"></canvas>
+        <canvas class="statue-preview-canvas" data-model="${save.equippedStatueModel}" data-tex="${save.equippedStatueTexture}" width="114" height="134"></canvas>
         <span class="swl-parade-lbl">${lang === 'zh-TW' ? '雕像' : 'STATUE'}</span>
       </button>
       ${ORDER_UNIT_LIST.map((u) => {
         const isSel = activeTab === 'units' && u === selectedUnit;
-        const cw = u === 'giant' ? 116 : u === 'miner' ? 92 : 84;
-        const ch = u === 'giant' ? 128 : 112;
+        const cw = u === 'giant' ? 120 : u === 'miner' ? 94 : 86;
+        const ch = u === 'giant' ? 132 : 114;
+        const dispSkin = isSel ? activeSkin : save.equippedSkins[u];
         return `
           <button class="swl-parade-slot ${isSel ? 'selected' : ''}" data-skin-unit="${u}" type="button">
-            <canvas class="skin-preview-canvas" data-unit="${u}" data-skin="${save.equippedSkins[u]}" data-tier="3" data-selected="${isSel ? '1' : '0'}" width="${cw}" height="${ch}"></canvas>
+            <canvas class="skin-preview-canvas" data-unit="${u}" data-skin="${dispSkin}" data-tier="3" data-selected="${isSel ? '1' : '0'}" width="${cw}" height="${ch}"></canvas>
             <span class="swl-parade-lbl">${t(UNIT_STATS[u].name, lang)}</span>
           </button>
         `;
@@ -193,66 +399,85 @@ export function renderSkinsHTML(
   `;
 
   if (activeTab === 'units') {
-    const cards = SKIN_LIST.map((sid) => {
-      const cfg = SKINS[sid];
-      const owned = save.ownedSkins[selectedUnit].includes(sid);
-      const eq = save.equippedSkins[selectedUnit] === sid;
-      const canBuy = save.gems >= cfg.cost;
-      const descText =
-        sid === 'classic' && selectedUnit !== 'swordwrath'
-          ? lang === 'zh-TW'
-            ? '秩序帝國經典制式外觀，攻防均衡。'
-            : 'The classic Order unit look.'
-          : t(cfg.description, lang);
+    const cfg = SKINS[activeSkin];
+    const owned = save.ownedSkins[selectedUnit].includes(activeSkin);
+    const eq = save.equippedSkins[selectedUnit] === activeSkin;
+    const canBuy = save.gems >= cfg.cost;
+    const descText =
+      activeSkin === 'classic' && selectedUnit !== 'swordwrath'
+        ? lang === 'zh-TW'
+          ? '秩序帝國經典制式外觀，攻防均衡。'
+          : 'The classic Order unit look'
+        : t(cfg.description, lang);
 
+    const carouselItems = SKIN_LIST.map((sid) => {
+      const scfg = SKINS[sid];
+      const sOwned = save.ownedSkins[selectedUnit].includes(sid);
+      const sEq = save.equippedSkins[selectedUnit] === sid;
+      const isPrev = sid === activeSkin;
       return `
-        <div class="swl-skin-item-card ${eq ? 'equipped' : ''}">
-          <div class="swl-skin-art-col">
-            <img src="${ASSETS.skins[sid]}" alt="${t(cfg.name, lang)}" class="swl-official-skin-img" loading="lazy" />
-          </div>
-          <div style="flex:1; display:flex; flex-direction:column; gap:5px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-              <h3 style="font-family:var(--font-display); font-size:19px; color:${cfg.accentColor}; text-shadow:0 2px 2px #000;">${t(cfg.name, lang)}</h3>
-              ${eq ? `<span style="color:#69f062; font-weight:900; font-size:12px;">✓ ${t(UI_TEXT.equipped, lang)}</span>` : ''}
-            </div>
-            <div style="font-size:13px; color:#f2e2be; line-height:1.35; flex:1;">${descText}</div>
-            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
-              ${
-                owned
-                  ? `<button class="swl-btn-sm ${eq ? 'swl-btn-green' : 'swl-btn-gold'}" data-buy-skin="${sid}" data-for-unit="${selectedUnit}">
-                       ${eq ? `✓ ${t(UI_TEXT.equipped, lang)}` : t(UI_TEXT.equip, lang)}
-                     </button>
-                     <button class="swl-btn-sm swl-btn-blue" data-equip-all-skin="${sid}">${t(UI_TEXT.equipAll, lang)}</button>`
-                  : `<button class="swl-btn-sm swl-btn-purple" data-buy-skin="${sid}" data-for-unit="${selectedUnit}" ${canBuy ? '' : 'disabled'}>
-                       <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ${cfg.cost} · ${t(UI_TEXT.buy, lang)}
-                     </button>`
-              }
-            </div>
-          </div>
-        </div>
+        <button type="button" class="swl-skin-thumb-slot ${isPrev ? 'previewing' : ''} ${sEq ? 'is-eq' : ''}" data-preview-skin="${sid}">
+          <img src="${ASSETS.skins[sid]}" alt="${t(scfg.name, lang)}" class="swl-skin-thumb-img" />
+          ${
+            sOwned
+              ? `<span class="swl-skin-check-box ${sEq ? 'checked' : ''}">${sEq ? '✓' : ''}</span>`
+              : `<span class="swl-skin-price-tag"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" />${scfg.cost}</span>`
+          }
+        </button>
       `;
     }).join('');
 
     return `
-      <div class="meta-wrap">
+      <div class="swl-skins-cabinet-wrap">
         ${paradeHTML}
-        <div class="swl-wood-plank-panel">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
-            <div style="display:flex; align-items:center; gap:10px;">
-              <h2 style="font-family:var(--font-display); color:#ffe552; font-size:24px; text-shadow:0 2px 3px #000;">
-                ${t(UNIT_STATS[selectedUnit].name, lang)} · ${t(UI_TEXT.unitSkinsTab, lang)}
-              </h2>
-              ${fullSet ? `<span class="swl-pill-gold" style="font-size:12px;">✨ ${t(UI_TEXT.fullSetActive, lang)} (${t(SKINS[fullSet].name, lang)})</span>` : ''}
+
+        <!-- Exact Official Double-Decker Wooden Cabinet (SkinMenuSWL.png!) -->
+        <div class="swl-wooden-cabinet">
+          <!-- UPPER BAY: Unit Title/Emblem | Official Skin Showcase Card | Name + Green Perk + Equip/Buy -->
+          <div class="swl-cabinet-upper-bay">
+            <div class="swl-cab-unit-col">
+              <div class="swl-cab-unit-name">${t(UNIT_STATS[selectedUnit].name, lang).toUpperCase()}</div>
+              <canvas class="skin-preview-canvas swl-cab-mini-emblem" data-unit="${selectedUnit}" data-skin="${activeSkin}" data-tier="3" width="76" height="84"></canvas>
+              <button class="swl-btn-sm swl-btn-wood" data-skins-tab="statues" style="font-size:12px;">🗿 ${lang === 'zh-TW' ? '雕像皮膚' : 'Statues'}</button>
             </div>
-            <button class="swl-btn-sm swl-btn-gold" data-skins-tab="statues">🗿 ${t(UI_TEXT.statueSkinsTab, lang)}</button>
+
+            <div class="swl-cab-art-frame">
+              <img src="${ASSETS.skins[activeSkin]}" alt="${t(cfg.name, lang)}" class="swl-cab-art-img" />
+            </div>
+
+            <div class="swl-cab-info-col">
+              <div class="swl-cab-title-row">
+                <h2 class="swl-cab-skin-title" style="color:${cfg.accentColor};">${t(cfg.name, lang)}</h2>
+                ${fullSet ? `<span class="swl-pill-gold" style="font-size:11px; padding:2px 8px;">✨ ${t(UI_TEXT.fullSetActive, lang)}</span>` : ''}
+              </div>
+              <div class="swl-cab-perk-line">+ ${descText}</div>
+              <div class="swl-cab-actions">
+                ${
+                  owned
+                    ? `<button class="${eq ? 'swl-btn-green' : 'swl-btn-gold'}" data-buy-skin="${activeSkin}" data-for-unit="${selectedUnit}">
+                         ${eq ? `✓ ${t(UI_TEXT.equipped, lang)}` : t(UI_TEXT.equip, lang)}
+                       </button>
+                       <button class="swl-btn-blue swl-btn-sm" data-equip-all-skin="${activeSkin}">${t(UI_TEXT.equipAll, lang)}</button>`
+                    : `<button class="swl-btn-purple" data-buy-skin="${activeSkin}" data-for-unit="${selectedUnit}" ${canBuy ? '' : 'disabled'}>
+                         <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ${cfg.cost} · ${t(UI_TEXT.buy, lang)}
+                       </button>`
+                }
+              </div>
+            </div>
           </div>
-          <div class="skin-cards-grid">${cards}</div>
+
+          <!-- LOWER BAY: Recessed Wooden Horizontal 10-Skin Carousel Shelf -->
+          <div class="swl-cabinet-shelf-bay">
+            <div class="swl-skin-carousel-track">
+              ${carouselItems}
+            </div>
+          </div>
         </div>
       </div>
     `;
   }
 
-  // STATUE SKINS VIEW (inside the same Wooden Plank Panel below the live Army Parade!)
+  // STATUE SKINS VIEW inside the same Wooden Cabinet!
   const texCards = (Object.keys(STATUE_TEXTURES) as StatueTextureId[])
     .map((tid) => {
       const cfg = STATUE_TEXTURES[tid];
@@ -316,29 +541,41 @@ export function renderSkinsHTML(
   `;
 }
 
-// 1:1 OFFICIAL SPELLS SHOP & MERCHANT CHEST TENT (exact match to order_spells.jpg, chaos_spells.jpg & shop_swl.jpg!)
-export function renderShopHTML(save: GlobalSaveData, shopTab: 'spells' | 'chests' = 'spells'): string {
+// 1:1 OFFICIAL SPELLS SHOP & MERCHANT CHEST TENT (exact match to SWL_Order_Spells.png & Stick-war-legacy-shop.png!)
+export function renderShopHTML(
+  save: GlobalSaveData,
+  shopTab: 'spells' | 'chests' = 'spells',
+  spellPage: 'order' | 'chaos' = 'order',
+  selectedSpellId?: SpellId
+): string {
   const lang = save.language;
 
   if (shopTab === 'chests') {
     const pct = Math.min(100, (save.stars / 5) * 100);
     return `
-      <div class="meta-wrap" style="max-width:920px;">
-        <div class="swl-chest-tent-stage">
-          <img src="${ASSETS.ui.chestTent}" alt="Merchant Chest Tent" class="swl-chest-tent-img" />
-          <div class="swl-chest-tent-footer">
-            <div class="swl-star-meter-box">
-              <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:900; color:#2b1804; margin-bottom:4px;">
-                <span>${lang === 'zh-TW' ? '獲勝累積星星開啟免費寶箱' : 'WIN GAMES TO EARN STARS'}</span>
-                <span>${save.stars} / 5 ⭐</span>
+      <div class="swl-chest-tent-full">
+        <img src="${ASSETS.ui.chestTent}" alt="Merchant Chest Tent" class="swl-chest-tent-bg" />
+        <div class="swl-chest-tent-overlay-foot">
+          <div class="swl-official-star-bar">
+            <div class="swl-star-bar-left">
+              <div class="swl-star-bar-txt">
+                <span>${lang === 'zh-TW' ? '獲勝累積星星' : 'WIN GAMES TO EARN STARS'}</span>
+                <strong>${save.stars}/5</strong>
               </div>
-              <div class="swl-star-bar-track">
-                <div class="swl-star-bar-fill" style="width:${pct}%;"></div>
+              <div class="swl-star-bar-rail">
+                <span class="swl-star-glyph">★</span>
+                <div class="swl-star-rail-track">
+                  <div class="swl-star-rail-fill" style="width:${pct}%;"></div>
+                </div>
               </div>
             </div>
-            <button class="swl-btn-green swl-open-chest-btn" id="btn-open-chest" ${save.chestsAvailable > 0 ? '' : 'disabled'}>
-              <img src="${ASSETS.ui.chestIcon}" style="width:28px; height:28px;" />
-              <span>${t(UI_TEXT.openChest, lang)} (${save.chestsAvailable})</span>
+            <img src="${ASSETS.ui.chestIcon}" class="swl-star-chest-ico" alt="Chest" />
+          </div>
+
+          <div class="swl-chest-open-group">
+            <button class="swl-official-open-chest-btn" id="btn-open-chest" ${save.chestsAvailable > 0 ? '' : 'disabled'}>
+              <span class="swl-chest-count-pill">${save.chestsAvailable}</span>
+              <span>${t(UI_TEXT.openChest, lang)}</span>
             </button>
           </div>
         </div>
@@ -346,87 +583,117 @@ export function renderShopHTML(save: GlobalSaveData, shopTab: 'spells' | 'chests
     `;
   }
 
-  const renderSection = (cat: 'order' | 'chaos') =>
-    SPELL_LIST.filter((id) => SPELLS[id].category === cat)
-      .map((id) => {
-        const sp = SPELLS[id];
-        const count = save.spellInventory[id] || 0;
-        const canBuy = save.gems >= sp.cost;
-        return `
-          <div class="swl-shop-orb-card ${cat}">
-            <div class="swl-orb-pedestal">
-              <span class="swl-orb-inv-tag">${count}</span>
-              <img src="${ASSETS.spells[id]}" alt="${t(sp.name, lang)}" class="swl-shop-orb-img" loading="lazy" />
-            </div>
-            <h3 style="font-family:var(--font-display); font-size:16px; color:#fff5d6; text-shadow:0 2px 2px #000; text-align:center;">
-              ${t(sp.name, lang)}
-            </h3>
-            <div style="font-size:12px; color:#e6d5b2; text-align:center; line-height:1.3; flex:1;">${t(sp.description, lang)}</div>
-            <div style="display:flex; gap:6px; justify-content:center; width:100%;">
-              <button class="swl-btn-sm swl-btn-purple" data-buy-spell="${id}" data-qty="1" ${canBuy ? '' : 'disabled'} style="flex:1;">
-                <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ${sp.cost}
-              </button>
-              <button class="swl-btn-sm swl-btn-wood" data-buy-spell="${id}" data-qty="3" ${save.gems >= sp.cost * 3 ? '' : 'disabled'}>
-                ×3
-              </button>
-            </div>
+  const pageSpells = SPELL_LIST.filter((id) => SPELLS[id].category === spellPage);
+  const activeSpell: SpellId =
+    selectedSpellId && SPELLS[selectedSpellId]?.category === spellPage
+      ? selectedSpellId
+      : pageSpells[0];
+  const spObj = SPELLS[activeSpell];
+  const spOwned = save.spellInventory[activeSpell] || 0;
+  const spCanBuy = save.gems >= spObj.cost;
+
+  const orbsHtml = pageSpells
+    .map((id) => {
+      const sp = SPELLS[id];
+      const count = save.spellInventory[id] || 0;
+      const isSel = id === activeSpell;
+      return `
+        <button type="button" class="swl-table-orb-btn ${isSel ? 'selected' : ''}" data-select-spell="${id}">
+          <span class="swl-table-inv-badge">${count}</span>
+          <div class="swl-table-orb-bowl">
+            <img src="${ASSETS.spells[id]}" alt="${t(sp.name, lang)}" class="swl-table-orb-img" />
           </div>
-        `;
-      })
-      .join('');
+          <span class="swl-table-price-badge">
+            <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" />${sp.cost}
+          </span>
+        </button>
+      `;
+    })
+    .join('');
 
   return `
-    <div class="meta-wrap">
-      <div class="swl-shop-hero-banner">
-        <div class="swl-shop-table-col order-cloth">
-          <h3 style="font-family:var(--font-display); color:#fff4c2; font-size:21px; text-shadow:0 2px 3px #000; margin-bottom:10px;">
-            👑 ${t(UI_TEXT.orderSpells, lang)}
-          </h3>
-          <div class="swl-orb-grid">${renderSection('order')}</div>
+    <div class="swl-spells-storefront ${spellPage}">
+      <div class="swl-storefront-backdrop" style="background-image:url('${spellPage === 'order' ? ASSETS.ui.orderSpellsShop : ASSETS.ui.chaosSpellsShop}');"></div>
+      <div class="swl-storefront-inner">
+        <div class="swl-storefront-top-row">
+          <div class="swl-shop-cloth-badge ${spellPage}">
+            ${spellPage === 'order' ? `👑 ${t(UI_TEXT.orderSpells, lang)}` : `💀 ${t(UI_TEXT.chaosSpells, lang)}`}
+          </div>
+          <button type="button" class="swl-shop-page-arrow ${spellPage === 'order' ? 'to-chaos' : 'to-order'}" data-shop-page="${spellPage === 'order' ? 'chaos' : 'order'}" title="Switch Order / Chaos Spells">
+            <span>${spellPage === 'order' ? '▶' : '◀'}</span>
+          </button>
         </div>
-        <div class="swl-shop-table-col chaos-cloth">
-          <h3 style="font-family:var(--font-display); color:#b9ff99; font-size:21px; text-shadow:0 2px 3px #000; margin-bottom:10px;">
-            💀 ${t(UI_TEXT.chaosSpells, lang)}
-          </h3>
-          <div class="swl-orb-grid">${renderSection('chaos')}</div>
+
+        <div class="swl-storefront-orbs-table ${spellPage}">
+          ${orbsHtml}
+        </div>
+
+        <div class="swl-spell-buy-plank">
+          <div class="swl-spell-buy-info">
+            <img src="${ASSETS.spells[activeSpell]}" class="swl-spell-buy-thumb" alt="" />
+            <div>
+              <h3 class="swl-spell-buy-title">${t(spObj.name, lang)} <span class="swl-owned-inline">(${lang === 'zh-TW' ? '持有' : 'Owned'}: ${spOwned})</span></h3>
+              <p class="swl-spell-buy-desc">${t(spObj.description, lang)}</p>
+            </div>
+          </div>
+          <div class="swl-spell-buy-btns">
+            <button class="swl-btn-purple" data-buy-spell="${activeSpell}" data-qty="1" ${spCanBuy ? '' : 'disabled'}>
+              <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ${spObj.cost} · ${t(UI_TEXT.buy, lang)}
+            </button>
+            <button class="swl-btn-gold swl-btn-sm" data-buy-spell="${activeSpell}" data-qty="3" ${save.gems >= spObj.cost * 3 ? '' : 'disabled'}>
+              ×3
+            </button>
+          </div>
         </div>
       </div>
     </div>
   `;
 }
 
-export function renderEndlessHubHTML(save: GlobalSaveData): string {
+// 1:1 OFFICIAL ENDLESS DEADS HUB (exact match to Endless_Deads_2020.png!)
+export function renderEndlessHubHTML(
+  save: GlobalSaveData,
+  selectedArmoryKey: keyof ArmoryUpgrades = 'minerPickaxe'
+): string {
   const lang = save.language;
   const es = save.endlessSave;
   const best = save.endlessBestNight;
+  const bestOverall = Math.max(best.normal, best.hard, best.insane);
 
   if (!es.active) {
     return `
-      <div class="meta-wrap" style="max-width:780px;">
-        <div class="swl-wood-plank-panel" style="text-align:center;">
-          <img src="${ASSETS.modes.endless}" alt="Endless Deads" style="height:140px; border-radius:10px; border:3px solid #1a1208; margin-bottom:10px;" />
-          <h2 style="font-family:var(--font-display); font-size:30px; color:#8ef567; text-shadow:0 2px 4px #000; margin-bottom:8px;">${t(UI_TEXT.endlessDeads, lang)}</h2>
-          <p style="font-size:15px; color:#f2e2be; line-height:1.55; margin-bottom:16px;">
-            ${t(UI_TEXT.endlessDesc, lang)}
-          </p>
-          <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; margin-bottom:18px;">
-            <span class="swl-pill-gold">Normal: Night ${best.normal}</span>
-            <span class="swl-pill-gold">Hard: Night ${best.hard}</span>
-            <span class="swl-pill-gold">Insane: Night ${best.insane}</span>
+      <div class="swl-endless-stage">
+        <div class="swl-endless-hero-header">
+          <div class="swl-endless-title-block">
+            <h1 class="swl-endless-big-title">${lang === 'zh-TW' ? '無盡殭屍' : 'Endless Deads'}</h1>
+            <div class="swl-endless-stat-line">${lang === 'zh-TW' ? '累計擊殺殭屍：' : 'Total Deads Killed: '}<strong>${save.totalKills}</strong></div>
+            <div class="swl-endless-stat-line">${lang === 'zh-TW' ? '個人最高紀錄：' : 'Personal Best: '}<strong>${bestOverall} ${lang === 'zh-TW' ? '夜' : 'Nights'}</strong></div>
           </div>
-          <div class="swl-diff-row">
-            <button class="swl-diff-card" data-start-endless="normal">
-              <img src="${ASSETS.ui.diffNormal}" alt="Normal" />
-              <span>${t(UI_TEXT.normal, lang)}</span>
-            </button>
-            <button class="swl-diff-card" data-start-endless="hard">
-              <img src="${ASSETS.ui.diffHard}" alt="Hard" />
-              <span>${t(UI_TEXT.hard, lang)}</span>
-            </button>
-            <button class="swl-diff-card" data-start-endless="insane">
-              <img src="${ASSETS.ui.diffInsane}" alt="Insane" />
-              <span>${t(UI_TEXT.insane, lang)}</span>
-            </button>
+        </div>
+
+        <div class="swl-endless-bottom-dock">
+          <div class="swl-endless-records-col">
+            <div class="swl-endless-records-title">${lang === 'zh-TW' ? '各難度最佳存活夜數' : 'Best Survival Records'}</div>
+            <div class="swl-endless-rec-row"><span>${t(UI_TEXT.normal, lang)}</span><strong>Night ${best.normal}</strong></div>
+            <div class="swl-endless-rec-row"><span>${t(UI_TEXT.hard, lang)}</span><strong>Night ${best.hard}</strong></div>
+            <div class="swl-endless-rec-row"><span>${t(UI_TEXT.insane, lang)}</span><strong>Night ${best.insane}</strong></div>
+          </div>
+
+          <div class="swl-endless-launch-col">
+            <div class="swl-diff-row compact-diff">
+              <button class="swl-diff-card" data-start-endless="normal">
+                <img src="${ASSETS.ui.diffNormal}" alt="Normal" />
+                <span>${t(UI_TEXT.normal, lang)}</span>
+              </button>
+              <button class="swl-diff-card" data-start-endless="hard">
+                <img src="${ASSETS.ui.diffHard}" alt="Hard" />
+                <span>${t(UI_TEXT.hard, lang)}</span>
+              </button>
+              <button class="swl-diff-card" data-start-endless="insane">
+                <img src="${ASSETS.ui.diffInsane}" alt="Insane" />
+                <span>${t(UI_TEXT.insane, lang)}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -436,11 +703,9 @@ export function renderEndlessHubHTML(save: GlobalSaveData): string {
   const maxBar = [0, 700, 1400, 2400][es.barricadeLevel] || 700;
   return `
     <div class="meta-wrap">
-      <div class="swl-wood-plank-panel" style="margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px;">
+      <div class="swl-wood-plank-panel" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
         <div>
-          <h2 style="font-family:var(--font-display); color:#96f772; font-size:26px; text-shadow:0 2px 3px #000;">
-            🌙 ${t(UI_TEXT.nightLabel, lang).replace('{n}', String(es.night))} (${es.difficulty.toUpperCase()})
-          </h2>
+          <div class="swl-night-wood-sign">Night ${es.night} · ${es.difficulty.toUpperCase()}</div>
           <div style="display:flex; gap:14px; margin-top:6px; flex-wrap:wrap; font-size:14px; color:#f5e4bc; font-weight:700;">
             <span>🪙 ${t(UI_TEXT.gold, lang)}: ${es.gold}</span>
             <span>🗿 HP: ${es.statueHp}</span>
@@ -450,49 +715,84 @@ export function renderEndlessHubHTML(save: GlobalSaveData): string {
         </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button class="swl-btn-gold" id="btn-upgrade-barricade" ${es.upgradePoints > 0 ? '' : 'disabled'}>
-            🪵 ${t(UI_TEXT.repairBarricade, lang)} (-1 ⭐)
+            🪵 ${t(UI_TEXT.repairBarricade, lang)} (-1)
           </button>
-          <button class="swl-btn-red" id="btn-play-endless-night">
+          <button class="swl-btn-blue" id="btn-play-endless-night" style="min-width:155px;">
             ⚔️ ${t(UI_TEXT.nextNight, lang)}
           </button>
         </div>
       </div>
-      ${renderArmoryHTML(save, 'endless')}
+      ${renderArmoryHTML(save, 'endless', selectedArmoryKey)}
     </div>
   `;
 }
 
-// 1:1 OFFICIAL CROWN OF INAMORTA TOURNAMENT BRACKET (exact match to ss_1.png! Wooden frame, slate-blue board, Golden Shield Medallions with official contestant portraits & blue oval nameplates!)
-export function renderTournamentHTML(save: GlobalSaveData): string {
+// 1:1 OFFICIAL CROWN OF INAMORTA TOURNAMENT (Crowncontestants.png 4x4 Wooden Roster + Slate-Blue Golden-Shield Bracket!)
+export function renderTournamentHTML(
+  save: GlobalSaveData,
+  selectedContestantId?: string,
+  selectedArmoryKey: keyof ArmoryUpgrades = 'minerPickaxe'
+): string {
   const lang = save.language;
   const ts = save.tournamentState;
 
   if (!ts.active) {
+    const featured = TOURNAMENT_CONTESTANTS.slice(0, 16);
+    const activeCont =
+      featured.find((c) => c.id === selectedContestantId) || featured[0];
+    const activePortrait = getPortraitUrl(activeCont.id) || getPortraitUrl(activeCont.name);
+    const stars = Math.min(10, 5 + Math.floor((featured.indexOf(activeCont) % 6)));
+
+    const gridTiles = featured
+      .map((c) => {
+        const pUrl = getPortraitUrl(c.id) || getPortraitUrl(c.name);
+        const isSel = c.id === activeCont.id;
+        return `
+          <button type="button" class="coi-roster-tile ${isSel ? 'selected' : ''}" data-select-contestant="${c.id}" title="${c.name}">
+            ${pUrl ? `<img src="${pUrl}" alt="${c.name}" class="coi-roster-img" />` : `<span>⚔️</span>`}
+          </button>
+        `;
+      })
+      .join('');
+
     return `
-      <div class="meta-wrap" style="max-width:780px;">
-        <div class="swl-wood-plank-panel" style="text-align:center;">
-          <img src="${ASSETS.ui.coiBanner}" alt="Crown of Inamorta" style="max-width:320px; width:82%; margin-bottom:10px;" />
-          <p style="font-size:15px; color:#f2e2be; line-height:1.55; margin-bottom:14px;">
-            ${t(UI_TEXT.tournamentDesc, lang)}
-          </p>
-          <div style="display:flex; justify-content:center; gap:14px; flex-wrap:wrap; margin-bottom:18px;">
+      <div class="meta-wrap" style="max-width:1060px;">
+        <div class="coi-lobby-top">
+          <img src="${ASSETS.ui.coiBanner}" alt="Crown of Inamorta" class="coi-lobby-banner" />
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
             <span class="swl-pill-gold"><img src="${ASSETS.ui.crownNormal}" style="width:20px; height:20px;" /> ${save.crownsWon.normal}</span>
             <span class="swl-pill-gold"><img src="${ASSETS.ui.crownHard}" style="width:20px; height:20px;" /> ${save.crownsWon.hard}</span>
             <span class="swl-pill-gold"><img src="${ASSETS.ui.crownInsane}" style="width:20px; height:20px;" /> ${save.crownsWon.insane}</span>
           </div>
-          <div class="swl-diff-row">
-            <button class="swl-diff-card" data-start-tournament="normal">
-              <img src="${ASSETS.ui.diffNormal}" alt="Normal" />
-              <span>${t(UI_TEXT.normal, lang)}</span>
-            </button>
-            <button class="swl-diff-card" data-start-tournament="hard">
-              <img src="${ASSETS.ui.diffHard}" alt="Hard" />
-              <span>${t(UI_TEXT.hard, lang)}</span>
-            </button>
-            <button class="swl-diff-card" data-start-tournament="insane">
-              <img src="${ASSETS.ui.diffInsane}" alt="Insane" />
-              <span>${t(UI_TEXT.insane, lang)} (Hacker.exe!)</span>
-            </button>
+        </div>
+
+        <!-- Exact Official Wooden 4x4 Contestants Showcase (Crowncontestants.png!) -->
+        <div class="coi-contestants-board">
+          <div class="coi-roster-grid">${gridTiles}</div>
+          <div class="coi-bio-panel">
+            <div class="coi-bio-portrait-frame">
+              ${activePortrait ? `<img src="${activePortrait}" alt="${activeCont.name}" class="coi-bio-portrait-img" />` : ''}
+            </div>
+            <div class="coi-bio-head">
+              <h3>${activeCont.name}</h3>
+              <span class="coi-bio-stars">${stars} ★</span>
+            </div>
+            <div class="coi-bio-subtitle">${t(activeCont.title, lang)}</div>
+            <p class="coi-bio-quote">"${activeCont.quotes.intro}"</p>
+            <div class="coi-bio-diffs">
+              <button class="swl-diff-card mini-diff" data-start-tournament="normal">
+                <img src="${ASSETS.ui.diffNormal}" alt="Normal" />
+                <span>${t(UI_TEXT.normal, lang)}</span>
+              </button>
+              <button class="swl-diff-card mini-diff" data-start-tournament="hard">
+                <img src="${ASSETS.ui.diffHard}" alt="Hard" />
+                <span>${t(UI_TEXT.hard, lang)}</span>
+              </button>
+              <button class="swl-diff-card mini-diff" data-start-tournament="insane">
+                <img src="${ASSETS.ui.diffInsane}" alt="Insane" />
+                <span>${t(UI_TEXT.insane, lang)}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -592,33 +892,71 @@ export function renderTournamentHTML(save: GlobalSaveData): string {
       <div class="coi-slate-board">
         <div class="bracket-grid">${colsHtml}</div>
       </div>
-      <div style="margin-top:16px;">${renderArmoryHTML(save, 'tournament')}</div>
+      <div style="margin-top:16px;">${renderArmoryHTML(save, 'tournament', selectedArmoryKey)}</div>
     </div>
   `;
 }
 
-export function renderWeeklyMissionsHTML(save: GlobalSaveData): string {
+// 1:1 OFFICIAL WEEKLY MISSIONS SAGA TRAIL MAP (exact weekly.png background: green winding trail, wooden borders, circular red mission buttons inside golden stars, THIS WEEK parchment ribbon!)
+export function renderWeeklyMissionsHTML(
+  save: GlobalSaveData,
+  selectedMissionId?: string
+): string {
   const lang = save.language;
-  const cards = WEEKLY_MISSIONS.map((m) => {
+  const activeMission =
+    WEEKLY_MISSIONS.find((m) => m.id === selectedMissionId) || WEEKLY_MISSIONS[0];
+  const activeDone = save.completedWeeklyMissions.includes(activeMission.id);
+
+  // Winding horizontal/vertical saga nodes (Zig-Zag trail matching official Weekly Missions map!)
+  const offsets = [0, -56, 52, -48, 56, -42, 46, -54, 48, 0];
+  const trailNodes = WEEKLY_MISSIONS.map((m, idx) => {
     const done = save.completedWeeklyMissions.includes(m.id);
+    const isSel = m.id === activeMission.id;
+    const isLatest = idx === 0;
+    const dx = offsets[idx % offsets.length];
     return `
-      <div class="swl-wood-card ${done ? 'equipped' : ''}">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <span style="font-size:13px; font-weight:900; color:#ffe552;">MISSION #${m.number}</span>
-          ${done ? `<span style="color:#6ef068; font-weight:900;">✓ ${t(UI_TEXT.completed, lang)}</span>` : ''}
-        </div>
-        <h3 style="font-family:var(--font-display); font-size:20px; color:#fff5d6; text-shadow:0 2px 2px #000;">${t(m.name, lang)}</h3>
-        <p style="font-size:14px; color:#eddab4; flex:1; line-height:1.45;">${t(m.description, lang)}</p>
-        <div style="font-size:13px; color:#ffa6f5; font-weight:800; display:flex; align-items:center; gap:8px;">
-          <span><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> +${m.rewardGems}</span>
-          <span style="color:#ffe552;">⭐ +${m.rewardStars}</span>
-        </div>
-        <button class="swl-btn-red swl-btn-sm" data-play-weekly="${m.id}">⚔️ ${t(UI_TEXT.attackBtn, lang)}</button>
+      <div class="wm-trail-step" style="transform:translateX(${dx}px);">
+        ${isLatest ? `<div class="wm-week-ribbon">${lang === 'zh-TW' ? '本週挑戰 · THIS WEEK' : 'THIS WEEK'}</div>` : ''}
+        <button type="button" class="wm-star-disc-btn ${done ? 'done' : ''} ${isSel ? 'selected' : ''}" data-select-weekly="${m.id}">
+          <span class="wm-disc-num">#${m.number}</span>
+          <span class="wm-disc-check">${done ? '★' : '⚔'}</span>
+        </button>
+        <div class="wm-node-caption">${t(m.name, lang)}</div>
       </div>
     `;
   }).join('');
 
-  return `<div class="meta-wrap"><div class="card-grid">${cards}</div></div>`;
+  return `
+    <div class="wm-saga-layout">
+      <!-- LEFT: Official Green Winding Saga Trail with Wooden Diamond Rails -->
+      <div class="wm-saga-trail-board">
+        <div class="wm-trail-path-col">
+          ${trailNodes}
+        </div>
+      </div>
+
+      <!-- RIGHT: Official Parchment Scout Report Scroll for Selected Weekly Mission -->
+      <div class="wm-scout-scroll-panel">
+        <div class="swl-scroll-modal wm-inline-scroll">
+          <div class="scroll-nation-sub">MISSION #${activeMission.number} ${activeDone ? `· ★ ${t(UI_TEXT.completed, lang)}` : ''}</div>
+          <h2>${t(activeMission.name, lang)}</h2>
+          <p>${t(activeMission.description, lang)}</p>
+          <div class="scroll-rewards-row">
+            <span class="scroll-reward-chip"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> +${activeMission.rewardGems}</span>
+            <span class="scroll-reward-chip" style="color:#784500;">★ +${activeMission.rewardStars}</span>
+          </div>
+          <div style="display:flex; justify-content:center;">
+            <button class="swl-scroll-splat-btn" data-play-weekly="${activeMission.id}">
+              <svg class="scroll-blood-splat" viewBox="0 0 64 64" width="40" height="40">
+                <path d="M32 6l4 15 11-11-6 15 17-3-14 9 13 9-16-2 6 16-12-11-5 15-4-15-13 10 6-15-16 1 13-9-14-10 17 3-6-15 11 11z" fill="#b80d06"/>
+              </svg>
+              <span>${t(UI_TEXT.attackBtn, lang)}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 export function renderAchievementsHTML(save: GlobalSaveData): string {
