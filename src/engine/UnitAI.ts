@@ -1,0 +1,695 @@
+import {
+  ArmyCommand,
+  BarricadeEntity,
+  BattleUnit,
+  GoldMine,
+  StatueEntity,
+  Team,
+  UnitType,
+} from '../types/game';
+import { UNIT_STATS } from '../data/units';
+import {
+  addFloatingText,
+  applyDamageToStatue,
+  applyDamageToUnit,
+  CombatContext,
+  performEarthquake,
+  spawnParticles,
+} from './Combat';
+import { soundEngine } from '../audio/SoundEngine';
+
+export interface AIUpdateContext extends CombatContext {
+  worldWidth: number;
+  mines: GoldMine[];
+  barricades: BarricadeEntity[];
+  playerCommand: ArmyCommand;
+  enemyCommand: ArmyCommand;
+  minerHustleTimer: Record<Team, number>;
+  goldenStatueBonus: Record<Team, boolean>;
+  playerUpgradesMinerSpeed: number;
+  enemyUpgradesMinerSpeed: number;
+  maxMinionsPerMagikill: Record<Team, number>;
+  onGoldMined: (team: Team, amount: number) => void;
+}
+
+export function findNearestEnemy(
+  ctx: AIUpdateContext,
+  unit: BattleUnit,
+  maxDist = Infinity
+): BattleUnit | null {
+  let best: BattleUnit | null = null;
+  let bestD = maxDist;
+  for (const other of ctx.units) {
+    if (other.team === unit.team || other.state === 'dead' || other.state === 'garrisoned' || other.state === 'rising') {
+      continue;
+    }
+    const d = Math.abs(other.x - unit.x);
+    // Prioritize combat units over miners slightly unless close
+    const priorityPenalty = other.type === 'miner' && d > 130 ? 90 : 0;
+    if (d + priorityPenalty < bestD) {
+      bestD = d + priorityPenalty;
+      best = other;
+    }
+  }
+  return best;
+}
+
+export function findNearestEnemyBarricade(
+  ctx: AIUpdateContext,
+  unit: BattleUnit
+): BarricadeEntity | null {
+  for (const b of ctx.barricades) {
+    if (b.team !== unit.team && b.hp > 0) {
+      return b;
+    }
+  }
+  return null;
+}
+
+export function assignMineToMiner(ctx: AIUpdateContext, miner: BattleUnit): GoldMine | null {
+  // Check if currently assigned mine still has gold
+  if (miner.assignedMineId !== null) {
+    const existing = ctx.mines.find((m) => m.id === miner.assignedMineId);
+    if (existing && (existing.infinite || existing.gold > 0)) {
+      if (!existing.minerIds.includes(miner.id)) existing.minerIds.push(miner.id);
+      return existing;
+    }
+    if (existing) {
+      existing.minerIds = existing.minerIds.filter((id) => id !== miner.id);
+    }
+    miner.assignedMineId = null;
+  }
+
+  // Prefer nearest mine on own side (or neutral) with < 2 miners
+  const statueX = miner.team === 'player' ? ctx.playerStatue.x : ctx.enemyStatue.x;
+  const available = ctx.mines
+    .filter((m) => (m.infinite || m.gold > 0) && m.minerIds.length < 2)
+    .sort((a, b) => Math.abs(a.x - statueX) - Math.abs(b.x - statueX));
+
+  if (available.length > 0) {
+    const pick = available[0];
+    miner.assignedMineId = pick.id;
+    pick.minerIds.push(miner.id);
+    return pick;
+  }
+
+  // Fallback: any mine with gold
+  const anyGold = ctx.mines
+    .filter((m) => m.infinite || m.gold > 0)
+    .sort((a, b) => Math.abs(a.x - statueX) - Math.abs(b.x - statueX));
+  if (anyGold.length > 0) {
+    miner.assignedMineId = anyGold[0].id;
+    return anyGold[0];
+  }
+  return null;
+}
+
+export function fireProjectileFromUnit(
+  ctx: AIUpdateContext,
+  shooter: BattleUnit,
+  targetX: number,
+  targetY: number,
+  kind: 'arrow' | 'fire_arrow' | 'spear' | 'toxic_glob',
+  customAngle?: number,
+  chargePower = 1
+): void {
+  const dir = Math.sign(targetX - shooter.x) || shooter.facing;
+  shooter.facing = dir >= 0 ? 1 : -1;
+  const dx = targetX - shooter.x;
+  const dist = Math.max(40, Math.abs(dx));
+
+  let vx: number;
+  let vz: number;
+  const speed = kind === 'spear' ? 760 : kind === 'toxic_glob' ? 460 : 720 * chargePower;
+
+  if (customAngle !== undefined) {
+    vx = Math.cos(customAngle) * speed;
+    vz = Math.sin(customAngle) * speed;
+  } else {
+    const flightTime = Math.max(0.18, Math.min(1.15, dist / speed));
+    const gravity = kind === 'toxic_glob' ? 540 : 480;
+    vx = dx / flightTime;
+    vz = 0.5 * gravity * flightTime + (Math.random() - 0.5) * 18;
+  }
+
+  let dmg = shooter.damage;
+  if (kind === 'spear') {
+    dmg = shooter.damage * (shooter.isUserControlled ? 4.2 : 2.6);
+    if (shooter.madnessTimer > 0) dmg *= 2;
+  } else if (kind === 'fire_arrow') {
+    dmg *= 1.15;
+  }
+
+  ctx.projectiles.push({
+    id: ctx.nextProjectileId(),
+    team: shooter.team,
+    shooterId: shooter.id,
+    shooterType: shooter.type,
+    skin: shooter.skin,
+    kind,
+    x: shooter.x + shooter.facing * 14,
+    y: shooter.y,
+    z: 34 * shooter.sizeScale,
+    vx,
+    vy: (targetY - shooter.y) * 0.4,
+    vz,
+    damage: dmg,
+    userControlled: shooter.isUserControlled,
+    active: true,
+    trail: [],
+  });
+
+  if (kind === 'spear') soundEngine.playSpearThrow();
+  else soundEngine.playBowShoot();
+}
+
+export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, target: BattleUnit | null, enemyStatue: StatueEntity, enemyBarricade: BarricadeEntity | null): void {
+  const stats = UNIT_STATS[unit.type];
+  const dmgMult =
+    (unit.rageTimer > 0 ? 1.25 : 1) *
+    (unit.madnessTimer > 0 ? 2.0 : 1) *
+    (unit.state === 'leap' ? 1.85 : 1);
+  const dmg = unit.damage * dmgMult;
+
+  // Healer (Meric)
+  if (unit.type === 'meric') {
+    let bestAlly: BattleUnit | null = null;
+    let lowestRatio = 0.99;
+    for (const a of ctx.units) {
+      if (a.team === unit.team && a.state !== 'dead' && a.state !== 'garrisoned' && a.id !== unit.id) {
+        if (Math.abs(a.x - unit.x) <= unit.attackRange) {
+          const r = a.hp / a.maxHp;
+          if (r < lowestRatio) {
+            lowestRatio = r;
+            bestAlly = a;
+          }
+        }
+      }
+    }
+    if (bestAlly) {
+      const heal = Math.round(35 + bestAlly.maxHp * 0.08);
+      bestAlly.hp = Math.min(bestAlly.maxHp, bestAlly.hp + heal);
+      bestAlly.poisonTimer = 0;
+      bestAlly.burnTimer = 0;
+      soundEngine.playMericHeal();
+      spawnParticles(ctx, bestAlly.x, bestAlly.y, 26, 6, 'circle', '#72f0a8', 65, 4, 0.55);
+      addFloatingText(ctx, bestAlly.x, bestAlly.y, 48, `+${heal}`, '#66ff9e', 0.9, 0.7);
+    }
+    return;
+  }
+
+  // Ranged units
+  if (stats.isRanged) {
+    const kind =
+      unit.type === 'toxic_dead'
+        ? 'toxic_glob'
+        : unit.weaponTier >= 3 || unit.type === 'golden_archidon'
+        ? 'fire_arrow'
+        : 'arrow';
+    if (target) {
+      fireProjectileFromUnit(ctx, unit, target.x + target.vx * 0.25, target.y, kind);
+    } else if (enemyBarricade && Math.abs(enemyBarricade.x - unit.x) <= unit.attackRange + 30) {
+      fireProjectileFromUnit(ctx, unit, enemyBarricade.x, 0.5, kind);
+    } else if (enemyStatue.hp > 0 && Math.abs(enemyStatue.x - unit.x) <= unit.attackRange + 50) {
+      fireProjectileFromUnit(ctx, unit, enemyStatue.x, 0.5, kind);
+    }
+    return;
+  }
+
+  // Magikill Blast!
+  if (unit.type === 'magikill') {
+    const blastX = target ? target.x : unit.x + unit.facing * 160;
+    soundEngine.playMagicBlast();
+    ctx.shakeCamera(5);
+    ctx.particles.push({
+      x: blastX,
+      y: unit.y,
+      z: 18,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      size: 115,
+      color: '#ff9029',
+      alpha: 0.9,
+      life: 0.36,
+      maxLife: 0.36,
+      gravity: 0,
+      kind: 'ring',
+    });
+    spawnParticles(ctx, blastX, unit.y, 20, 14, 'spark', '#ffad33', 165, 4.5, 0.5);
+    let hits = 0;
+    for (const u of ctx.units) {
+      if (u.team !== unit.team && u.state !== 'dead' && u.state !== 'garrisoned') {
+        if (Math.abs(u.x - blastX) <= 115 && hits < 6) {
+          applyDamageToUnit(ctx, unit, u, dmg, { isMagic: true, knockback: 180, stunDuration: 0.9 });
+          hits++;
+        }
+      }
+    }
+    if (enemyBarricade && Math.abs(enemyBarricade.x - blastX) <= 110) {
+      enemyBarricade.hp = Math.max(0, enemyBarricade.hp - Math.round(dmg));
+    }
+    if (enemyStatue.hp > 0 && Math.abs(enemyStatue.x - blastX) <= 125) {
+      applyDamageToStatue(ctx, enemyStatue, dmg * 0.7, false);
+    }
+    return;
+  }
+
+  // Deadkai dark orb / Reaper burst
+  if (unit.type === 'deadkai') {
+    if (target) {
+      soundEngine.playMagicBlast();
+      spawnParticles(ctx, target.x, target.y, 28, 10, 'smoke', '#6d30a6', 110, 5, 0.5);
+      applyDamageToUnit(ctx, unit, target, dmg, { isMagic: true, knockback: -130, stunDuration: 0.7 });
+    }
+    return;
+  }
+
+  // Giants / Boss / Griffon / Kai Rider AoE smash!
+  if (stats.isSplash) {
+    soundEngine.playGiantSmash();
+    ctx.shakeCamera(unit.type === 'final_boss' || unit.type === 'griffon' ? 11 : 6);
+    const smashX = unit.x + unit.facing * (unit.attackRange * 0.75);
+    spawnParticles(ctx, smashX, unit.y, 8, 12, 'smoke', '#9c8671', 125, 6, 0.5);
+    let count = 0;
+    const maxT = stats.maxSplashTargets || 3;
+    for (const u of ctx.units) {
+      if (u.team !== unit.team && u.state !== 'dead' && u.state !== 'garrisoned') {
+        if (Math.abs(u.x - smashX) <= 95 && count < maxT) {
+          applyDamageToUnit(ctx, unit, u, dmg, { knockback: 210, stunDuration: 1.05 });
+          count++;
+        }
+      }
+    }
+    if (enemyBarricade && Math.abs(enemyBarricade.x - smashX) <= 105) {
+      enemyBarricade.hp = Math.max(0, enemyBarricade.hp - Math.round(dmg * 1.4));
+    }
+    if (enemyStatue.hp > 0 && Math.abs(enemyStatue.x - smashX) <= 125) {
+      applyDamageToStatue(ctx, enemyStatue, dmg * 1.35, false);
+    }
+    return;
+  }
+
+  // Standard Melee (Swordwrath, Spearton, Clubman, Dead, Pouncer, Minion, Miner)
+  soundEngine.playSwordSlash();
+  const isVampCleave = unit.skin === 'vamp' && unit.isUserControlled;
+  const maxMeleeHits = isVampCleave ? 3 : 1;
+  let meleeHits = 0;
+
+  if (target && Math.abs(target.x - unit.x) <= unit.attackRange + 26) {
+    applyDamageToUnit(ctx, unit, target, dmg, {
+      knockback: unit.state === 'leap' ? 110 : 35,
+      stunDuration: unit.type === 'pouncer_dead' ? 0.5 : 0,
+    });
+    if (unit.type === 'pouncer_dead' && target.skin !== 'vamp') {
+      target.poisonTimer = Math.max(target.poisonTimer, 4.0);
+    }
+    meleeHits++;
+  }
+
+  if (isVampCleave) {
+    for (const u of ctx.units) {
+      if (meleeHits >= maxMeleeHits) break;
+      if (u.team !== unit.team && u !== target && u.state !== 'dead' && u.state !== 'garrisoned') {
+        if (Math.abs(u.x - unit.x) <= unit.attackRange + 28) {
+          applyDamageToUnit(ctx, unit, u, dmg * 0.85, { knockback: 40 });
+          meleeHits++;
+        }
+      }
+    }
+  }
+
+  if (meleeHits === 0) {
+    if (enemyBarricade && Math.abs(enemyBarricade.x - unit.x) <= unit.attackRange + 36) {
+      enemyBarricade.hp = Math.max(0, enemyBarricade.hp - Math.round(dmg));
+      spawnParticles(ctx, enemyBarricade.x, 0.5, 24, 4, 'spark', '#c49862', 70, 3, 0.3);
+    } else if (enemyStatue.hp > 0 && Math.abs(enemyStatue.x - unit.x) <= unit.attackRange + 68) {
+      applyDamageToStatue(ctx, enemyStatue, dmg, false);
+    }
+  }
+}
+
+export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number): void {
+  if (unit.state === 'dead' || unit.isUserControlled) return;
+
+  // Riser Dead rising out of earth
+  if (unit.state === 'rising') {
+    unit.riseProgress += dt * 1.1;
+    if (unit.riseProgress >= 1) {
+      unit.riseProgress = 1;
+      unit.state = 'idle';
+    }
+    return;
+  }
+
+  // Frozen or stunned
+  if (unit.freezeTimer > 0 || unit.stunTimer > 0) {
+    unit.isBlocking = false;
+    return;
+  }
+
+  const stats = UNIT_STATS[unit.type];
+  const ownStatue = unit.team === 'player' ? ctx.playerStatue : ctx.enemyStatue;
+  const enemyStatue = unit.team === 'player' ? ctx.enemyStatue : ctx.playerStatue;
+  const command = unit.team === 'player' ? ctx.playerCommand : ctx.enemyCommand;
+  const forwardDir: 1 | -1 = unit.team === 'player' ? 1 : -1;
+  const speedMult =
+    (unit.slowTimer > 0 ? 0.55 : 1.0) *
+    (unit.rageTimer > 0 ? 1.55 : 1.0) *
+    (unit.type === 'miner' && ctx.minerHustleTimer[unit.team] > 0 ? 1.5 : 1.0);
+  const effectiveSpeed = unit.moveSpeed * speedMult;
+
+  // Summoned Undead-skin deads always march forward!
+  const effectiveCommand: ArmyCommand =
+    stats.isDead && unit.team === 'player' && unit.isSummonedSpell && unit.type !== 'kai_rider' && unit.type !== 'stone_giant'
+      ? 'attack'
+      : command;
+
+  // GARRISON COMMAND
+  if (effectiveCommand === 'garrison' && !stats.isDead && unit.type !== 'giant' && unit.type !== 'griffon') {
+    const castleX = unit.team === 'player' ? 140 : ctx.worldWidth - 140;
+    const dx = castleX - unit.x;
+    if (Math.abs(dx) < 30) {
+      unit.state = 'garrisoned';
+      unit.hasSpear = true; // Speartons rearm spears in Garrison!
+      unit.isBlocking = false;
+      return;
+    }
+    unit.state = 'move';
+    unit.facing = dx >= 0 ? 1 : -1;
+    unit.x += Math.sign(dx) * effectiveSpeed * 1.15 * dt;
+    return;
+  } else if (unit.state === 'garrisoned') {
+    // Exit garrison!
+    unit.state = 'idle';
+    unit.x = unit.team === 'player' ? ownStatue.x + 30 : ownStatue.x - 30;
+  }
+
+  // MINER ECONOMY AI
+  if (unit.type === 'miner') {
+    const cap = unit.goldCapacity * (ctx.minerHustleTimer[unit.team] > 0 ? 2 : 1);
+    const mineSpeed =
+      (unit.team === 'player' ? ctx.playerUpgradesMinerSpeed : ctx.enemyUpgradesMinerSpeed) *
+      (ctx.minerHustleTimer[unit.team] > 0 ? 2 : 1);
+
+    if (unit.goldCarried >= cap) {
+      unit.state = 'return_gold';
+    }
+
+    if (unit.state === 'return_gold') {
+      const dx = ownStatue.x - unit.x;
+      if (Math.abs(dx) < 55) {
+        const bonusMult = ctx.goldenStatueBonus[unit.team] ? 1.1 : 1.0;
+        const deposited = Math.round(unit.goldCarried * bonusMult);
+        ctx.addGold(unit.team, deposited);
+        ctx.onGoldMined(unit.team, deposited);
+        if (unit.team === 'player') {
+          soundEngine.playGoldClink();
+          addFloatingText(ctx, ownStatue.x, 0.5, 90, `+${deposited}g`, '#ffd84d', 1.05, 1.0);
+        }
+        unit.goldCarried = 0;
+        unit.state = 'move';
+      } else {
+        unit.facing = dx >= 0 ? 1 : -1;
+        unit.x += Math.sign(dx) * effectiveSpeed * dt;
+      }
+      return;
+    }
+
+    const mine = assignMineToMiner(ctx, unit);
+    if (!mine) {
+      // No gold left on map; stand by statue
+      const idleX = ownStatue.x + forwardDir * 90;
+      const dx = idleX - unit.x;
+      if (Math.abs(dx) > 25) {
+        unit.state = 'move';
+        unit.facing = dx >= 0 ? 1 : -1;
+        unit.x += Math.sign(dx) * effectiveSpeed * dt;
+      } else {
+        unit.state = 'idle';
+      }
+      return;
+    }
+
+    const slotIdx = mine.minerIds.indexOf(unit.id);
+    const targetX = mine.x + (slotIdx === 1 ? 26 : -26);
+    const dx = targetX - unit.x;
+    const dy = mine.y - unit.y;
+    if (Math.abs(dx) > 16 || Math.abs(dy) > 0.14) {
+      unit.state = 'move';
+      unit.facing = dx >= 0 ? 1 : -1;
+      unit.x += Math.sign(dx) * effectiveSpeed * dt;
+      unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.35 * dt);
+    } else {
+      unit.state = 'mine';
+      unit.facing = mine.x >= unit.x ? 1 : -1;
+      unit.mineProgress += dt * mineSpeed;
+      if (unit.mineProgress >= 1.15) {
+        unit.mineProgress = 0;
+        const chunk = Math.min(10, cap - unit.goldCarried, mine.infinite ? 10 : mine.gold);
+        if (chunk > 0) {
+          unit.goldCarried += chunk;
+          if (!mine.infinite) mine.gold = Math.max(0, mine.gold - chunk);
+          spawnParticles(ctx, mine.x, mine.y, 18, 4, 'gold', '#ffd942', 85, 3, 0.45);
+          if (unit.team === 'player' && Math.random() < 0.45) soundEngine.playPickaxe();
+        }
+        if (unit.goldCarried >= cap || (!mine.infinite && mine.gold <= 0)) {
+          if (unit.goldCarried > 0) unit.state = 'return_gold';
+        }
+      }
+    }
+    return;
+  }
+
+  // MAGIKILL / DEADKAI / KAI RIDER SUMMONING
+  if (unit.type === 'magikill' && unit.summonCooldown <= 0 && unit.state !== 'attack') {
+    const activeMinions = ctx.units.filter(
+      (u) => u.team === unit.team && u.type === 'minion' && u.summonerId === unit.id && u.state !== 'dead'
+    ).length;
+    if (activeMinions < ctx.maxMinionsPerMagikill[unit.team]) {
+      unit.summonCooldown = 6.5;
+      ctx.spawnUnit('minion', unit.team, unit.x + unit.facing * 26, Math.max(0.15, Math.min(0.85, unit.y + (Math.random() - 0.5) * 0.2)), {
+        skin: unit.skin,
+        summonerId: unit.id,
+      });
+      spawnParticles(ctx, unit.x + unit.facing * 26, unit.y, 16, 10, 'smoke', '#9d6bff', 80, 5, 0.5);
+    }
+  }
+  if ((unit.type === 'deadkai' || unit.type === 'kai_rider') && unit.summonCooldown <= 0) {
+    const ownRisers = ctx.units.filter((u) => u.team === unit.team && u.type === 'riser_dead' && u.state !== 'dead').length;
+    if (ownRisers < 6) {
+      unit.summonCooldown = unit.type === 'kai_rider' ? 7.0 : 9.0;
+      const targetEnemy = findNearestEnemy(ctx, unit, 900);
+      const spawnX = targetEnemy
+        ? Math.max(260, Math.min(ctx.worldWidth - 260, targetEnemy.x - forwardDir * 110))
+        : unit.x + forwardDir * 120;
+      const riser = ctx.spawnUnit('riser_dead', unit.team, spawnX, 0.25 + Math.random() * 0.5, { isSummonedSpell: true });
+      riser.state = 'rising';
+      riser.riseProgress = 0;
+      spawnParticles(ctx, spawnX, riser.y, 6, 10, 'smoke', '#4b3b2f', 90, 5, 0.55);
+    }
+  }
+
+  // MERIC HEALER AI
+  if (unit.type === 'meric') {
+    let wounded: BattleUnit | null = null;
+    let lowestRatio = 0.96;
+    for (const a of ctx.units) {
+      if (a.team === unit.team && a.id !== unit.id && a.state !== 'dead' && a.state !== 'garrisoned' && a.type !== 'miner') {
+        const r = a.hp / a.maxHp;
+        if (r < lowestRatio) {
+          lowestRatio = r;
+          wounded = a;
+        }
+      }
+    }
+    const anchorX = wounded
+      ? wounded.x - forwardDir * 110
+      : ownStatue.x + forwardDir * (effectiveCommand === 'attack' ? 700 : 320);
+    const dx = anchorX - unit.x;
+    if (wounded && Math.abs(wounded.x - unit.x) <= unit.attackRange && unit.attackTimer <= 0) {
+      unit.state = 'attack';
+      unit.attackAnimProgress = 0;
+      unit.attackDealtHit = false;
+      unit.attackTimer = unit.attackCooldown;
+      unit.facing = wounded.x >= unit.x ? 1 : -1;
+      return;
+    }
+    if (Math.abs(dx) > 25) {
+      unit.state = 'move';
+      unit.facing = dx >= 0 ? 1 : -1;
+      unit.x += Math.sign(dx) * effectiveSpeed * dt;
+    } else {
+      unit.state = 'idle';
+    }
+    return;
+  }
+
+  // COMBAT AI (Defend vs Attack)
+  const defendLineX =
+    unit.team === 'player'
+      ? ownStatue.x + (stats.isRanged || stats.role === 'mage' ? 210 : stats.role === 'heavy' || stats.role === 'giant' ? 430 : 340)
+      : ownStatue.x - (stats.isRanged || stats.role === 'mage' ? 210 : stats.role === 'heavy' || stats.role === 'giant' ? 430 : 340);
+
+  const searchRange = effectiveCommand === 'defend' ? (stats.isRanged ? 650 : 360) : 2600;
+  const enemy = findNearestEnemy(ctx, unit, searchRange);
+  const enemyBarricade = findNearestEnemyBarricade(ctx, unit);
+
+  // Spearton Madness auto Spear Throw!
+  if (
+    unit.madnessTimer > 0 &&
+    unit.hasSpear &&
+    (unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton') &&
+    enemy &&
+    Math.abs(enemy.x - unit.x) <= 460 &&
+    Math.abs(enemy.x - unit.x) >= 90
+  ) {
+    unit.hasSpear = false;
+    fireProjectileFromUnit(ctx, unit, enemy.x, enemy.y, 'spear');
+  }
+
+  // Griffon & Final Boss AI Earthquake!
+  if (
+    (unit.type === 'griffon' || unit.type === 'final_boss') &&
+    unit.earthquakeCooldown <= 0 &&
+    enemy &&
+    Math.abs(enemy.x - unit.x) <= 360 &&
+    Math.abs(enemy.x - unit.x) >= 75
+  ) {
+    unit.facing = enemy.x >= unit.x ? 1 : -1;
+    unit.earthquakeCooldown = unit.type === 'final_boss' ? 8.5 : 10.0;
+    performEarthquake(ctx, unit);
+    unit.attackTimer = 1.2;
+    return;
+  }
+
+  // Pouncer Dead leap onto backline!
+  if (
+    unit.type === 'pouncer_dead' &&
+    unit.pounceCooldown <= 0 &&
+    enemy &&
+    Math.abs(enemy.x - unit.x) > 80 &&
+    Math.abs(enemy.x - unit.x) < 280
+  ) {
+    unit.pounceCooldown = 5.0;
+    unit.state = 'pouncing';
+    unit.facing = enemy.x >= unit.x ? 1 : -1;
+    unit.vx = unit.facing * 420;
+    unit.jumpVz = 280;
+    return;
+  }
+
+  // Currently playing attack animation?
+  if (unit.state === 'attack' || unit.state === 'leap') {
+    const asMult = (unit.rageTimer > 0 ? 1.85 : 1.0) * (unit.slowTimer > 0 ? 0.65 : 1.0);
+    const animSpeed = stats.role === 'giant' || stats.role === 'boss' ? 1.1 : stats.isRanged ? 1.45 : 2.5;
+    unit.attackAnimProgress += dt * animSpeed * asMult;
+    if (!unit.attackDealtHit && unit.attackAnimProgress >= 0.48) {
+      unit.attackDealtHit = true;
+      executeUnitAttackHit(ctx, unit, enemy, enemyStatue, enemyBarricade);
+    }
+    if (unit.attackAnimProgress >= 1) {
+      unit.state = 'idle';
+      unit.attackAnimProgress = 0;
+    }
+    return;
+  }
+
+  // Check if enemy/barricade/statue is in attack range
+  const enemyInRange = enemy && Math.abs(enemy.x - unit.x) <= unit.attackRange;
+  const barricadeInRange =
+    effectiveCommand === 'attack' &&
+    enemyBarricade &&
+    Math.abs(enemyBarricade.x - unit.x) <= unit.attackRange + 26;
+  const statueInRange =
+    effectiveCommand === 'attack' &&
+    enemyStatue.hp > 0 &&
+    Math.abs(enemyStatue.x - unit.x) <= unit.attackRange + 55;
+
+  if (enemyInRange || barricadeInRange || statueInRange) {
+    const targetX = enemyInRange
+      ? enemy!.x
+      : barricadeInRange
+      ? enemyBarricade!.x
+      : enemyStatue.x;
+    unit.facing = targetX >= unit.x ? 1 : -1;
+
+    // Spearton raises shield between attacks in Defend or vs archers!
+    unit.isBlocking =
+      (unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton') &&
+      unit.attackTimer > 0.25;
+
+    if (unit.attackTimer <= 0) {
+      unit.isBlocking = false;
+      unit.state = 'attack';
+      unit.attackAnimProgress = 0;
+      unit.attackDealtHit = false;
+      unit.attackVariant = Math.random() < 0.5 ? 0 : 1;
+      const cdMult = (unit.rageTimer > 0 ? 0.52 : 1.0) * (unit.slowTimer > 0 ? 1.45 : 1.0);
+      unit.attackTimer = unit.attackCooldown * cdMult;
+    }
+    return;
+  }
+
+  // Movement: Defend vs Attack
+  if (effectiveCommand === 'defend') {
+    // Engage enemy if they came close to defend line!
+    const threatClose = enemy && Math.abs(enemy.x - ownStatue.x) < 760;
+    if (threatClose && enemy) {
+      const dx = enemy.x - unit.x;
+      unit.state = 'move';
+      unit.facing = dx >= 0 ? 1 : -1;
+      unit.x += Math.sign(dx) * effectiveSpeed * dt;
+      unit.y += Math.sign(enemy.y - unit.y) * Math.min(Math.abs(enemy.y - unit.y), 0.28 * dt);
+      unit.isBlocking =
+        unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton';
+    } else {
+      const slotOffset = ((unit.id * 37) % 100) - 50;
+      const desiredX = defendLineX + slotOffset;
+      const dx = desiredX - unit.x;
+      if (Math.abs(dx) > 18) {
+        unit.state = 'move';
+        unit.facing = dx >= 0 ? 1 : -1;
+        unit.x += Math.sign(dx) * effectiveSpeed * dt;
+      } else {
+        unit.state = 'idle';
+        unit.facing = forwardDir;
+        unit.isBlocking =
+          unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton';
+      }
+    }
+    return;
+  }
+
+  // ATTACK COMMAND: march toward nearest enemy, barricade, or enemy statue
+  let goalX = enemyStatue.hp > 0 ? enemyStatue.x - forwardDir * 40 : ctx.worldWidth * 0.5;
+  let goalY = unit.y;
+  if (enemy) {
+    goalX = enemy.x;
+    goalY = enemy.y;
+  } else if (enemyBarricade) {
+    goalX = enemyBarricade.x;
+  }
+
+  // Stop before enemy barricade if melee
+  if (enemyBarricade && !stats.isRanged) {
+    const distToBar = (enemyBarricade.x - unit.x) * forwardDir;
+    const distToGoal = (goalX - unit.x) * forwardDir;
+    if (distToBar > 0 && distToBar < distToGoal) {
+      goalX = enemyBarricade.x;
+    }
+  }
+
+  const dx = goalX - unit.x;
+  if (Math.abs(dx) > 12) {
+    unit.state = 'move';
+    unit.facing = dx >= 0 ? 1 : -1;
+    unit.x += Math.sign(dx) * effectiveSpeed * dt;
+    const dy = goalY - unit.y;
+    if (Math.abs(dy) > 0.04) {
+      unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.28 * dt);
+    }
+  } else {
+    unit.state = 'idle';
+  }
+}

@@ -1,0 +1,1743 @@
+import {
+  ArmoryUpgrades,
+  ArmyCommand,
+  BarricadeEntity,
+  BattleConfig,
+  BattleResult,
+  BattleUnit,
+  BiomeId,
+  EnemyWaveEvent,
+  FinalBossQTE,
+  FloatingText,
+  GoldMine,
+  OrderUnitType,
+  Particle,
+  Projectile,
+  ScrapPickup,
+  SkinId,
+  SpellId,
+  StageObjective,
+  StatueEntity,
+  Team,
+  TrainingQueueItem,
+  UnitType,
+} from '../types/game';
+import {
+  computePassiveGoldPerSec,
+  computeStatueMaxHp,
+  computeUnitEffectiveStats,
+  createUpgradesAtTier,
+  ORDER_UNIT_LIST,
+  UNIT_STATS,
+} from '../data/units';
+import { generateEndlessDeadsWaves } from '../data/missions';
+import { SPELLS } from '../data/spells';
+import { soundEngine } from '../audio/SoundEngine';
+import {
+  addFloatingText,
+  applyDamageToStatue,
+  applyDamageToUnit,
+  castSpell,
+  handleUnitDeath,
+  performEarthquake,
+  spawnParticles,
+} from './Combat';
+import {
+  AIUpdateContext,
+  assignMineToMiner,
+  executeUnitAttackHit,
+  findNearestEnemy,
+  findNearestEnemyBarricade,
+  fireProjectileFromUnit,
+  updateUnitAI,
+} from './UnitAI';
+
+export const WORLD_WIDTH = 3200;
+export const MAX_POPULATION = 50;
+
+export interface ManualInputState {
+  left: boolean;
+  right: boolean;
+  up: boolean;
+  down: boolean;
+  attack: boolean;
+  block: boolean;
+  special: boolean;
+  headbutt: boolean;
+  aimWorldX: number;
+  aimWorldY: number;
+  isAimingBow: boolean;
+}
+
+export interface BattleBanner {
+  text: string;
+  color: string;
+  timer: number;
+}
+
+export class GameEngine {
+  public config: BattleConfig;
+  public biome: BiomeId = 'grass_hills';
+  public objective: StageObjective = 'destroy_statue';
+  public surviveDuration = 0;
+  public elapsedTime = 0;
+  public paused = false;
+  public finished = false;
+  public bloodEnabled = true;
+
+  public units: BattleUnit[] = [];
+  public mines: GoldMine[] = [];
+  public projectiles: Projectile[] = [];
+  public particles: Particle[] = [];
+  public floatingTexts: FloatingText[] = [];
+  public scraps: ScrapPickup[] = [];
+  public barricades: BarricadeEntity[] = [];
+
+  public playerStatue!: StatueEntity;
+  public enemyStatue!: StatueEntity;
+  public playerGold = 400;
+  public enemyGold = 400;
+  public playerCommand: ArmyCommand = 'defend';
+  public enemyCommand: ArmyCommand = 'defend';
+  public playerQueue: TrainingQueueItem[] = [];
+  public enemyQueue: TrainingQueueItem[] = [];
+  public enemyUpgrades: ArmoryUpgrades;
+  public enemySkin: SkinId = 'classic';
+  public enemyAllowedUnits: UnitType[] = ['miner', 'swordwrath', 'archidon'];
+  public enemyColor = '#b32824';
+
+  // Camera
+  public cameraX = 0;
+  public targetCameraX = 0;
+  public viewportWidth = 1280;
+  public viewportHeight = 720;
+  public shakeAmount = 0;
+  public manualCameraControl = false;
+
+  // User Control
+  public controlledUnitId: number | null = null;
+  public manualInput: ManualInputState = {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    attack: false,
+    block: false,
+    special: false,
+    headbutt: false,
+    aimWorldX: 600,
+    aimWorldY: 360,
+    isAimingBow: false,
+  };
+  public bowCharge = 0;
+
+  // Buffs & Timers
+  public minerHustleTimer: Record<Team, number> = { player: 0, enemy: 0 };
+  public trainingHasteTimer: Record<Team, number> = { player: 0, enemy: 0 };
+  public archidonRainTimer: Record<Team, number> = { player: 0, enemy: 0 };
+  public archidonRainTick: Record<Team, number> = { player: 0, enemy: 0 };
+  public spellCooldowns: Partial<Record<SpellId, number>> = {};
+  public castleFireTimer: Record<Team, number> = { player: 0, enemy: 0 };
+  public superDeathmatchTimer = 60;
+  public fullSetSkin: SkinId | null = null;
+  public statueRegenTimer = 0;
+
+  // Waves & Boss
+  public waves: Array<EnemyWaveEvent & { spawned?: boolean }> = [];
+  public hasFinalBoss = false;
+  public finalBossSpawned = false;
+  public finalBossUnitId: number | null = null;
+  public finalBossQTE: FinalBossQTE = {
+    active: false,
+    phase: 'done',
+    timer: 0,
+    taps: 0,
+    requiredTaps: 14,
+    speartonX: 0,
+    bossX: 0,
+    dialogue: '',
+  };
+
+  // Enemy AI Commander state
+  private aiDecisionTimer = 1.5;
+  private aiSpellTimer = 18;
+  private aiAttackWaveThreshold = 5;
+  private passiveGoldAcc: Record<Team, number> = { player: 0, enemy: 0 };
+
+  // Stats & Callbacks
+  public kills = 0;
+  public headshots = 0;
+  public unitsLost = 0;
+  public goldMined = 0;
+  public banners: BattleBanner[] = [];
+  public onBattleEnd?: (result: BattleResult) => void;
+
+  private nextUnitIdVal = 1;
+  private nextProjIdVal = 1;
+  private nextMineIdVal = 1;
+  private nextScrapIdVal = 1;
+
+  constructor(config: BattleConfig, bloodEnabled = true) {
+    this.config = config;
+    this.bloodEnabled = bloodEnabled;
+    this.enemyUpgrades = createUpgradesAtTier(1);
+    this.setupBattle();
+  }
+
+  private setupBattle(): void {
+    const cfg = this.config;
+    const diff = cfg.difficulty;
+    const diffHpMult = diff === 'insane' ? 1.35 : diff === 'hard' ? 1.15 : 1.0;
+
+    // Determine full matching skin set bonus
+    const firstSkin = cfg.playerEquippedSkins.miner;
+    if (
+      firstSkin !== 'classic' &&
+      ORDER_UNIT_LIST.every((u) => cfg.playerEquippedSkins[u] === firstSkin)
+    ) {
+      this.fullSetSkin = firstSkin;
+    }
+
+    // Mode configuration
+    let enemyStatueHp = 1800;
+    let enemyStatueModel = cfg.stage?.enemyStatueModel || 'classic';
+    let enemyStatueTex: 'classic' | 'glacial' | 'burning' | 'golden' = 'classic';
+    let goldRush = false;
+    let hasBarricades = false;
+
+    if (cfg.mode === 'campaign' && cfg.stage) {
+      const st = cfg.stage;
+      this.biome = st.biome;
+      this.objective = st.objective;
+      this.surviveDuration = st.surviveDuration || 0;
+      this.playerGold = st.playerStartingGold;
+      this.enemyGold = Math.round(st.enemyStartingGold * (diff === 'insane' ? 1.4 : diff === 'hard' ? 1.2 : 1));
+      this.enemyColor = st.enemyColor;
+      this.enemySkin = st.enemySkin;
+      this.enemyUpgrades = createUpgradesAtTier(st.enemyUpgradeTier + (diff === 'insane' ? 1 : 0));
+      this.enemyAllowedUnits = [...st.enemyAllowedUnits];
+      enemyStatueHp = st.enemyStatueHp > 0 ? Math.round(st.enemyStatueHp * diffHpMult) : 0;
+      enemyStatueModel = st.enemyStatueModel;
+      this.hasFinalBoss = !!st.hasFinalBoss;
+      goldRush = !!st.goldRushCenter;
+      hasBarricades = !!st.hasBarricades;
+      if (st.enemyWaves) {
+        this.waves = st.enemyWaves.map((w) => ({ ...w, spawned: false }));
+      }
+    } else if (cfg.mode === 'weekly' && cfg.weeklyMission) {
+      const wm = cfg.weeklyMission;
+      this.biome = wm.biome;
+      this.objective = wm.objective;
+      this.surviveDuration = wm.surviveDuration || 0;
+      this.playerGold = wm.playerStartingGold;
+      this.enemyGold = wm.enemyStartingGold;
+      this.enemySkin = wm.enemySkin;
+      this.enemyUpgrades = createUpgradesAtTier(wm.enemyUpgradeTier);
+      this.enemyAllowedUnits = [...wm.enemyAllowedUnits];
+      enemyStatueHp = wm.enemyStatueHp > 0 ? Math.round(wm.enemyStatueHp * diffHpMult) : 0;
+      this.hasFinalBoss = !!wm.hasFinalBoss;
+      goldRush = !!wm.goldRushCenter;
+      hasBarricades = !!wm.hasBarricades;
+      if (wm.enemyWaves) {
+        this.waves = wm.enemyWaves.map((w) => ({ ...w, spawned: false }));
+      }
+    } else if (cfg.mode === 'endless_deads') {
+      const night = cfg.endlessNight || 1;
+      this.biome = 'dead_forest';
+      this.objective = 'endless_night';
+      this.playerGold = cfg.initialPlayerGold ?? 750;
+      this.enemyGold = 0;
+      enemyStatueHp = 0;
+      this.enemyColor = '#2e6b29';
+      this.enemySkin = 'undead';
+      this.enemyUpgrades = createUpgradesAtTier(Math.min(3, Math.floor(night / 3)));
+      this.waves = generateEndlessDeadsWaves(night, diff).map((w) => ({ ...w, spawned: false }));
+    } else if (cfg.mode === 'tournament' && cfg.tournamentOpponent) {
+      const opp = cfg.tournamentOpponent;
+      const mType = cfg.tournamentMatchType || 'classic';
+      const biomes: BiomeId[] = ['grass_hills', 'desert', 'red_highlands', 'ice_hills', 'dark_barrens'];
+      this.biome = biomes[Math.floor(Math.random() * biomes.length)];
+      this.objective = 'destroy_statue';
+      this.enemyColor = opp.avatarColor;
+      this.enemySkin = opp.preferredSkin;
+      enemyStatueModel = opp.statueModel;
+      enemyStatueTex = opp.statueTexture;
+      this.enemyUpgrades = createUpgradesAtTier(diff === 'insane' ? 3 : diff === 'hard' ? 2 : 1);
+      this.enemyAllowedUnits = ['miner', ...opp.favoriteUnits];
+      enemyStatueHp = Math.round(computeStatueMaxHp(diff === 'insane' ? 2 : 1, enemyStatueTex, 1800) * diffHpMult);
+      this.hasFinalBoss = opp.id === 'hacker_exe';
+
+      goldRush = mType === 'gold_rush';
+      hasBarricades = mType === 'barricades';
+      if (mType === 'deathmatch' || mType === 'super_deathmatch') {
+        this.playerGold = 4000;
+        this.enemyGold = 4000;
+      } else {
+        this.playerGold = 600;
+        this.enemyGold = 650;
+      }
+      this.pushBanner(`${opp.name}: "${opp.quotes.intro}"`, opp.accentColor);
+    }
+
+    // Statues
+    const playerMaxHp = computeStatueMaxHp(cfg.playerUpgrades.statueHealth, cfg.playerStatueTexture, 1600);
+    this.playerStatue = {
+      team: 'player',
+      x: 290,
+      hp: cfg.initialPlayerStatueHp ? Math.min(playerMaxHp, cfg.initialPlayerStatueHp) : playerMaxHp,
+      maxHp: playerMaxHp,
+      model: cfg.playerStatueModel,
+      texture: cfg.playerStatueTexture,
+      skinOverride: this.fullSetSkin || undefined,
+      crownLevel: cfg.playerUpgrades.statueCrown,
+      castleArcherLevel: cfg.playerUpgrades.castleArchidon,
+      healthLevel: cfg.playerUpgrades.statueHealth,
+      reinforcementsTriggered: false,
+      damageReductionTimer: 0,
+      turretTimer: 0,
+      turretFireCooldown: 0,
+      auraTimer: 0,
+      pyroExploded: false,
+      crumbleProgress: 0,
+      hitShake: 0,
+    };
+
+    this.enemyStatue = {
+      team: 'enemy',
+      x: WORLD_WIDTH - 290,
+      hp: enemyStatueHp,
+      maxHp: Math.max(1, enemyStatueHp),
+      model: enemyStatueModel,
+      texture: enemyStatueTex,
+      crownLevel: this.enemyUpgrades.statueCrown,
+      castleArcherLevel: this.enemyUpgrades.castleArchidon,
+      healthLevel: this.enemyUpgrades.statueHealth,
+      reinforcementsTriggered: false,
+      damageReductionTimer: 0,
+      turretTimer: 0,
+      turretFireCooldown: 0,
+      auraTimer: 0,
+      pyroExploded: false,
+      crumbleProgress: 0,
+      hitShake: 0,
+    };
+
+    // Gold Mines (4 per side, or Gold Rush massive center veins!)
+    const mineGold = cfg.mode === 'endless_deads' ? 99999 : 2200;
+    const isHacker = cfg.tournamentOpponent?.id === 'hacker_exe';
+    for (let i = 0; i < 4; i++) {
+      this.mines.push({
+        id: this.nextMineIdVal++,
+        teamSide: 'player',
+        x: 425 + i * 105,
+        y: i % 2 === 0 ? 0.25 : 0.72,
+        gold: mineGold,
+        maxGold: mineGold,
+        infinite: cfg.mode === 'endless_deads',
+        minerIds: [],
+      });
+    }
+    if (enemyStatueHp > 0) {
+      for (let i = 0; i < 4; i++) {
+        this.mines.push({
+          id: this.nextMineIdVal++,
+          teamSide: 'enemy',
+          x: WORLD_WIDTH - 425 - i * 105,
+          y: i % 2 === 0 ? 0.25 : 0.72,
+          gold: mineGold,
+          maxGold: mineGold,
+          infinite: isHacker,
+          minerIds: [],
+        });
+      }
+    }
+    if (goldRush) {
+      for (let i = 0; i < 4; i++) {
+        this.mines.push({
+          id: this.nextMineIdVal++,
+          teamSide: 'neutral',
+          x: WORLD_WIDTH * 0.5 - 180 + i * 120,
+          y: i % 2 === 0 ? 0.3 : 0.7,
+          gold: 4000,
+          maxGold: 4000,
+          minerIds: [],
+        });
+      }
+    }
+
+    // Barricades
+    if (hasBarricades) {
+      this.barricades.push(
+        { team: 'player', x: 960, hp: 1400, maxHp: 1400, level: 2 },
+        { team: 'enemy', x: WORLD_WIDTH - 960, hp: 1400, maxHp: 1400, level: 2 }
+      );
+    } else if (cfg.mode === 'endless_deads' && (cfg.barricadeLevel || 0) > 0) {
+      const lv = cfg.barricadeLevel || 1;
+      const maxHp = [0, 700, 1400, 2400][lv] || 700;
+      this.barricades.push({
+        team: 'player',
+        x: 920,
+        hp: cfg.barricadeHp && cfg.barricadeHp > 0 ? cfg.barricadeHp : maxHp,
+        maxHp,
+        level: lv,
+      });
+    }
+
+    // Initial Player Army
+    if (cfg.initialPlayerArmy && cfg.initialPlayerArmy.length > 0) {
+      cfg.initialPlayerArmy.forEach((entry, idx) => {
+        const u = this.spawnUnit(entry.type, 'player', 380 + (idx % 6) * 45, 0.25 + (idx % 4) * 0.16);
+        u.hp = Math.max(10, Math.round(u.maxHp * entry.hpRatio));
+      });
+    } else {
+      const startMiners = goldRush ? 6 : 2;
+      for (let i = 0; i < startMiners; i++) {
+        this.spawnUnit('miner', 'player', 360 + i * 32, 0.3 + (i % 3) * 0.2);
+      }
+    }
+
+    // Initial Enemy Units
+    const initialEnemies =
+      cfg.stage?.enemyInitialUnits ||
+      cfg.weeklyMission?.enemyInitialUnits ||
+      (cfg.mode === 'tournament' ? { miner: goldRush ? 6 : 3, swordwrath: 2, archidon: 1 } : {});
+    for (const [uType, count] of Object.entries(initialEnemies)) {
+      const n = count || 0;
+      for (let i = 0; i < n; i++) {
+        this.spawnUnit(uType as UnitType, 'enemy', WORLD_WIDTH - 380 - i * 36, 0.25 + (i % 4) * 0.16);
+      }
+    }
+
+    // Audio track
+    if (this.biome === 'dead_forest') soundEngine.playTrack('deads');
+    else if (this.config.mode === 'tournament') soundEngine.playTrack('tournament');
+    else if (this.hasFinalBoss) soundEngine.playTrack('boss');
+    else soundEngine.playTrack('battle');
+  }
+
+  public getPopulation(team: Team): number {
+    let pop = 0;
+    for (const u of this.units) {
+      if (u.team === team && u.state !== 'dead') {
+        pop += UNIT_STATS[u.type].population;
+      }
+    }
+    const queue = team === 'player' ? this.playerQueue : this.enemyQueue;
+    for (const q of queue) {
+      pop += UNIT_STATS[q.type].population;
+    }
+    return pop;
+  }
+
+  public getTrainCost(team: Team, type: OrderUnitType): number {
+    const actualType: UnitType =
+      team === 'player' && this.config.useClubmen && type === 'swordwrath' ? 'clubman' : type;
+    const upgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
+    const skin = team === 'player' ? this.config.playerEquippedSkins[type] : this.enemySkin;
+    return computeUnitEffectiveStats(actualType, upgrades, skin).cost;
+  }
+
+  public queueUnit(team: Team, type: OrderUnitType): boolean {
+    if (this.finished) return false;
+    const queue = team === 'player' ? this.playerQueue : this.enemyQueue;
+    if (queue.length >= 8) return false;
+
+    const actualType: UnitType =
+      team === 'player' && this.config.useClubmen && type === 'swordwrath' ? 'clubman' : type;
+    const popWeight = UNIT_STATS[actualType].population;
+    if (this.getPopulation(team) + popWeight > MAX_POPULATION) return false;
+
+    const upgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
+    const skin = team === 'player' ? this.config.playerEquippedSkins[type] : this.enemySkin;
+    const eff = computeUnitEffectiveStats(actualType, upgrades, skin);
+
+    const gold = team === 'player' ? this.playerGold : this.enemyGold;
+    if (gold < eff.cost) return false;
+
+    if (team === 'player') {
+      this.playerGold -= eff.cost;
+      soundEngine.playClick();
+    } else {
+      this.enemyGold -= eff.cost;
+    }
+
+    const isSuperDM = this.config.tournamentMatchType === 'super_deathmatch';
+    const time = isSuperDM ? Math.max(0.8, eff.trainTime * 0.25) : eff.trainTime;
+
+    queue.push({
+      type,
+      totalTime: time,
+      remaining: time,
+      cost: eff.cost,
+    });
+    return true;
+  }
+
+  public setCommand(team: Team, cmd: ArmyCommand): void {
+    if (team === 'player') {
+      if (this.playerCommand !== cmd) {
+        this.playerCommand = cmd;
+        soundEngine.playWarHorn(cmd);
+      }
+    } else {
+      this.enemyCommand = cmd;
+    }
+  }
+
+  public spawnUnit(
+    type: UnitType,
+    team: Team,
+    x: number,
+    y = 0.5,
+    options: {
+      skin?: SkinId;
+      isSummonedSpell?: boolean;
+      summonerId?: number;
+      isChampion?: boolean;
+      customColor?: string;
+    } = {}
+  ): BattleUnit {
+    const upgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
+    const isOrder = ORDER_UNIT_LIST.includes(type as OrderUnitType);
+    let skin: SkinId =
+      options.skin ||
+      (team === 'player'
+        ? isOrder
+          ? this.config.playerEquippedSkins[type as OrderUnitType]
+          : 'classic'
+        : this.enemySkin);
+
+    // Hacker.exe chaotic mixed skins!
+    if (team === 'enemy' && this.config.tournamentOpponent?.id === 'hacker_exe' && !options.skin) {
+      const hackerSkins: SkinId[] = ['lava', 'ice', 'voltaic', 'vamp', 'undead'];
+      skin = hackerSkins[Math.floor(Math.random() * hackerSkins.length)];
+    }
+
+    const statueModel = team === 'player' ? this.playerStatue.model : this.enemyStatue.model;
+    const eff = computeUnitEffectiveStats(type, upgrades, skin, statueModel === 'giant');
+
+    // Difficulty & Endless Night scaling for enemy units
+    let hpMult = 1;
+    let dmgMult = 1;
+    if (team === 'enemy') {
+      if (this.config.difficulty === 'hard') {
+        hpMult *= 1.15;
+        dmgMult *= 1.12;
+      } else if (this.config.difficulty === 'insane') {
+        hpMult *= 1.35;
+        dmgMult *= 1.28;
+      }
+      if (this.config.mode === 'endless_deads') {
+        const n = this.config.endlessNight || 1;
+        hpMult *= 1 + (n - 1) * 0.12;
+        dmgMult *= 1 + (n - 1) * 0.08;
+      }
+      if (options.isChampion) {
+        hpMult *= 2.4;
+        dmgMult *= 1.85;
+      }
+    }
+
+    const finalHp = Math.round(eff.hp * hpMult);
+    const unit: BattleUnit = {
+      id: this.nextUnitIdVal++,
+      type,
+      team,
+      skin,
+      x,
+      y: Math.max(0.1, Math.min(0.9, y)),
+      vx: 0,
+      vy: 0,
+      facing: team === 'player' ? 1 : -1,
+      hp: finalHp,
+      maxHp: finalHp,
+      damage: eff.damage * dmgMult,
+      attackRange: UNIT_STATS[type].attackRange,
+      attackCooldown: eff.attackCooldown,
+      attackTimer: Math.random() * 0.35,
+      moveSpeed: eff.speed,
+      sizeScale: options.isChampion ? eff.sizeScale * 1.24 : eff.sizeScale,
+      state: 'idle',
+      animTime: Math.random() * 10,
+      attackAnimProgress: 0,
+      attackDealtHit: false,
+      attackVariant: 0,
+      assignedMineId: null,
+      goldCarried: 0,
+      goldCapacity: eff.goldCapacity,
+      mineProgress: 0,
+      isUserControlled: false,
+      hasSpear: true,
+      leapCooldown: 0,
+      headbuttCooldown: 0,
+      earthquakeCooldown: 0,
+      summonCooldown: 2.0,
+      pounceCooldown: 1.5,
+      isBlocking: false,
+      blockChance: eff.blockChance,
+      weaponTier: eff.weaponTier,
+      armorTier: eff.armorTier,
+      stunTimer: 0,
+      slowTimer: 0,
+      freezeTimer: 0,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      poisonTimer: 0,
+      poisonTickTimer: 0,
+      rageTimer: 0,
+      madnessTimer: 0,
+      voltaicCharge: 0,
+      pyroTags: 0,
+      hitFlashTimer: 0,
+      deathTimer: 0,
+      riseProgress: 1,
+      jumpZ: 0,
+      jumpVz: 0,
+      stuckArrows: [],
+      summonerId: options.summonerId,
+      isChampion: options.isChampion,
+      isSummonedSpell: options.isSummonedSpell,
+      customColor: options.customColor || (team === 'enemy' ? this.enemyColor : undefined),
+    };
+
+    this.units.push(unit);
+    return unit;
+  }
+
+  public selectUnitForControl(unitId: number | null): void {
+    if (this.controlledUnitId !== null) {
+      const prev = this.units.find((u) => u.id === this.controlledUnitId);
+      if (prev) {
+        prev.isUserControlled = false;
+        prev.isBlocking = false;
+      }
+    }
+    this.controlledUnitId = null;
+    if (unitId === null) return;
+
+    const u = this.units.find((x) => x.id === unitId && x.team === 'player' && x.state !== 'dead');
+    if (u && UNIT_STATS[u.type].canUserControl) {
+      if (u.state === 'garrisoned') {
+        u.state = 'idle';
+        u.x = this.playerStatue.x + 50;
+      }
+      u.isUserControlled = true;
+      this.controlledUnitId = u.id;
+      this.manualCameraControl = false;
+      soundEngine.playClick();
+    }
+  }
+
+  public cycleControlledUnit(): void {
+    const candidates = this.units.filter(
+      (u) => u.team === 'player' && u.state !== 'dead' && UNIT_STATS[u.type].canUserControl
+    );
+    if (candidates.length === 0) return;
+    if (this.controlledUnitId === null) {
+      this.selectUnitForControl(candidates[0].id);
+      return;
+    }
+    const idx = candidates.findIndex((u) => u.id === this.controlledUnitId);
+    const next = candidates[(idx + 1) % candidates.length];
+    this.selectUnitForControl(next.id);
+  }
+
+  public getControlledUnit(): BattleUnit | null {
+    if (this.controlledUnitId === null) return null;
+    const u = this.units.find((x) => x.id === this.controlledUnitId && x.state !== 'dead');
+    if (!u) {
+      this.controlledUnitId = null;
+      return null;
+    }
+    return u;
+  }
+
+  public triggerSpell(spellId: SpellId): boolean {
+    if (this.finished) return false;
+    if ((this.spellCooldowns[spellId] || 0) > 0) return false;
+    this.spellCooldowns[spellId] = SPELLS[spellId].cooldown;
+    castSpell(this.buildCombatContext(), 'player', spellId);
+    return true;
+  }
+
+  public tapFinalBossQTE(): void {
+    if (!this.finalBossQTE.active || this.finalBossQTE.phase !== 'grabbed') return;
+    this.finalBossQTE.taps += 1;
+    this.shakeAmount = Math.max(this.shakeAmount, 7);
+    soundEngine.playSwordSlash();
+    if (this.finalBossQTE.taps >= this.finalBossQTE.requiredTaps) {
+      this.finalBossQTE.phase = 'finish';
+      this.finalBossQTE.timer = 0;
+      this.finalBossQTE.dialogue = 'THIS... ENDS... NOW!!';
+      soundEngine.playClip('qte_finish', 1.0, 100);
+      window.setTimeout(() => soundEngine.playClip('final_boss_death', 0.95, 100), 650);
+      soundEngine.playEarthquake();
+      this.shakeAmount = 18;
+      // Slay the final boss!
+      const boss = this.units.find((u) => u.id === this.finalBossUnitId);
+      if (boss) {
+        spawnParticles(this.buildCombatContext(), boss.x, 0.5, 160, 35, 'blood', '#cc1111', 260, 6, 1.0);
+        boss.hp = 0;
+        boss.state = 'dead';
+        boss.deathTimer = 4.0;
+      }
+    }
+  }
+
+  public pushBanner(text: string, color = '#f2c94c'): void {
+    this.banners.push({ text, color, timer: 3.0 });
+    if (this.banners.length > 3) this.banners.shift();
+  }
+
+  private buildCombatContext(): AIUpdateContext {
+    return {
+      worldWidth: WORLD_WIDTH,
+      units: this.units,
+      mines: this.mines,
+      barricades: this.barricades,
+      projectiles: this.projectiles,
+      particles: this.particles,
+      floatingTexts: this.floatingTexts,
+      playerStatue: this.playerStatue,
+      enemyStatue: this.enemyStatue,
+      playerCommand: this.playerCommand,
+      enemyCommand: this.enemyCommand,
+      minerHustleTimer: this.minerHustleTimer,
+      goldenStatueBonus: {
+        player: this.playerStatue.texture === 'golden',
+        enemy: this.enemyStatue.texture === 'golden',
+      },
+      playerUpgradesMinerSpeed: 1 + this.config.playerUpgrades.minerPickaxe * 0.3,
+      enemyUpgradesMinerSpeed: 1 + this.enemyUpgrades.minerPickaxe * 0.3,
+      maxMinionsPerMagikill: {
+        player: 2 + this.config.playerUpgrades.magikillMinions,
+        enemy: 2 + this.enemyUpgrades.magikillMinions,
+      },
+      bloodEnabled: this.bloodEnabled,
+      shakeCamera: (amt: number) => {
+        this.shakeAmount = Math.max(this.shakeAmount, amt);
+      },
+      spawnUnit: (t, team, x, y, opts) => this.spawnUnit(t, team, x, y, opts),
+      spawnScrap: (x, y, goldValue) => {
+        this.scraps.push({ id: this.nextScrapIdVal++, x, y, goldValue, life: 22 });
+      },
+      addGold: (team, amount) => {
+        if (team === 'player') this.playerGold += amount;
+        else this.enemyGold += amount;
+      },
+      onGoldMined: (team, amount) => {
+        if (team === 'player') this.goldMined += amount;
+      },
+      onKill: (killerTeam, victim, headshot) => {
+        if (killerTeam === 'player' && victim.team === 'enemy') {
+          this.kills += 1;
+          if (headshot) this.headshots += 1;
+          // Small gold bounty on ambush / endless modes so economy flows!
+          if (this.objective !== 'destroy_statue') {
+            const bounty = Math.max(12, Math.round(UNIT_STATS[victim.type].population * 22 + 12));
+            this.playerGold += bounty;
+          }
+        } else if (victim.team === 'player') {
+          this.unitsLost += 1;
+        }
+      },
+      onBanner: (text, color) => this.pushBanner(text, color),
+      spawnRaiseGold: (team) => {
+        const baseX = team === 'player' ? 840 : WORLD_WIDTH - 840;
+        this.mines.push({
+          id: this.nextMineIdVal++,
+          teamSide: team,
+          x: baseX + (Math.random() - 0.5) * 110,
+          y: 0.45 + (Math.random() - 0.5) * 0.3,
+          gold: 2000,
+          maxGold: 2000,
+          minerIds: [],
+        });
+      },
+      setGlobalBuff: (team, buff, dur) => {
+        if (buff === 'minerHustle') this.minerHustleTimer[team] = Math.max(this.minerHustleTimer[team], dur);
+        else if (buff === 'trainingHaste') this.trainingHasteTimer[team] = Math.max(this.trainingHasteTimer[team], dur);
+        else if (buff === 'archidonRain') this.archidonRainTimer[team] = Math.max(this.archidonRainTimer[team], dur);
+      },
+      getStatueModel: (team) => (team === 'player' ? this.playerStatue.model : this.enemyStatue.model),
+      nextProjectileId: () => this.nextProjIdVal++,
+    };
+  }
+
+  public update(dt: number): void {
+    if (this.paused || this.finished) return;
+    const clampedDt = Math.min(0.05, dt);
+    this.elapsedTime += clampedDt;
+
+    // Banners
+    for (let i = this.banners.length - 1; i >= 0; i--) {
+      this.banners[i].timer -= clampedDt;
+      if (this.banners[i].timer <= 0) this.banners.splice(i, 1);
+    }
+
+    // Camera shake decay
+    if (this.shakeAmount > 0) {
+      this.shakeAmount = Math.max(0, this.shakeAmount - clampedDt * 26);
+    }
+
+    // Final Boss QTE Cutscene takes over update!
+    if (this.finalBossQTE.active) {
+      this.updateFinalBossQTE(clampedDt);
+      this.updateParticlesAndTexts(clampedDt);
+      return;
+    }
+
+    const ctx = this.buildCombatContext();
+
+    // Cooldowns & Buff timers
+    for (const s of Object.keys(this.spellCooldowns) as SpellId[]) {
+      if ((this.spellCooldowns[s] || 0) > 0) {
+        this.spellCooldowns[s] = Math.max(0, (this.spellCooldowns[s] || 0) - clampedDt);
+      }
+    }
+    for (const team of ['player', 'enemy'] as Team[]) {
+      if (this.minerHustleTimer[team] > 0) this.minerHustleTimer[team] = Math.max(0, this.minerHustleTimer[team] - clampedDt);
+      if (this.trainingHasteTimer[team] > 0) this.trainingHasteTimer[team] = Math.max(0, this.trainingHasteTimer[team] - clampedDt);
+      if (this.archidonRainTimer[team] > 0) {
+        this.archidonRainTimer[team] = Math.max(0, this.archidonRainTimer[team] - clampedDt);
+        this.archidonRainTick[team] -= clampedDt;
+        if (this.archidonRainTick[team] <= 0) {
+          this.archidonRainTick[team] = 0.14;
+          this.spawnArchidonRainArrows(ctx, team);
+        }
+      }
+    }
+
+    // Super Deathmatch periodic gold drops
+    if (this.config.tournamentMatchType === 'super_deathmatch') {
+      this.superDeathmatchTimer -= clampedDt;
+      if (this.superDeathmatchTimer <= 0) {
+        this.superDeathmatchTimer = 60;
+        this.playerGold += 2500;
+        this.enemyGold += 2500;
+        this.pushBanner('SUPER DEATHMATCH: +2500 GOLD!', '#ffd84d');
+      }
+    }
+
+    // Passive Statue Gold & Full Skin Set Statue Regeneration
+    const pRate = computePassiveGoldPerSec(this.playerStatue.crownLevel, !!this.fullSetSkin);
+    this.passiveGoldAcc.player += pRate * clampedDt;
+    if (this.passiveGoldAcc.player >= 1) {
+      const whole = Math.floor(this.passiveGoldAcc.player);
+      this.playerGold += whole;
+      this.passiveGoldAcc.player -= whole;
+    }
+    if (this.enemyStatue.hp > 0) {
+      const eRate = computePassiveGoldPerSec(this.enemyStatue.crownLevel, false) * (this.config.difficulty === 'insane' ? 1.4 : 1.0);
+      this.passiveGoldAcc.enemy += eRate * clampedDt;
+      if (this.passiveGoldAcc.enemy >= 1) {
+        const whole = Math.floor(this.passiveGoldAcc.enemy);
+        this.enemyGold += whole;
+        this.passiveGoldAcc.enemy -= whole;
+      }
+    }
+    if (this.fullSetSkin && this.playerStatue.hp > 0 && this.playerStatue.hp < this.playerStatue.maxHp) {
+      this.statueRegenTimer += clampedDt;
+      if (this.statueRegenTimer >= 3.0) {
+        this.statueRegenTimer = 0;
+        this.playerStatue.hp = Math.min(this.playerStatue.maxHp, this.playerStatue.hp + 10);
+      }
+    }
+
+    // Training Queues
+    this.updateTrainingQueue('player', clampedDt);
+    this.updateTrainingQueue('enemy', clampedDt);
+
+    // Waves (Ambush, Endless Deads, Weekly)
+    for (const w of this.waves) {
+      if (!w.spawned && this.elapsedTime >= w.time) {
+        w.spawned = true;
+        if (w.announce) {
+          this.pushBanner(w.announce[this.config.mode ? 'zh-TW' : 'en'], '#ff6142');
+          soundEngine.playWarHorn('reinforce');
+        }
+        let firstUnit = true;
+        for (const [uType, count] of Object.entries(w.units)) {
+          const n = count || 0;
+          for (let i = 0; i < n; i++) {
+            const isRiser = uType === 'riser_dead';
+            const spawnX = isRiser
+              ? Math.max(420, Math.min(WORLD_WIDTH - 400, 650 + Math.random() * 750))
+              : WORLD_WIDTH - 120 - (i % 5) * 32;
+            const spawned = this.spawnUnit(uType as UnitType, 'enemy', spawnX, 0.18 + Math.random() * 0.64, {
+              skin: w.skin,
+              isChampion: w.champion && firstUnit,
+            });
+            if (isRiser) {
+              spawned.state = 'rising';
+              spawned.riseProgress = 0;
+            }
+            firstUnit = false;
+          }
+        }
+        this.enemyCommand = 'attack';
+      }
+    }
+
+    // Statues (Castle Archers, Turret Lasers, Glacial/Burning Auras, Reinforcements)
+    this.updateStatue(ctx, this.playerStatue, clampedDt);
+    if (this.enemyStatue.hp > 0 || this.enemyStatue.crumbleProgress > 0) {
+      this.updateStatue(ctx, this.enemyStatue, clampedDt);
+    }
+
+    // Enemy Commander AI
+    if (this.enemyStatue.hp > 0) {
+      this.updateEnemyCommanderAI(ctx, clampedDt);
+    }
+
+    // Update Units (Timers, Status Effects, Manual Control, AI)
+    for (const u of this.units) {
+      this.updateSingleUnit(ctx, u, clampedDt);
+    }
+    // Remove expired corpses
+    this.units = this.units.filter((u) => !(u.state === 'dead' && u.deathTimer <= 0));
+
+    // Scrap Pickups (Salvage skin)
+    const controlled = this.getControlledUnit();
+    for (let i = this.scraps.length - 1; i >= 0; i--) {
+      const sc = this.scraps[i];
+      sc.life -= clampedDt;
+      if (controlled && Math.abs(controlled.x - sc.x) < 42) {
+        this.playerGold += sc.goldValue;
+        soundEngine.playGoldClink();
+        addFloatingText(ctx, sc.x, sc.y, 35, `+${sc.goldValue}g SCRAP`, '#ffd84d', 1.0, 0.9);
+        this.scraps.splice(i, 1);
+      } else if (sc.life <= 0) {
+        this.scraps.splice(i, 1);
+      }
+    }
+
+    // Projectiles
+    this.updateProjectiles(ctx, clampedDt);
+
+    // Particles & Floating Texts
+    this.updateParticlesAndTexts(clampedDt);
+
+    // Camera follow controlled unit or smooth pan
+    if (controlled && !this.manualCameraControl) {
+      const desired = controlled.x - this.viewportWidth * 0.42;
+      this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, desired));
+    }
+    this.cameraX += (this.targetCameraX - this.cameraX) * Math.min(1, clampedDt * 8);
+
+    // Check Final Boss trigger & Win / Loss Conditions
+    this.checkBattleOutcome(ctx);
+  }
+
+  private updateTrainingQueue(team: Team, dt: number): void {
+    const queue = team === 'player' ? this.playerQueue : this.enemyQueue;
+    if (queue.length === 0) return;
+    const haste = this.trainingHasteTimer[team] > 0 ? 3.0 : 1.0;
+    queue[0].remaining -= dt * haste;
+    if (queue[0].remaining <= 0) {
+      const done = queue.shift()!;
+      const actualType: UnitType =
+        team === 'player' && this.config.useClubmen && done.type === 'swordwrath' ? 'clubman' : done.type;
+      const spawnX = team === 'player' ? 185 : WORLD_WIDTH - 185;
+      this.spawnUnit(actualType, team, spawnX, 0.28 + Math.random() * 0.44);
+      if (team === 'player') soundEngine.playTrainReady();
+    }
+  }
+
+  private updateStatue(ctx: AIUpdateContext, statue: StatueEntity, dt: number): void {
+    if (statue.hitShake > 0) statue.hitShake = Math.max(0, statue.hitShake - dt);
+    if (statue.damageReductionTimer > 0) statue.damageReductionTimer = Math.max(0, statue.damageReductionTimer - dt);
+
+    if (statue.hp <= 0) {
+      if (statue.crumbleProgress < 1) {
+        statue.crumbleProgress = Math.min(1, statue.crumbleProgress + dt * 0.9);
+      }
+      return;
+    }
+
+    const enemyTeam: Team = statue.team === 'player' ? 'enemy' : 'player';
+
+    // Reinforcements trigger when Enemy Statue reaches <= 50% HP!
+    if (statue.team === 'enemy' && !statue.reinforcementsTriggered && statue.hp <= statue.maxHp * 0.5) {
+      statue.reinforcementsTriggered = true;
+      statue.damageReductionTimer = 4.0;
+      soundEngine.playWarHorn('reinforce');
+      this.pushBanner('ENEMY REINFORCEMENTS!', '#ff4d42');
+
+      if (this.config.tournamentOpponent) {
+        this.pushBanner(`${this.config.tournamentOpponent.name}: "${this.config.tournamentOpponent.quotes.halfHp}"`, this.config.tournamentOpponent.accentColor);
+      }
+
+      const reinf =
+        this.config.stage?.enemyReinforcements ||
+        this.config.weeklyMission?.enemyReinforcements ||
+        (this.config.tournamentOpponent?.id === 'hacker_exe'
+          ? { final_boss: 1, spearton: 4, archidon: 4 }
+          : { spearton: 3, archidon: 4, swordwrath: 4 });
+
+      for (const [uType, count] of Object.entries(reinf)) {
+        const n = count || 0;
+        for (let i = 0; i < n; i++) {
+          this.spawnUnit(uType as UnitType, 'enemy', statue.x - 45 - i * 24, 0.25 + (i % 4) * 0.16);
+        }
+      }
+    }
+
+    // Castle Archers (when enemies approach statue OR when garrisoned!)
+    this.castleFireTimer[statue.team] -= dt;
+    if (this.castleFireTimer[statue.team] <= 0) {
+      const garrisonedCount = this.units.filter((u) => u.team === statue.team && u.state === 'garrisoned').length;
+      const archers = Math.min(8, 1 + statue.castleArcherLevel + Math.floor(garrisonedCount / 2));
+      const nearbyEnemies = this.units.filter(
+        (u) => u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned' && Math.abs(u.x - statue.x) < 760
+      );
+      if (nearbyEnemies.length > 0 && (garrisonedCount > 0 || nearbyEnemies.some((e) => Math.abs(e.x - statue.x) < 520))) {
+        this.castleFireTimer[statue.team] = Math.max(0.32, 1.35 / Math.max(1, archers * 0.55));
+        const target = nearbyEnemies[Math.floor(Math.random() * nearbyEnemies.length)];
+        const isFire = statue.castleArcherLevel >= 3;
+        const dx = target.x - (statue.x + (statue.team === 'player' ? -80 : 80));
+        const flightTime = Math.max(0.25, Math.abs(dx) / 760);
+        const startX = statue.team === 'player' ? 145 : WORLD_WIDTH - 145;
+        this.projectiles.push({
+          id: this.nextProjIdVal++,
+          team: statue.team,
+          shooterId: -1,
+          shooterType: 'archidon',
+          skin: statue.team === 'player' ? this.config.playerEquippedSkins.archidon : this.enemySkin,
+          kind: isFire ? 'fire_arrow' : 'arrow',
+          x: startX,
+          y: 0.45,
+          z: 145,
+          vx: (target.x - startX) / flightTime,
+          vy: (target.y - 0.45) * 0.4,
+          vz: 0.5 * 480 * flightTime - 110 / flightTime,
+          damage: 9 + statue.castleArcherLevel * 4,
+          userControlled: false,
+          active: true,
+          trail: [],
+          isCastleArrow: true,
+        });
+        soundEngine.playBowShoot();
+      } else {
+        this.castleFireTimer[statue.team] = 0.4;
+      }
+    }
+
+    // Statue Turret Laser Spell!
+    if (statue.turretTimer > 0) {
+      statue.turretTimer = Math.max(0, statue.turretTimer - dt);
+      statue.turretFireCooldown -= dt;
+      if (statue.turretFireCooldown <= 0) {
+        const target = this.units.find(
+          (u) => u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned' && Math.abs(u.x - statue.x) < 920
+        );
+        if (target) {
+          statue.turretFireCooldown = 0.28;
+          soundEngine.playLightning();
+          ctx.projectiles.push({
+            id: this.nextProjIdVal++,
+            team: statue.team,
+            shooterId: -1,
+            shooterType: 'magikill',
+            skin: 'classic',
+            kind: 'turret_laser',
+            x: statue.x,
+            y: 0.5,
+            z: 155,
+            vx: target.x,
+            vy: target.y,
+            vz: 30,
+            damage: 24,
+            userControlled: false,
+            active: true,
+            trail: [],
+          });
+          applyDamageToUnit(ctx, null, target, 24, { isMagic: true, fromSkinProc: true });
+        }
+      }
+    }
+
+    // Glacial & Burning Statue Texture Auras!
+    if (statue.texture === 'glacial' || statue.texture === 'burning') {
+      statue.auraTimer += dt;
+      if (statue.auraTimer >= 1.5) {
+        statue.auraTimer = 0;
+        for (const u of this.units) {
+          if (u.team === enemyTeam && u.state !== 'dead' && Math.abs(u.x - statue.x) < 280) {
+            if (statue.texture === 'glacial') {
+              u.slowTimer = Math.max(u.slowTimer, 2.5);
+              spawnParticles(ctx, u.x, u.y, 24, 3, 'ice', '#a8ebff', 60, 3, 0.4);
+            } else {
+              applyDamageToUnit(ctx, null, u, 27, { isMagic: true, fromSkinProc: true });
+              spawnParticles(ctx, u.x, u.y, 24, 4, 'spark', '#ff6e1a', 80, 3.5, 0.4);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private spawnArchidonRainArrows(ctx: AIUpdateContext, team: Team): void {
+    const enemyTeam: Team = team === 'player' ? 'enemy' : 'player';
+    const enemies = this.units.filter((u) => u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned');
+    const dir = team === 'player' ? 1 : -1;
+    const count = this.getStatueModel(team) === 'archidon' ? 6 : 4;
+
+    for (let i = 0; i < count; i++) {
+      const target = enemies.length > 0 ? enemies[Math.floor(Math.random() * enemies.length)] : null;
+      const dropX = target
+        ? target.x + (Math.random() - 0.5) * 140
+        : (team === 'player' ? WORLD_WIDTH * 0.65 : WORLD_WIDTH * 0.35) + (Math.random() - 0.5) * 400;
+      ctx.projectiles.push({
+        id: this.nextProjIdVal++,
+        team,
+        shooterId: -1,
+        shooterType: 'archidon',
+        skin: team === 'player' ? this.config.playerEquippedSkins.archidon : this.enemySkin,
+        kind: 'fire_arrow',
+        x: dropX - dir * 240,
+        y: 0.2 + Math.random() * 0.6,
+        z: 420 + Math.random() * 140,
+        vx: dir * 320,
+        vy: 0,
+        vz: -380,
+        damage: 16,
+        userControlled: false,
+        active: true,
+        trail: [],
+      });
+    }
+  }
+
+  private getStatueModel(team: Team): string {
+    return team === 'player' ? this.playerStatue.model : this.enemyStatue.model;
+  }
+
+  private updateEnemyCommanderAI(ctx: AIUpdateContext, dt: number): void {
+    this.aiDecisionTimer -= dt;
+    if (this.aiDecisionTimer > 0) return;
+    const diff = this.config.difficulty;
+    this.aiDecisionTimer = diff === 'insane' ? 1.1 : diff === 'hard' ? 1.5 : 2.1;
+
+    const enemyUnits = this.units.filter((u) => u.team === 'enemy' && u.state !== 'dead');
+    const enemyMiners = enemyUnits.filter((u) => u.type === 'miner').length + this.enemyQueue.filter((q) => q.type === 'miner').length;
+    const enemyCombat = enemyUnits.filter((u) => u.type !== 'miner' && u.type !== 'minion');
+    const playerCombat = this.units.filter((u) => u.team === 'player' && u.state !== 'dead' && u.type !== 'miner');
+
+    const desiredMiners = diff === 'insane' ? 6 : diff === 'hard' ? 5 : 4;
+    const allowedOrder = this.enemyAllowedUnits.filter((u) => ORDER_UNIT_LIST.includes(u as OrderUnitType)) as OrderUnitType[];
+    const allowedSpecial = this.enemyAllowedUnits.filter((u) => !ORDER_UNIT_LIST.includes(u as OrderUnitType));
+
+    // Train miners first
+    if (enemyMiners < desiredMiners && allowedOrder.includes('miner')) {
+      this.queueUnit('enemy', 'miner');
+    } else if (this.enemyQueue.length < 4 && this.getPopulation('enemy') < MAX_POPULATION - 2) {
+      const combatChoices = allowedOrder.filter((u) => u !== 'miner');
+      if (combatChoices.length > 0 && (allowedSpecial.length === 0 || Math.random() < 0.7)) {
+        const pick = combatChoices[Math.floor(Math.random() * combatChoices.length)];
+        this.queueUnit('enemy', pick);
+      } else if (allowedSpecial.length > 0 && this.enemyGold >= 160) {
+        const pick = allowedSpecial[Math.floor(Math.random() * allowedSpecial.length)];
+        const cost = pick === 'giant_dead' ? 750 : pick === 'deadkai' ? 600 : pick === 'meric' ? 400 : 140;
+        if (this.enemyGold >= cost) {
+          this.enemyGold -= cost;
+          this.spawnUnit(pick, 'enemy', WORLD_WIDTH - 220, 0.25 + Math.random() * 0.5);
+        }
+      }
+    }
+
+    // Command decisions (Attack / Defend / Garrison)
+    const threatNearBase = playerCombat.some((u) => u.x > WORLD_WIDTH - 850);
+    const style = this.config.stage?.aiStyle || this.config.tournamentOpponent?.aiStyle || 'balanced';
+    this.aiAttackWaveThreshold =
+      style === 'rush' ? 3 : style === 'turtle' ? 8 : style === 'passive' ? 6 : 5;
+    if (diff === 'insane') this.aiAttackWaveThreshold = Math.max(3, this.aiAttackWaveThreshold - 1);
+
+    if (threatNearBase && enemyCombat.length === 0 && enemyMiners > 0) {
+      this.enemyCommand = 'garrison';
+    } else if (threatNearBase) {
+      this.enemyCommand = 'defend';
+    } else if (enemyCombat.length >= this.aiAttackWaveThreshold) {
+      this.enemyCommand = 'attack';
+    } else if (enemyCombat.length <= 1 && this.enemyCommand === 'attack') {
+      this.enemyCommand = 'defend';
+    }
+
+    // Tournament AI spells!
+    if (this.config.tournamentOpponent && this.config.tournamentOpponent.spells.length > 0) {
+      this.aiSpellTimer -= this.aiDecisionTimer;
+      if (this.aiSpellTimer <= 0 && enemyCombat.length >= 2) {
+        this.aiSpellTimer = diff === 'insane' ? 24 : 38;
+        const opp = this.config.tournamentOpponent;
+        const sp = opp.spells[Math.floor(Math.random() * opp.spells.length)];
+        castSpell(ctx, 'enemy', sp);
+        this.pushBanner(`${opp.name}: "${opp.quotes.spell}"`, opp.accentColor);
+      }
+    }
+  }
+
+  private updateSingleUnit(ctx: AIUpdateContext, u: BattleUnit, dt: number): void {
+    u.animTime += dt;
+
+    if (u.state === 'dead') {
+      u.deathTimer -= dt;
+      return;
+    }
+
+    // Timers
+    if (u.hitFlashTimer > 0) u.hitFlashTimer = Math.max(0, u.hitFlashTimer - dt);
+    if (u.attackTimer > 0) u.attackTimer = Math.max(0, u.attackTimer - dt);
+    if (u.leapCooldown > 0) u.leapCooldown = Math.max(0, u.leapCooldown - dt);
+    if (u.headbuttCooldown > 0) u.headbuttCooldown = Math.max(0, u.headbuttCooldown - dt);
+    if (u.earthquakeCooldown > 0) u.earthquakeCooldown = Math.max(0, u.earthquakeCooldown - dt);
+    if (u.summonCooldown > 0) u.summonCooldown = Math.max(0, u.summonCooldown - dt);
+    if (u.pounceCooldown > 0) u.pounceCooldown = Math.max(0, u.pounceCooldown - dt);
+    if (u.rageTimer > 0) u.rageTimer = Math.max(0, u.rageTimer - dt);
+    if (u.madnessTimer > 0) u.madnessTimer = Math.max(0, u.madnessTimer - dt);
+    if (u.slowTimer > 0) u.slowTimer = Math.max(0, u.slowTimer - dt);
+    if (u.freezeTimer > 0) u.freezeTimer = Math.max(0, u.freezeTimer - dt);
+    if (u.stunTimer > 0) {
+      u.stunTimer = Math.max(0, u.stunTimer - dt);
+      if (u.stunTimer <= 0 && u.state === 'stunned') u.state = 'idle';
+    }
+
+    // Burn DoT (Lava skin)
+    if (u.burnTimer > 0) {
+      u.burnTimer -= dt;
+      u.burnTickTimer -= dt;
+      if (u.burnTickTimer <= 0) {
+        u.burnTickTimer = 0.65;
+        u.hp -= 8;
+        spawnParticles(ctx, u.x, u.y, 26, 2, 'spark', '#ff6d1f', 45, 3, 0.3);
+        if (u.hp <= 0) {
+          handleUnitDeath(ctx, u, null, false);
+          return;
+        }
+      }
+    }
+
+    // Poison DoT (Toxic Dead / Pouncer Dead — Vamp skin is immune!)
+    if (u.poisonTimer > 0) {
+      if (u.skin === 'vamp') {
+        u.poisonTimer = 0;
+      } else {
+        u.poisonTimer -= dt;
+        u.poisonTickTimer -= dt;
+        if (u.poisonTickTimer <= 0) {
+          u.poisonTickTimer = 0.75;
+          u.hp -= 6;
+          spawnParticles(ctx, u.x, u.y, 24, 2, 'circle', '#74db35', 40, 3, 0.35);
+          if (u.hp <= 0) {
+            handleUnitDeath(ctx, u, null, false);
+            return;
+          }
+        }
+      }
+    }
+
+    // Jump / Leap / Pounce physics
+    if (u.jumpZ > 0 || u.jumpVz !== 0) {
+      u.jumpZ += u.jumpVz * dt;
+      u.jumpVz -= 980 * dt;
+      if (u.jumpZ <= 0) {
+        u.jumpZ = 0;
+        u.jumpVz = 0;
+        if (u.state === 'pouncing') {
+          u.state = 'idle';
+          const target = findNearestEnemy(ctx, u, 85);
+          if (target) {
+            applyDamageToUnit(ctx, u, target, u.damage * 1.4, { stunDuration: 1.0 });
+            if (target.skin !== 'vamp') target.poisonTimer = Math.max(target.poisonTimer, 4.0);
+          }
+        }
+      }
+    }
+
+    // Knockback / horizontal impulse decay
+    if (Math.abs(u.vx) > 2) {
+      u.x += u.vx * dt;
+      u.vx *= Math.pow(0.04, dt);
+    } else {
+      u.vx = 0;
+    }
+
+    // Clamp world bounds
+    u.x = Math.max(100, Math.min(WORLD_WIDTH - 100, u.x));
+    u.y = Math.max(0.1, Math.min(0.9, u.y));
+
+    if (u.isUserControlled) {
+      this.updateUserControlledUnit(ctx, u, dt);
+    } else {
+      updateUnitAI(ctx, u, dt);
+    }
+  }
+
+  private updateUserControlledUnit(ctx: AIUpdateContext, u: BattleUnit, dt: number): void {
+    if (u.freezeTimer > 0 || u.stunTimer > 0) return;
+
+    const inp = this.manualInput;
+    const stats = UNIT_STATS[u.type];
+    const enemyStatue = this.enemyStatue;
+    const enemyBarricade = findNearestEnemyBarricade(ctx, u);
+
+    // Classic Swordwrath & Savage skin UC speed bonus!
+    const ucSpeedBoost =
+      (u.skin === 'classic' && u.type === 'swordwrath' ? 1.2 : 1.0) *
+      (u.skin === 'savage' ? 1.25 : 1.0) *
+      (u.rageTimer > 0 ? 1.55 : 1.0) *
+      (u.slowTimer > 0 ? 0.55 : 1.0);
+
+    // Block stance (Shift / Block button)
+    const canBlock =
+      u.type === 'swordwrath' ||
+      u.type === 'elite_swordwrath' ||
+      u.type === 'spearton' ||
+      u.type === 'golden_spearton' ||
+      u.type === 'elite_spearton';
+    u.isBlocking = canBlock && inp.block && u.state !== 'attack' && u.state !== 'leap';
+
+    // Movement
+    let mx = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+    let my = (inp.down ? 1 : 0) - (inp.up ? 1 : 0);
+    const blockSlow =
+      u.isBlocking && (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton')
+        ? 0.55
+        : 1.0;
+
+    if (mx !== 0 || my !== 0) {
+      if (mx !== 0) u.facing = mx > 0 ? 1 : -1;
+      u.x += mx * u.moveSpeed * ucSpeedBoost * blockSlow * 1.15 * dt;
+      u.y += my * 0.42 * dt;
+      if (u.state !== 'attack' && u.state !== 'leap') u.state = 'move';
+    } else if (u.state === 'move' || u.state === 'mine') {
+      u.state = 'idle';
+    }
+
+    // Miner auto-deposit when returning to Statue manually!
+    if (u.type === 'miner' && u.goldCarried > 0 && Math.abs(u.x - this.playerStatue.x) < 75) {
+      const bonus = this.playerStatue.texture === 'golden' ? 1.1 : 1.0;
+      const dep = Math.round(u.goldCarried * bonus);
+      this.playerGold += dep;
+      this.goldMined += dep;
+      soundEngine.playGoldClink();
+      addFloatingText(ctx, this.playerStatue.x, 0.5, 92, `+${dep}g`, '#ffd84d', 1.1, 1.0);
+      u.goldCarried = 0;
+    }
+
+    // Active Attack / Leap animation progression
+    if (u.state === 'attack' || u.state === 'leap') {
+      const asBoost =
+        (u.skin === 'classic' && u.type === 'swordwrath' ? 1.25 : 1.0) *
+        (u.skin === 'savage' ? 1.28 : 1.0) *
+        (u.rageTimer > 0 ? 1.85 : 1.0);
+      const animSpeed = stats.role === 'giant' || stats.role === 'boss' ? 1.2 : 2.8;
+      u.attackAnimProgress += dt * animSpeed * asBoost;
+      if (!u.attackDealtHit && u.attackAnimProgress >= 0.44) {
+        u.attackDealtHit = true;
+        const target = findNearestEnemy(ctx, u, u.attackRange + 55);
+        executeUnitAttackHit(ctx, u, target, enemyStatue, enemyBarricade);
+      }
+      if (u.attackAnimProgress >= 1) {
+        u.state = 'idle';
+        u.attackAnimProgress = 0;
+      }
+      return;
+    }
+
+    // Archidon Manual Bow Aim & Charge!
+    if (stats.isRanged) {
+      if (inp.attack || inp.isAimingBow) {
+        u.facing = inp.aimWorldX >= u.x ? 1 : -1;
+        this.bowCharge = Math.min(1, this.bowCharge + dt * 1.45);
+      } else if (this.bowCharge > 0.15 && u.attackTimer <= 0) {
+        const dx = inp.aimWorldX - u.x;
+        const dyScreen = 500 - inp.aimWorldY; // elevation above ground
+        const angle = Math.atan2(Math.max(40, dyScreen * 0.75), Math.abs(dx) < 30 ? u.facing * 200 : dx);
+        const kind = u.weaponTier >= 3 || u.type === 'golden_archidon' ? 'fire_arrow' : 'arrow';
+        fireProjectileFromUnit(ctx, u, inp.aimWorldX, u.y, kind, angle, 0.75 + this.bowCharge * 0.45);
+        u.attackTimer = u.attackCooldown * 0.72;
+        this.bowCharge = 0;
+      } else {
+        this.bowCharge = 0;
+      }
+      return;
+    }
+
+    // Primary Attack / Manual Mining
+    if (inp.attack && u.attackTimer <= 0) {
+      if (u.type === 'miner') {
+        // Mine nearby gold vein rapidly!
+        const nearMine = this.mines.find((m) => (m.infinite || m.gold > 0) && Math.abs(m.x - u.x) < 75);
+        if (nearMine) {
+          u.state = 'mine';
+          u.facing = nearMine.x >= u.x ? 1 : -1;
+          const cap = u.goldCapacity * (this.minerHustleTimer.player > 0 ? 2 : 1);
+          const chunk = Math.min(16, cap - u.goldCarried, nearMine.infinite ? 16 : nearMine.gold);
+          if (chunk > 0) {
+            u.goldCarried += chunk;
+            if (!nearMine.infinite) nearMine.gold = Math.max(0, nearMine.gold - chunk);
+            soundEngine.playPickaxe();
+            spawnParticles(ctx, nearMine.x, nearMine.y, 18, 5, 'gold', '#ffe14d', 95, 3.5, 0.45);
+            addFloatingText(ctx, u.x, u.y, 44, `${u.goldCarried}/${cap}`, '#ffd84d', 0.85, 0.55);
+          }
+          u.attackTimer = 0.42;
+          return;
+        }
+      }
+
+      u.state = 'attack';
+      u.attackAnimProgress = 0;
+      u.attackDealtHit = false;
+      u.attackVariant = (u.attackVariant + 1) % 2;
+      const cdMult = (u.rageTimer > 0 ? 0.52 : 1.0) * (u.skin === 'savage' ? 0.8 : 1.0);
+      u.attackTimer = u.attackCooldown * cdMult * 0.88;
+      return;
+    }
+
+    // Special Abilities (`F` / Special button)
+    if (inp.special) {
+      inp.special = false;
+      // Swordwrath LEAP SLASH!
+      if ((u.type === 'swordwrath' || u.type === 'elite_swordwrath') && u.leapCooldown <= 0) {
+        u.leapCooldown = 5.0;
+        u.state = 'leap';
+        u.attackAnimProgress = 0;
+        u.attackDealtHit = false;
+        u.vx = u.facing * 360;
+        u.jumpVz = 270;
+        soundEngine.playSwordSlash();
+        return;
+      }
+      // Spearton SPEAR THROW!
+      if ((u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') && u.hasSpear) {
+        u.hasSpear = false;
+        const target = findNearestEnemy(ctx, u, 600);
+        const tx = target ? target.x : u.x + u.facing * 380;
+        fireProjectileFromUnit(ctx, u, tx, u.y, 'spear');
+        return;
+      }
+      // Magikill MANUAL SUMMON MINION!
+      if (u.type === 'magikill' && u.summonCooldown <= 0) {
+        u.summonCooldown = 5.0;
+        this.spawnUnit('minion', 'player', u.x + u.facing * 32, u.y, { skin: u.skin, summonerId: u.id });
+        spawnParticles(ctx, u.x + u.facing * 32, u.y, 18, 10, 'smoke', '#9f6bff', 90, 5, 0.5);
+        soundEngine.playSpellCast();
+        return;
+      }
+      // Giant / Griffon EARTHQUAKE STOMP (unlocked on any non-classic skin for Giants, always for Griffon/Stone Giant!)
+      if (
+        (u.type === 'griffon' || u.type === 'stone_giant' || (u.type === 'giant' && u.skin !== 'classic')) &&
+        u.earthquakeCooldown <= 0
+      ) {
+        u.earthquakeCooldown = 7.0;
+        performEarthquake(ctx, u);
+        return;
+      }
+    }
+
+    // Spearton HEADBUTT (`G` key / Headbutt button)!
+    if (
+      inp.headbutt &&
+      (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') &&
+      u.headbuttCooldown <= 0
+    ) {
+      inp.headbutt = false;
+      u.headbuttCooldown = 4.0;
+      const target = findNearestEnemy(ctx, u, 85);
+      if (target) {
+        soundEngine.playHeadbutt();
+        applyDamageToUnit(ctx, u, target, u.damage * 1.1, { knockback: 185, stunDuration: 1.4 });
+        addFloatingText(ctx, target.x, target.y, 52, 'HEADBUTT!', '#ffaa33', 1.0, 0.8);
+      }
+    }
+  }
+
+  private updateProjectiles(ctx: AIUpdateContext, dt: number): void {
+    for (const p of this.projectiles) {
+      if (!p.active) continue;
+      if (p.kind === 'turret_laser') {
+        p.active = false;
+        continue;
+      }
+      p.trail.push({ x: p.x, z: p.z });
+      if (p.trail.length > 7) p.trail.shift();
+
+      const gravity = p.kind === 'toxic_glob' ? 540 : 480;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.vz -= gravity * dt;
+
+      const enemyTeam: Team = p.team === 'player' ? 'enemy' : 'player';
+      const shooter = this.units.find((u) => u.id === p.shooterId) || null;
+
+      // Hit unit check
+      for (const u of this.units) {
+        if (u.team !== enemyTeam || u.state === 'dead' || u.state === 'garrisoned' || u.state === 'rising') continue;
+        const hitRadiusX = 22 * u.sizeScale;
+        const unitTopZ = 56 * u.sizeScale + u.jumpZ;
+        if (Math.abs(p.x - u.x) <= hitRadiusX && p.z >= u.jumpZ && p.z <= unitTopZ) {
+          // Headshot zone: upper 28% of stickman!
+          const isHeadshot =
+            !!UNIT_STATS[u.type].headshotVulnerable &&
+            p.kind !== 'toxic_glob' &&
+            p.z >= unitTopZ * 0.72 &&
+            (p.userControlled || Math.random() < 0.35);
+
+          applyDamageToUnit(ctx, shooter, u, p.damage, {
+            isRanged: true,
+            isHeadshot,
+            knockback: p.kind === 'spear' ? 120 : 22,
+          });
+          soundEngine.playArrowHit(isHeadshot);
+
+          if (p.kind === 'toxic_glob' && u.skin !== 'vamp') {
+            u.poisonTimer = Math.max(u.poisonTimer, 4.5);
+            spawnParticles(ctx, u.x, u.y, p.z, 6, 'circle', '#7ae038', 80, 4, 0.45);
+          }
+
+          // Stick arrow/spear into unit body (authentic SW:L!)
+          if (p.kind !== 'toxic_glob' && u.stuckArrows.length < 6) {
+            u.stuckArrows.push({
+              offsetX: p.x - u.x,
+              offsetY: p.z - u.jumpZ,
+              angle: Math.atan2(-p.vz, p.vx),
+              isFire: p.kind === 'fire_arrow',
+              isSpear: p.kind === 'spear',
+            });
+          }
+
+          p.active = false;
+          break;
+        }
+      }
+      if (!p.active) continue;
+
+      // Hit Barricade
+      for (const b of this.barricades) {
+        if (b.team === enemyTeam && b.hp > 0 && Math.abs(p.x - b.x) < 28 && p.z < 90) {
+          b.hp = Math.max(0, b.hp - Math.round(p.damage * 0.6));
+          p.active = false;
+          break;
+        }
+      }
+      if (!p.active) continue;
+
+      // Hit Enemy Statue
+      const targetStatue = enemyTeam === 'player' ? this.playerStatue : this.enemyStatue;
+      if (targetStatue.hp > 0 && Math.abs(p.x - targetStatue.x) < 55 && p.z < 175) {
+        applyDamageToStatue(ctx, targetStatue, p.damage, true);
+        p.active = false;
+        continue;
+      }
+
+      // Ground impact
+      if (p.z <= 0 || p.x < 0 || p.x > WORLD_WIDTH) {
+        if (p.z <= 0) {
+          spawnParticles(ctx, p.x, p.y, 2, 3, 'smoke', '#8a7a68', 45, 3, 0.3);
+        }
+        p.active = false;
+      }
+    }
+    this.projectiles = this.projectiles.filter((p) => p.active);
+  }
+
+  private updateParticlesAndTexts(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z = Math.max(0, p.z + p.vz * dt);
+      p.vz -= p.gravity * dt;
+      p.alpha = p.life / p.maxLife;
+      if (p.rotation !== undefined && p.vRot !== undefined) p.rotation += p.vRot * dt;
+    }
+
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const f = this.floatingTexts[i];
+      f.life -= dt;
+      f.z += 36 * dt;
+      if (f.life <= 0) this.floatingTexts.splice(i, 1);
+    }
+  }
+
+  private checkBattleOutcome(ctx: AIUpdateContext): void {
+    // 1. Player Statue Destroyed -> DEFEAT!
+    if (this.playerStatue.hp <= 0) {
+      soundEngine.playStatueCrumble();
+      this.finishBattle(false);
+      return;
+    }
+
+    // 2. Final Boss trigger when Enemy Statue falls in Last Stand / Weekly 5 / Hacker.exe
+    if (this.objective === 'destroy_statue' && this.enemyStatue.hp <= 0) {
+      if (this.hasFinalBoss && !this.finalBossSpawned) {
+        this.finalBossSpawned = true;
+        soundEngine.playStatueCrumble();
+        soundEngine.playClip('griffon_roar', 1.0, 200);
+        soundEngine.playEarthquake();
+        this.shakeAmount = 18;
+        this.pushBanner('THE FINAL BOSS AWAKENS!!', '#ff3824');
+        soundEngine.playTrack('boss');
+
+        const boss = this.spawnUnit('final_boss', 'enemy', this.enemyStatue.x - 40, 0.5, { skin: 'classic' });
+        this.finalBossUnitId = boss.id;
+        this.enemyCommand = 'attack';
+        // Pan camera dramatically to boss!
+        this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, boss.x - this.viewportWidth * 0.65));
+        return;
+      }
+
+      if (this.finalBossSpawned) {
+        const boss = this.units.find((u) => u.id === this.finalBossUnitId);
+        // Trigger Iconic Spearton Finisher QTE when Final Boss drops below 14% HP!
+        if (boss && boss.state !== 'dead' && boss.hp <= boss.maxHp * 0.14 && !this.finalBossQTE.active) {
+          this.startFinalBossQTE(boss);
+          return;
+        }
+        if (!boss || boss.state === 'dead') {
+          this.finishBattle(true);
+        }
+        return;
+      }
+
+      // Normal destroy_statue victory!
+      soundEngine.playStatueCrumble();
+      this.finishBattle(true);
+      return;
+    }
+
+    // 3. Survive Sunset (Stage 2, Stage 10, Weekly 3)
+    if (this.objective === 'survive_sunset' && this.elapsedTime >= this.surviveDuration) {
+      this.finishBattle(true);
+      return;
+    }
+
+    // 4. Survive Wave / Endless Night
+    if (this.objective === 'survive_wave' || this.objective === 'endless_night') {
+      const allWavesSpawned = this.waves.every((w) => w.spawned);
+      if (allWavesSpawned) {
+        const anyEnemyAlive = this.units.some((u) => u.team === 'enemy' && u.state !== 'dead');
+        if (!anyEnemyAlive) {
+          this.finishBattle(true);
+        }
+      }
+    }
+  }
+
+  private startFinalBossQTE(boss: BattleUnit): void {
+    this.finalBossQTE = {
+      active: true,
+      phase: 'charge',
+      timer: 0,
+      taps: 0,
+      requiredTaps: 14,
+      speartonX: Math.max(300, boss.x - 360),
+      bossX: boss.x,
+      dialogue: 'I WILL END THIS! FOR THE ORDER EMPIRE!!',
+    };
+    this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, boss.x - this.viewportWidth * 0.55));
+    soundEngine.playClip('qte_charge', 1.0, 200);
+  }
+
+  private updateFinalBossQTE(dt: number): void {
+    const q = this.finalBossQTE;
+    q.timer += dt;
+    this.cameraX += (this.targetCameraX - this.cameraX) * Math.min(1, dt * 6);
+
+    if (q.phase === 'charge') {
+      q.speartonX += 260 * dt;
+      if (q.speartonX >= q.bossX - 85 || q.timer > 1.8) {
+        q.phase = 'grabbed';
+        q.timer = 0;
+        q.dialogue = 'TAP / SPACE RAPIDLY!!';
+        soundEngine.playClip('final_boss_laugh', 0.98, 200);
+        soundEngine.playGiantSmash();
+        this.shakeAmount = 10;
+      }
+    } else if (q.phase === 'grabbed') {
+      // Gentle decay if player stops tapping, never fails permanently — dramatic struggle!
+      if (q.timer > 0.6 && q.taps > 0) {
+        q.taps = Math.max(0, q.taps - dt * 1.4);
+      }
+    } else if (q.phase === 'finish') {
+      if (q.timer >= 2.0) {
+        q.active = false;
+        q.phase = 'done';
+        this.finishBattle(true);
+      }
+    }
+  }
+
+  private finishBattle(victory: boolean): void {
+    if (this.finished) return;
+    this.finished = true;
+    soundEngine.playTrack('none');
+    if (victory) soundEngine.playVictory();
+    else soundEngine.playDefeat();
+
+    const cfg = this.config;
+    const diffBonus = cfg.difficulty === 'insane' ? 1.5 : cfg.difficulty === 'hard' ? 1.25 : 1.0;
+
+    let gemsEarned = 0;
+    let starsEarned = 0;
+    let upgradePointsEarned = 0;
+
+    if (victory) {
+      if (cfg.mode === 'campaign' && cfg.stage) {
+        gemsEarned = Math.round(cfg.stage.rewardGems * diffBonus);
+        starsEarned = cfg.difficulty === 'insane' ? 3 : cfg.difficulty === 'hard' ? 2 : 1;
+        upgradePointsEarned = cfg.stage.rewardPoints;
+      } else if (cfg.mode === 'endless_deads') {
+        const night = cfg.endlessNight || 1;
+        gemsEarned = Math.round((25 + night * 15) * diffBonus);
+        starsEarned = 1;
+        upgradePointsEarned = 2;
+      } else if (cfg.mode === 'tournament') {
+        gemsEarned = Math.round(90 * diffBonus);
+        starsEarned = 2;
+      } else if (cfg.mode === 'weekly' && cfg.weeklyMission) {
+        gemsEarned = Math.round(cfg.weeklyMission.rewardGems * diffBonus);
+        starsEarned = cfg.weeklyMission.rewardStars;
+      }
+    }
+
+    const survivingArmy = this.units
+      .filter((u) => u.team === 'player' && u.state !== 'dead' && ORDER_UNIT_LIST.includes(u.type as OrderUnitType))
+      .map((u) => ({
+        type: u.type as OrderUnitType,
+        hpRatio: Math.max(0.25, u.hp / u.maxHp),
+      }));
+
+    const playerBar = this.barricades.find((b) => b.team === 'player');
+
+    const result: BattleResult = {
+      victory,
+      mode: cfg.mode,
+      durationSec: Math.round(this.elapsedTime),
+      kills: this.kills,
+      headshots: this.headshots,
+      unitsLost: this.unitsLost,
+      goldMined: this.goldMined,
+      starsEarned,
+      gemsEarned,
+      upgradePointsEarned,
+      unlockedUnit: victory ? cfg.stage?.unlocksUnit : undefined,
+      survivingArmy,
+      remainingGold: Math.round(this.playerGold),
+      remainingStatueHp: Math.round(this.playerStatue.hp),
+      remainingBarricadeHp: playerBar ? Math.round(playerBar.hp) : 0,
+      stageId: cfg.stage?.id,
+      weeklyId: cfg.weeklyMission?.id,
+    };
+
+    if (this.onBattleEnd) {
+      window.setTimeout(() => this.onBattleEnd?.(result), 1100);
+    }
+  }
+}

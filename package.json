@@ -1,0 +1,17 @@
+{
+  "name": "wusper-stickman-war-legacy",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "1:1 Web Recreation of Stick War: Legacy (《火柴人戰爭：遺產》)",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
