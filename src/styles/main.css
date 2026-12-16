@@ -1655,6 +1655,14 @@ button:disabled {
   }
   .swl-wood-tabs-rack {
     justify-content: center;
+    flex-wrap: wrap;
+    overflow: visible;
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .swl-wood-tabs-rack .swl-tab-pill {
+    font-size: 13px;
+    padding: 4px 9px;
   }
   .swl-posters-row {
     display: grid;
