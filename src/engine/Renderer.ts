@@ -198,12 +198,12 @@ export class BattleRenderer {
       drawStickmanUnit(ctx, u, ux, uy, time);
     }
 
-    // 11. ARCHIDON PARABOLIC AIMING ARC PREVIEW
+    // 11. ARCHIDON PARABOLIC AIMING ARC PREVIEW (instant feedback when holding aim/shoot!)
     const controlled = engine.getControlledUnit();
     if (
       controlled &&
       (controlled.type === 'archidon' || controlled.type === 'golden_archidon' || controlled.type === 'elite_archidon') &&
-      engine.bowCharge > 0.05
+      (engine.bowCharge > 0.02 || engine.manualInput.isAimingBow || engine.manualInput.attack)
     ) {
       this.drawBowAimPreview(ctx, engine, controlled, groundStartY, groundBandH);
     }
@@ -1116,33 +1116,56 @@ export class BattleRenderer {
   private drawBowAimPreview(
     ctx: CanvasRenderingContext2D,
     engine: GameEngine,
-    u: { x: number; y: number; facing: number; sizeScale: number },
+    u: import('../types/game').BattleUnit,
     groundStartY: number,
     groundBandH: number
   ): void {
-    const startX = u.x + u.facing * 14;
-    const startZ = 36 * u.sizeScale;
-    const dx = engine.manualInput.aimWorldX - u.x;
-    const dyScreen = (groundStartY + u.y * groundBandH - startZ) - engine.manualInput.aimWorldY;
-    const angle = Math.atan2(Math.max(30, dyScreen * 0.85), Math.abs(dx) < 30 ? u.facing * 220 : dx);
-    const speed = 720 * (0.75 + engine.bowCharge * 0.45);
-    const vx = Math.cos(angle) * speed;
-    const vz = Math.sin(angle) * speed;
+    const launch = engine.computeArchidonLaunch(u);
+    const { startX, startZ, vx, vz } = launch;
+    const baseScreenY = groundStartY + u.y * groundBandH;
+    const ux = u.x - engine.cameraX;
 
     ctx.save();
-    for (let t = 0.05; t <= 0.72; t += 0.055) {
+    // Draw crisp SW:L dotted parabolic trajectory matching the EXACT launched arrow!
+    let lastPx = startX - engine.cameraX;
+    let lastPy = baseScreenY - startZ;
+    for (let i = 1; i <= 14; i++) {
+      const t = i * 0.055;
       const px = startX + vx * t - engine.cameraX;
       const pz = startZ + vz * t - 0.5 * 480 * t * t;
       if (pz < 0) break;
-      const py = groundStartY + u.y * groundBandH - pz;
-      ctx.fillStyle = '#ffe53b';
-      ctx.strokeStyle = '#000';
+      const py = baseScreenY - pz;
+      lastPx = px;
+      lastPy = py;
+      const alpha = Math.max(0.2, 1 - i * 0.052);
+      const radius = Math.max(2.3, 4.5 - i * 0.14);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = engine.bowCharge >= 0.85 ? '#ff9d1a' : '#ffe842';
+      ctx.strokeStyle = '#000000';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
+
+    // Crisp aiming reticle at arc tip
+    ctx.globalAlpha = 0.88;
+    ctx.strokeStyle = '#ffe842';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(lastPx, lastPy, 7, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Subtle bow draw charge bar beneath Archidon's feet
+    const barW = 42;
+    const barX = ux - barW * 0.5;
+    const barY = baseScreenY + 12;
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, 7);
+    ctx.fillStyle = engine.bowCharge >= 0.85 ? '#ff7b1a' : '#ffe429';
+    ctx.fillRect(barX, barY, barW * Math.min(1, engine.bowCharge), 5);
     ctx.restore();
   }
 

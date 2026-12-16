@@ -449,7 +449,7 @@ export class BattleHUDController {
       let max = 1;
       if (u.type === 'swordwrath' || u.type === 'elite_swordwrath') {
         rem = u.leapCooldown;
-        max = 5.0;
+        max = 3.0;
       } else if (u.type === 'magikill') {
         rem = u.summonCooldown;
         max = 5.0;
@@ -584,11 +584,13 @@ export class BattleHUDController {
           }
         </div>
 
-        <!-- Primary Large Action Circle (exact starburst / miner-ore-pick / bow icon from Battle_to_death.png & Lavish_Attacking_SWL.png!) -->
-        <button class="swl-act-circle swl-act-main" id="uc-atk" title="${isArchidon ? (lang === 'zh-TW' ? '長按拖曳瞄準' : 'Hold & Drag Aim') : (lang === 'zh-TW' ? '攻擊' : 'Attack')} (Space)">
+        <!-- Primary Large Action Circle (exact starburst / miner-ore-pick / Archidon directional Aim-Stick Pad!) -->
+        <button class="swl-act-circle swl-act-main ${isArchidon ? 'swl-arch-aim-pad' : ''}" id="uc-atk" title="${isArchidon ? (lang === 'zh-TW' ? '按住並向目標方向拖曳瞄準，放開射箭' : 'Hold & drag toward target to aim, release to shoot') : (lang === 'zh-TW' ? '攻擊' : 'Attack')} (Space)">
           ${
             isArchidon
-              ? `<svg viewBox="0 0 48 48" width="44" height="44"><path d="M15,9 C31,13 33,33 15,39" fill="none" stroke="#111" stroke-width="3.6" stroke-linecap="round"/><line x1="15" y1="9" x2="15" y2="39" stroke="#111" stroke-width="2"/><line x1="9" y1="24" x2="39" y2="24" stroke="#111" stroke-width="3"/><polygon points="35,19 43,24 35,29" fill="#111"/></svg>`
+              ? `<div class="swl-aim-knob" id="uc-aim-knob">
+                   <svg viewBox="0 0 48 48" width="38" height="38"><path d="M15,9 C31,13 33,33 15,39" fill="none" stroke="#111" stroke-width="3.6" stroke-linecap="round"/><line x1="15" y1="9" x2="15" y2="39" stroke="#111" stroke-width="2"/><line x1="9" y1="24" x2="39" y2="24" stroke="#111" stroke-width="3"/><polygon points="35,19 43,24 35,29" fill="#111"/></svg>
+                 </div>`
               : u.type === 'miner'
               ? `<!-- Exact Lavish_Attacking_SWL.png pickaxe striking gold rock pile! -->
                  <svg viewBox="0 0 52 52" width="46" height="46">
@@ -655,42 +657,65 @@ export class BattleHUDController {
       });
     }
 
-    // ---- PRIMARY ATTACK / ARCHIDON DRAG-TO-AIM BUTTON ----
+    // ---- PRIMARY ATTACK / ARCHIDON DIRECTIONAL AIM-STICK PAD ----
     const atkBtn = document.getElementById('uc-atk');
+    const aimKnob = document.getElementById('uc-aim-knob');
     if (atkBtn) {
       let atkPid: number | null = null;
-      let startX = 0;
-      let startY = 0;
+      const updateAimStick = (clientX: number, clientY: number) => {
+        const rect = atkBtn.getBoundingClientRect();
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        const maxR = Math.max(28, rect.width * 0.44);
+        let dx = clientX - cx;
+        let dy = clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR) {
+          dx = (dx / dist) * maxR;
+          dy = (dy / dist) * maxR;
+        }
+        if (aimKnob) {
+          aimKnob.style.transform = `translate(${dx * 0.55}px, ${dy * 0.55}px)`;
+        }
+        // Direct intuitive aim vector: push right = shoot right, up = higher arc, level = flat headshot, left = turn left!
+        if (dist < 8) {
+          engine.manualInput.aimStickX = u.facing * 0.85;
+          engine.manualInput.aimStickY = -0.18;
+        } else {
+          engine.manualInput.aimStickX = dx / maxR;
+          engine.manualInput.aimStickY = dy / maxR;
+        }
+      };
+
       atkBtn.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         e.preventDefault();
         atkPid = e.pointerId;
-        startX = e.clientX;
-        startY = e.clientY;
         atkBtn.setPointerCapture?.(e.pointerId);
         atkBtn.classList.add('pressed');
         if (isArchidon) {
+          engine.manualInput.aimMode = 'stick';
           engine.manualInput.isAimingBow = true;
-          engine.manualInput.aimWorldX = u.x + u.facing * 260;
-          engine.manualInput.aimWorldY = window.innerHeight * 0.45;
+          updateAimStick(e.clientX, e.clientY);
         } else {
           engine.manualInput.attack = true;
         }
       });
       atkBtn.addEventListener('pointermove', (e) => {
         if (!isArchidon || e.pointerId !== atkPid) return;
-        const dx = startX - e.clientX;
-        const dy = e.clientY - startY;
-        const aimDir = Math.abs(dx) > 12 ? (dx > 0 ? 1 : -1) : u.facing;
-        engine.manualInput.aimWorldX = u.x + aimDir * (180 + Math.abs(dx) * 3.5);
-        engine.manualInput.aimWorldY = window.innerHeight * 0.56 - 90 - Math.max(-60, dy * 2.8);
+        e.stopPropagation();
+        updateAimStick(e.clientX, e.clientY);
       });
       const releaseAtk = (e: PointerEvent) => {
         if (e.pointerId !== atkPid) return;
         atkPid = null;
         atkBtn.classList.remove('pressed');
-        if (isArchidon) engine.manualInput.isAimingBow = false;
-        else engine.manualInput.attack = false;
+        if (aimKnob) aimKnob.style.transform = 'translate(0px, 0px)';
+        if (isArchidon) {
+          engine.manualInput.isAimingBow = false;
+        } else {
+          engine.manualInput.attack = false;
+        }
       };
       atkBtn.addEventListener('pointerup', releaseAtk);
       atkBtn.addEventListener('pointercancel', releaseAtk);

@@ -157,7 +157,20 @@ export class SaveManager {
             : def.campaignSlots,
         endlessSave: { ...def.endlessSave, ...(parsed.endlessSave || {}) },
         endlessBestNight: { ...def.endlessBestNight, ...(parsed.endlessBestNight || {}) },
-        tournamentState: { ...def.tournamentState, ...(parsed.tournamentState || {}) },
+        tournamentState: (() => {
+          const ts = { ...def.tournamentState, ...(parsed.tournamentState || {}) };
+          ts.upgrades = { ...createDefaultUpgrades(), ...(ts.upgrades || {}) };
+          if (ts.active) {
+            const spent = Object.values(ts.upgrades).reduce((a, b) => a + b, 0);
+            const matchType = ts.matchTypes?.[ts.round] || 'classic';
+            const matchBudget = TOURNAMENT_MATCH_TYPES[matchType]?.upgradePoints ?? 15;
+            const minBudget = Math.max(matchBudget, 15 + Math.max(0, ts.round) * 3);
+            if (spent + ts.upgradePoints < minBudget) {
+              ts.upgradePoints = minBudget - spent;
+            }
+          }
+          return ts;
+        })(),
         crownsWon: { ...def.crownsWon, ...(parsed.crownsWon || {}) },
       };
     } catch {
@@ -230,6 +243,36 @@ export class SaveManager {
     if (holder.upgrades[key] >= 3) return false;
     holder.upgrades[key] += 1;
     holder.upgradePoints -= 1;
+    this.notify();
+    return true;
+  }
+
+  public refundSingleUpgradePoint(target: 'campaign' | 'endless' | 'tournament', key: keyof ArmoryUpgrades): boolean {
+    const holder =
+      target === 'campaign'
+        ? this.activeSlot
+        : target === 'endless'
+        ? this.data.endlessSave
+        : this.data.tournamentState;
+    if (holder.upgrades[key] <= 0) return false;
+    holder.upgrades[key] -= 1;
+    holder.upgradePoints += 1;
+    this.notify();
+    return true;
+  }
+
+  public maxUpgradeTrack(target: 'campaign' | 'endless' | 'tournament', key: keyof ArmoryUpgrades): boolean {
+    const holder =
+      target === 'campaign'
+        ? this.activeSlot
+        : target === 'endless'
+        ? this.data.endlessSave
+        : this.data.tournamentState;
+    const need = 3 - holder.upgrades[key];
+    if (need <= 0 || holder.upgradePoints <= 0) return false;
+    const spend = Math.min(need, holder.upgradePoints);
+    holder.upgrades[key] += spend;
+    holder.upgradePoints -= spend;
     this.notify();
     return true;
   }
@@ -573,6 +616,8 @@ export class SaveManager {
             ts.rounds.push(nextMatches);
             ts.round += 1;
             const nextType = ts.matchTypes[ts.round] || 'classic';
+            const roundBonus = ts.round >= 3 ? 4 : 3;
+            ts.upgradePoints += roundBonus;
             const desiredPoints = TOURNAMENT_MATCH_TYPES[nextType].upgradePoints;
             let spent = 0;
             for (const k of Object.keys(ts.upgrades) as Array<keyof ArmoryUpgrades>) {

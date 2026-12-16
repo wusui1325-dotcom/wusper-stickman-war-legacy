@@ -84,6 +84,8 @@ class StickWarApp {
   private selectedSpellId: SpellId | undefined = undefined;
   private armoryTarget: 'campaign' | 'endless' | 'tournament' = 'campaign';
   private selectedArmoryKey: keyof ArmoryUpgrades = 'minerPickaxe';
+  private lastUpgradedKey: keyof ArmoryUpgrades | null = null;
+  private lastRenderedScreen: ScreenId | null = null;
   private selectedContestantId: string | undefined = undefined;
   private selectedWeeklyId: string | undefined = undefined;
   private toastMessage: string | null = null;
@@ -215,10 +217,11 @@ class StickWarApp {
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') inp.block = false;
     });
 
-    // Canvas Multi-Touch / Mouse: Swipe to pan camera, Tap unit for User Control, Aim Archidon bow!
+    // Canvas Multi-Touch / Mouse: Swipe to pan camera, Tap unit for User Control, Live Aim Archidon bow!
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.screen !== 'battle' || !this.engine || this.engine.paused) return;
       const eng = this.engine;
+      eng.introPanTimer = 0;
       if (eng.finalBossQTE.active) {
         eng.tapFinalBossQTE();
         return;
@@ -227,6 +230,7 @@ class StickWarApp {
       const worldX = e.clientX + eng.cameraX;
       eng.manualInput.aimWorldX = worldX;
       eng.manualInput.aimWorldY = e.clientY;
+      eng.manualInput.hasPointerAim = true;
 
       if (
         controlled &&
@@ -240,6 +244,7 @@ class StickWarApp {
           eng.selectUnitForControl(clickedUnit.id);
           return;
         }
+        eng.manualInput.aimMode = 'pointer';
         eng.manualInput.isAimingBow = true;
         return;
       }
@@ -254,14 +259,29 @@ class StickWarApp {
     window.addEventListener('pointermove', (e) => {
       if (this.screen !== 'battle' || !this.engine) return;
       const eng = this.engine;
-      if (eng.manualInput.isAimingBow) {
+      const controlled = eng.getControlledUnit();
+      const isArch =
+        controlled &&
+        (controlled.type === 'archidon' ||
+          controlled.type === 'golden_archidon' ||
+          controlled.type === 'elite_archidon');
+
+      // Live mouse hover aiming on Desktop + active drag aiming on Touch!
+      if (
+        isArch &&
+        (eng.manualInput.isAimingBow || (e.pointerType === 'mouse' && eng.manualInput.aimMode !== 'stick'))
+      ) {
+        eng.manualInput.aimMode = 'pointer';
+        eng.manualInput.hasPointerAim = true;
         eng.manualInput.aimWorldX = e.clientX + eng.cameraX;
         eng.manualInput.aimWorldY = e.clientY;
       }
+
       if (this.isDraggingCanvas && e.pointerId === this.dragPointerId) {
         const dx = e.clientX - this.dragStartX;
         if (Math.abs(dx) > 6) {
           eng.manualCameraControl = true;
+          eng.introPanTimer = 0;
           eng.targetCameraX = Math.max(
             0,
             Math.min(WORLD_WIDTH - eng.viewportWidth, this.dragCamStart - dx)
@@ -273,7 +293,8 @@ class StickWarApp {
     const endDrag = (e: PointerEvent) => {
       if (this.screen !== 'battle' || !this.engine) return;
       const eng = this.engine;
-      if (eng.manualInput.isAimingBow && e.target === this.canvas) {
+      // Release bow cleanly even if pointer drifted onto HUD or outside canvas!
+      if (eng.manualInput.isAimingBow && eng.manualInput.aimMode === 'pointer') {
         eng.manualInput.isAimingBow = false;
         return;
       }
@@ -386,6 +407,7 @@ class StickWarApp {
     this.selectedStageModal = null;
     this.showPause = false;
     this.screen = 'battle';
+    this.lastRenderedScreen = 'battle';
     this.engine = new GameEngine(config, saveManager.data.bloodEnabled);
     this.engine.onBattleEnd = (result) => this.handleBattleEnd(result);
 
@@ -398,6 +420,12 @@ class StickWarApp {
         }
       },
     });
+
+    // Brief cinematic battle fade-in curtain
+    const curtain = document.createElement('div');
+    curtain.className = 'swl-battle-curtain';
+    this.uiRoot.appendChild(curtain);
+    window.setTimeout(() => curtain.remove(), 620);
   }
 
   private handleBattleEnd(result: BattleResult): void {
@@ -682,7 +710,7 @@ class StickWarApp {
       html = `
         <div class="screen-full swl-armory-screen">
           ${this.renderWoodenTopBar(armBack, `<div class="swl-wood-title-sign">${t(UI_TEXT.armory, lang)}</div>`)}
-          ${renderArmoryHTML(save, this.armoryTarget, this.selectedArmoryKey)}
+          ${renderArmoryHTML(save, this.armoryTarget, this.selectedArmoryKey, this.lastUpgradedKey)}
         </div>
       `;
     } else if (this.screen === 'skins') {
@@ -744,7 +772,22 @@ class StickWarApp {
       html += `<div class="hud-banner-stack"><div class="hud-banner" style="color:#ffe552;">${this.toastMessage}</div></div>`;
     }
 
+    const screenChanged = this.screen !== this.lastRenderedScreen;
+    const prevMetaBody = this.uiRoot.querySelector<HTMLElement>('.meta-body');
+    const prevScrollTop = !screenChanged && prevMetaBody ? prevMetaBody.scrollTop : 0;
+
     this.uiRoot.innerHTML = html;
+    this.lastRenderedScreen = this.screen;
+    this.lastUpgradedKey = null;
+
+    if (screenChanged) {
+      const rootScreen = this.uiRoot.querySelector<HTMLElement>('.screen-full');
+      if (rootScreen) rootScreen.classList.add('swl-screen-enter');
+    } else if (prevScrollTop > 0) {
+      const newMetaBody = this.uiRoot.querySelector<HTMLElement>('.meta-body');
+      if (newMetaBody) newMetaBody.scrollTop = prevScrollTop;
+    }
+
     this.drawAllPreviewCanvases();
     this.bindUIEvents();
   }
@@ -959,17 +1002,55 @@ class StickWarApp {
 
     this.uiRoot.querySelectorAll<HTMLElement>('[data-select-upgrade]').forEach((el) => {
       el.addEventListener('click', () => {
+        const key = el.dataset.selectUpgrade as keyof ArmoryUpgrades;
+        const target = (el.dataset.upgradeTarget as 'campaign' | 'endless' | 'tournament') || this.armoryTarget;
+        // Clicking an ALREADY selected hotspot upgrades it directly by +1 for super smooth 1-tap upgrading!
+        if (this.selectedArmoryKey === key && !el.classList.contains('locked')) {
+          if (saveManager.spendUpgradePoint(target, key)) {
+            this.lastUpgradedKey = key;
+            soundEngine.playGoldClink();
+            this.renderUI();
+            return;
+          }
+        }
         soundEngine.playClick();
-        this.selectedArmoryKey = el.dataset.selectUpgrade as keyof ArmoryUpgrades;
+        this.selectedArmoryKey = key;
         this.renderUI();
       });
     });
 
     this.uiRoot.querySelectorAll<HTMLElement>('[data-upgrade-key]').forEach((el) => {
       el.addEventListener('click', () => {
-        soundEngine.playClick();
+        const key = el.dataset.upgradeKey as keyof ArmoryUpgrades;
         const target = el.dataset.upgradeTarget as 'campaign' | 'endless' | 'tournament';
-        saveManager.spendUpgradePoint(target, el.dataset.upgradeKey as keyof ArmoryUpgrades);
+        if (saveManager.spendUpgradePoint(target, key)) {
+          this.lastUpgradedKey = key;
+          soundEngine.playGoldClink();
+        } else {
+          soundEngine.playClick();
+        }
+        this.renderUI();
+      });
+    });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-downgrade-key]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        const key = el.dataset.downgradeKey as keyof ArmoryUpgrades;
+        const target = el.dataset.upgradeTarget as 'campaign' | 'endless' | 'tournament';
+        saveManager.refundSingleUpgradePoint(target, key);
+        this.renderUI();
+      });
+    });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-max-upgrade-key]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const key = el.dataset.maxUpgradeKey as keyof ArmoryUpgrades;
+        const target = el.dataset.upgradeTarget as 'campaign' | 'endless' | 'tournament';
+        if (saveManager.maxUpgradeTrack(target, key)) {
+          this.lastUpgradedKey = key;
+          soundEngine.playGoldClink();
+        } else {
+          soundEngine.playClick();
+        }
         this.renderUI();
       });
     });
@@ -1136,6 +1217,13 @@ class StickWarApp {
         saveManager.startNewTournament(el.dataset.startTournament as Difficulty);
         this.renderUI();
       });
+    });
+    document.getElementById('btn-open-tournament-armory')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      this.armoryTarget = 'tournament';
+      this.prevMetaScreen = 'tournament_hub';
+      this.screen = 'armory';
+      this.renderUI();
     });
     document.getElementById('btn-forfeit-tournament')?.addEventListener('click', () => {
       soundEngine.playClick();

@@ -120,7 +120,7 @@ export function fireProjectileFromUnit(
 
   let vx: number;
   let vz: number;
-  const speed = kind === 'spear' ? 760 : kind === 'toxic_glob' ? 460 : 720 * chargePower;
+  const speed = kind === 'spear' ? 760 : kind === 'toxic_glob' ? 460 : 760 * chargePower;
 
   if (customAngle !== undefined) {
     vx = Math.cos(customAngle) * speed;
@@ -147,9 +147,9 @@ export function fireProjectileFromUnit(
     shooterType: shooter.type,
     skin: shooter.skin,
     kind,
-    x: shooter.x + shooter.facing * 14,
+    x: shooter.x + shooter.facing * 15,
     y: shooter.y,
-    z: 34 * shooter.sizeScale,
+    z: 36 * shooter.sizeScale,
     vx,
     vy: (targetY - shooter.y) * 0.4,
     vz,
@@ -545,7 +545,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   const enemy = findNearestEnemy(ctx, unit, searchRange);
   const enemyBarricade = findNearestEnemyBarricade(ctx, unit);
 
-  // Authentic Swordwrath AI Leap Attack when closing into melee!
+  // Authentic Swordwrath AI Leap Attack when closing into melee (target-calibrated landing!)
   if (
     (unit.type === 'swordwrath' || unit.type === 'elite_swordwrath') &&
     effectiveCommand === 'attack' &&
@@ -553,17 +553,23 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     unit.state !== 'attack' &&
     unit.state !== 'leap' &&
     enemy &&
-    Math.abs(enemy.x - unit.x) >= 105 &&
+    Math.abs(enemy.x - unit.x) >= 85 &&
     Math.abs(enemy.x - unit.x) <= 205
   ) {
-    unit.leapCooldown = 6.2;
+    const airTime = (2 * 350) / 1240;
+    const dist = Math.abs(enemy.x - unit.x);
+    const travel = Math.max(18, Math.min(175, dist - 26));
+    unit.leapCooldown = 5.5;
     unit.state = 'leap';
     unit.isBlocking = false;
     unit.attackAnimProgress = 0;
     unit.attackDealtHit = false;
+    unit.leapElapsed = 0;
+    unit.leapTotalTime = 0.64;
     unit.facing = enemy.x >= unit.x ? 1 : -1;
-    unit.vx = unit.facing * 365;
-    unit.jumpVz = 285;
+    unit.vx = unit.facing * (travel / airTime) * 1.05;
+    unit.jumpVz = 350;
+    unit.jumpZ = 2;
     soundEngine.playSwordSlash();
     return;
   }
@@ -612,20 +618,33 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
-  // Currently playing attack animation?
-  if (unit.state === 'attack' || unit.state === 'leap') {
+  // Synced AI Swordwrath Leap state (lands cleanly before finishing!)
+  if (unit.state === 'leap') {
+    unit.leapElapsed = (unit.leapElapsed || 0) + dt;
+    const total = unit.leapTotalTime || 0.64;
+    unit.attackAnimProgress = Math.min(1, unit.leapElapsed / total);
+    if (!unit.attackDealtHit && ((unit.jumpVz < 0 && unit.jumpZ <= 18) || unit.attackAnimProgress >= 0.78)) {
+      unit.attackDealtHit = true;
+      executeUnitAttackHit(ctx, unit, enemy, enemyStatue, enemyBarricade);
+    }
+    if (unit.attackAnimProgress >= 1 && unit.jumpZ <= 0) {
+      unit.state = 'idle';
+      unit.attackAnimProgress = 0;
+    }
+    return;
+  }
+
+  // Currently playing standard attack animation?
+  if (unit.state === 'attack') {
     const asMult = (unit.rageTimer > 0 ? 1.85 : 1.0) * (unit.slowTimer > 0 ? 0.65 : 1.0);
     const animSpeed =
-      unit.state === 'leap'
-        ? 1.75
-        : stats.role === 'giant' || stats.role === 'boss'
+      stats.role === 'giant' || stats.role === 'boss'
         ? 1.1
         : stats.isRanged
         ? 1.45
         : 2.55;
     unit.attackAnimProgress += dt * animSpeed * asMult;
-    const hitPoint = unit.state === 'leap' ? 0.56 : 0.48;
-    if (!unit.attackDealtHit && unit.attackAnimProgress >= hitPoint) {
+    if (!unit.attackDealtHit && unit.attackAnimProgress >= 0.48) {
       unit.attackDealtHit = true;
       executeUnitAttackHit(ctx, unit, enemy, enemyStatue, enemyBarricade);
     }

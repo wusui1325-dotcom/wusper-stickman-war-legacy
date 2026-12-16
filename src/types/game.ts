@@ -456,6 +456,13 @@ export interface BattleUnit {
   // Leap / Pounce physics
   jumpZ: number;
   jumpVz: number;
+  leapElapsed?: number;
+  leapTotalTime?: number;
+  // Live Archidon aiming & SW:L animation juice
+  aimAngle?: number; // local elevation rad (-0.22..1.18)
+  bowDraw?: number; // 0..1 string pullback
+  ucSelectTimer?: number; // 0.45..0 arm-raise & gold ring burst on UC select
+  spawnFade?: number; // 0..1 smooth walk-out from behind statue
   // Visual flair
   stuckArrows: StuckArrow[];
   summonerId?: number; // for Minions

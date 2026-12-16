@@ -3463,3 +3463,196 @@ button:disabled {
     height: 62dvh;
   }
 }
+
+/* =========================================================
+   AUTHENTIC SW:L SCREEN TRANSITIONS, SCROLL UNROLL & JUICE ANIMATIONS
+   ========================================================= */
+@keyframes swlScreenEnter {
+  0% { opacity: 0; transform: scale(0.985) translateY(6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.swl-screen-enter {
+  animation: swlScreenEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes swlBattleCurtain {
+  0% { opacity: 1; }
+  35% { opacity: 0.92; }
+  100% { opacity: 0; }
+}
+.swl-battle-curtain {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, #1d140a 0%, #050403 100%);
+  pointer-events: none;
+  z-index: 999;
+  animation: swlBattleCurtain 0.6s ease-out forwards;
+}
+
+/* Authentic Parchment Scroll Unroll Animation */
+@keyframes swlScrollUnroll {
+  0% { opacity: 0; transform: scaleY(0.18) scaleX(0.94); filter: drop-shadow(0 6px 12px rgba(0,0,0,0.4)); }
+  65% { opacity: 1; transform: scaleY(1.03) scaleX(1.01); }
+  100% { opacity: 1; transform: scaleY(1) scaleX(1); filter: drop-shadow(0 18px 36px rgba(0,0,0,0.72)); }
+}
+.swl-scroll-modal {
+  transform-origin: center top;
+  animation: swlScrollUnroll 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Modal Backdrop & Wood Modal Smooth Entrance */
+@keyframes swlBackdropIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes swlWoodPop {
+  0% { opacity: 0; transform: scale(0.88) translateY(14px); }
+  70% { opacity: 1; transform: scale(1.02) translateY(-2px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.modal-backdrop {
+  animation: swlBackdropIn 0.2s ease-out both;
+}
+.swl-wood-modal {
+  animation: swlWoodPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Title Screen Staggered Entrance */
+@keyframes swlLogoDrop {
+  0% { opacity: 0; transform: translateY(-28px) scale(0.92); }
+  70% { opacity: 1; transform: translateY(4px) scale(1.02); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes swlCtaPop {
+  0% { opacity: 0; transform: translateY(18px) scale(0.9); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.swl-screen-enter .swl-official-logo {
+  animation: swlLogoDrop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.swl-screen-enter .swl-title-cta-stack {
+  animation: swlCtaPop 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+}
+.swl-screen-enter .swl-title-icon-dock {
+  animation: swlCtaPop 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
+}
+
+/* Mode Posters Staggered Fan-In */
+.swl-screen-enter .swl-mode-poster:nth-child(1) { animation: swlCtaPop 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.04s both; }
+.swl-screen-enter .swl-mode-poster:nth-child(2) { animation: swlCtaPop 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.10s both; }
+.swl-screen-enter .swl-mode-poster:nth-child(3) { animation: swlCtaPop 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both; }
+.swl-screen-enter .swl-mode-poster:nth-child(4) { animation: swlCtaPop 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both; }
+
+/* Armory Upgrade Burst Flash, Pedestal Pop & Button Cluster */
+.arm-detail-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@keyframes swlUpgradeFlash {
+  0% { box-shadow: 0 0 0 0 rgba(255, 232, 72, 0.95); transform: scale(1.22); border-color: #ffffff; }
+  60% { box-shadow: 0 0 22px 8px rgba(255, 232, 72, 0.7); transform: scale(1.06); }
+  100% { box-shadow: 0 0 12px rgba(255, 228, 41, 0.85); transform: scale(1); }
+}
+.swl-arm-hotspot.just-upgraded {
+  animation: swlUpgradeFlash 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes swlPedestalPop {
+  0% { transform: translateY(0) scale(1); }
+  40% { transform: translateY(-7px) scale(1.04); }
+  100% { transform: translateY(0) scale(1); }
+}
+.swl-arm-pedestal.pedestal-pop {
+  animation: swlPedestalPop 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes swlPlankFlash {
+  0% { filter: brightness(1.32); }
+  100% { filter: brightness(1); }
+}
+.swl-armory-detail-plank.plank-flash {
+  animation: swlPlankFlash 0.35s ease-out;
+}
+
+/* Pulsing Tournament Armory Upgrade CTA when points are available */
+@keyframes swlPulseCta {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 224, 56, 0.72), 0 4px 12px rgba(0,0,0,0.45); transform: scale(1); }
+  50% { box-shadow: 0 0 18px 5px rgba(255, 224, 56, 0.9), 0 6px 16px rgba(0,0,0,0.5); transform: scale(1.03); }
+}
+.swl-pulse-cta {
+  animation: swlPulseCta 1.6s ease-in-out infinite;
+}
+
+/* Archidon Mobile Directional Aim-Stick Pad Knob */
+.swl-arch-aim-pad {
+  background: radial-gradient(circle, rgba(255, 240, 180, 0.22) 0%, rgba(210, 220, 230, 0.14) 70%, rgba(30, 30, 30, 0.25) 100%);
+}
+.swl-aim-knob {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.78), rgba(220, 225, 230, 0.45));
+  border: 2px solid rgba(15, 15, 15, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transition: transform 0.04s linear;
+}
+
+/* Interactive Chest Opening Burst & Staggered Reward Reveal */
+.swl-chest-burst-stage {
+  position: relative;
+  width: 110px;
+  height: 96px;
+  margin: 0 auto 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+@keyframes swlSunburstSpin {
+  0% { transform: rotate(0deg) scale(0.4); opacity: 0; }
+  25% { transform: rotate(45deg) scale(1.15); opacity: 0.95; }
+  100% { transform: rotate(360deg) scale(1); opacity: 0.72; }
+}
+.swl-chest-sunburst {
+  position: absolute;
+  width: 170px;
+  height: 170px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 228, 72, 0.55) 0deg 15deg,
+    rgba(255, 228, 72, 0) 15deg 30deg
+  );
+  -webkit-mask-image: radial-gradient(circle, rgba(0,0,0,1) 20%, rgba(0,0,0,0) 70%);
+  mask-image: radial-gradient(circle, rgba(0,0,0,1) 20%, rgba(0,0,0,0) 70%);
+  pointer-events: none;
+  animation: swlSunburstSpin 5s linear infinite;
+}
+@keyframes swlChestShakePop {
+  0% { transform: scale(0.65) rotate(0deg); }
+  18% { transform: scale(0.95) rotate(-10deg); }
+  36% { transform: scale(1.02) rotate(10deg); }
+  54% { transform: scale(1.14) rotate(-6deg); }
+  75% { transform: scale(1.24) translateY(-6px) rotate(0deg); }
+  100% { transform: scale(1) translateY(0) rotate(0deg); }
+}
+.swl-chest-pop-icon {
+  position: relative;
+  z-index: 2;
+  width: 82px;
+  height: 82px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 20px rgba(255, 224, 70, 0.9));
+  animation: swlChestShakePop 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes swlCardPopIn {
+  0% { opacity: 0; transform: translateY(16px) scale(0.84); }
+  70% { opacity: 1; transform: translateY(-2px) scale(1.03); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.swl-chest-card-pop {
+  animation: swlCardPopIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+

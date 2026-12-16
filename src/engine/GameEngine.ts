@@ -66,6 +66,10 @@ export interface ManualInputState {
   headbutt: boolean;
   aimWorldX: number;
   aimWorldY: number;
+  aimMode: 'none' | 'pointer' | 'stick';
+  aimStickX: number; // -1..1 right positive
+  aimStickY: number; // -1..1 down positive (-1 = up)
+  hasPointerAim: boolean;
   isAimingBow: boolean;
 }
 
@@ -106,13 +110,17 @@ export class GameEngine {
   public enemyAllowedUnits: UnitType[] = ['miner', 'swordwrath', 'archidon'];
   public enemyColor = '#b32824';
 
-  // Camera
+  // Camera & Cinematic Transitions
   public cameraX = 0;
   public targetCameraX = 0;
   public viewportWidth = 1280;
   public viewportHeight = 720;
   public shakeAmount = 0;
   public manualCameraControl = false;
+  public introPanTimer = 1.15;
+  public hitStopTimer = 0;
+  public finaleSlowMoTimer = 0;
+  public finaleFocusX: number | null = null;
 
   // User Control
   public controlledUnitId: number | null = null;
@@ -127,9 +135,14 @@ export class GameEngine {
     headbutt: false,
     aimWorldX: 600,
     aimWorldY: 360,
+    aimMode: 'none',
+    aimStickX: 1,
+    aimStickY: -0.2,
+    hasPointerAim: false,
     isAimingBow: false,
   };
   public bowCharge = 0;
+  private pendingBowShot = false;
   private ucHealTimer = 5.0;
 
   // Buffs & Timers
@@ -409,6 +422,22 @@ export class GameEngine {
       }
     }
 
+    // Authentic SW:L Battle Intro: camera starts over mid-field and sweeps smoothly back to your Order base!
+    this.cameraX = Math.min(720, Math.max(0, WORLD_WIDTH * 0.28));
+    this.targetCameraX = 0;
+    this.introPanTimer = 1.15;
+    const bannerTitle =
+      cfg.stage
+        ? cfg.stage.name['zh-TW']
+        : cfg.tournamentOpponent
+        ? `VS ${cfg.tournamentOpponent.name}`
+        : cfg.mode === 'endless_deads'
+        ? `NIGHT ${cfg.endlessNight || 1}`
+        : cfg.weeklyMission
+        ? cfg.weeklyMission.name['zh-TW']
+        : 'BATTLE START!';
+    this.pushBanner(`⚔ ${bannerTitle}`, '#ffe84d');
+
     // Audio track
     if (this.biome === 'dead_forest') soundEngine.playTrack('deads');
     else if (this.config.mode === 'tournament') soundEngine.playTrack('tournament');
@@ -616,6 +645,10 @@ export class GameEngine {
       riseProgress: 1,
       jumpZ: 0,
       jumpVz: 0,
+      aimAngle: 0.08,
+      bowDraw: 0,
+      ucSelectTimer: 0,
+      spawnFade: this.elapsedTime > 0.2 ? 0.05 : 1,
       stuckArrows: [],
       summonerId: options.summonerId,
       isChampion: options.isChampion,
@@ -633,9 +666,14 @@ export class GameEngine {
       if (prev) {
         prev.isUserControlled = false;
         prev.isBlocking = false;
+        prev.bowDraw = 0;
       }
     }
     this.controlledUnitId = null;
+    this.bowCharge = 0;
+    this.pendingBowShot = false;
+    this.manualInput.isAimingBow = false;
+    this.manualInput.aimMode = 'none';
     if (unitId === null) return;
 
     const u = this.units.find((x) => x.id === unitId && x.team === 'player' && x.state !== 'dead');
@@ -645,10 +683,90 @@ export class GameEngine {
         u.x = this.playerStatue.x + 50;
       }
       u.isUserControlled = true;
+      u.ucSelectTimer = 0.48; // Authentic SW:L arm-raise salute & gold ring burst!
+      u.aimAngle = 0.14;
+      u.bowDraw = 0;
       this.controlledUnitId = u.id;
       this.manualCameraControl = false;
+      this.introPanTimer = 0;
       soundEngine.playClick();
     }
+  }
+
+  /**
+   * 100% shared Archidon ballistic aim & launch solver used identically by BOTH
+   * Renderer.drawBowAimPreview() AND GameEngine firing so the dotted trajectory arc
+   * matches the actual fired arrow pixel-for-pixel on every viewport size!
+   */
+  public computeArchidonLaunch(u: BattleUnit): {
+    startX: number;
+    startZ: number;
+    facing: 1 | -1;
+    elev: number;
+    worldAngle: number;
+    speed: number;
+    vx: number;
+    vz: number;
+    power: number;
+  } {
+    const inp = this.manualInput;
+    const h = Math.max(320, this.viewportHeight);
+    const groundStartY = h * 0.56;
+    const groundBandH = h * 0.34;
+    const startZ = 36 * u.sizeScale;
+    const bowScreenY = groundStartY + u.y * groundBandH - startZ;
+
+    let facing: 1 | -1 = u.facing;
+    let elev = u.aimAngle ?? 0.14;
+    let power = 0.78 + this.bowCharge * 0.46;
+
+    if (inp.aimMode === 'stick') {
+      const sx = inp.aimStickX;
+      const sy = -inp.aimStickY; // positive = aiming up
+      if (Math.abs(sx) > 0.14) facing = sx >= 0 ? 1 : -1;
+      const horiz = Math.max(0.18, Math.abs(sx));
+      elev = Math.max(-0.22, Math.min(1.16, Math.atan2(sy, horiz)));
+      const mag = Math.max(0.35, Math.min(1, Math.hypot(sx, sy)));
+      power = 0.72 + Math.max(this.bowCharge, mag * 0.88) * 0.50;
+    } else if (inp.aimMode === 'pointer' && inp.hasPointerAim) {
+      const dx = inp.aimWorldX - u.x;
+      if (Math.abs(dx) > 12) facing = dx >= 0 ? 1 : -1;
+      const absDx = Math.max(24, Math.abs(dx));
+      const dz = bowScreenY - inp.aimWorldY;
+      // Exact direct angle toward cursor + gentle ballistic gravity compensation for distant targets
+      const rawElev = Math.atan2(dz, absDx);
+      const speedEst = 760 * power;
+      const tFlight = Math.min(0.85, absDx / speedEst);
+      const gravLift = Math.atan2(0.5 * 480 * tFlight * tFlight, absDx) * 0.78;
+      elev = Math.max(-0.22, Math.min(1.16, rawElev + gravLift));
+    } else {
+      // Spacebar / quick fire without mouse aim: smart auto-lead nearest enemy in front, else crisp forward arc
+      let nearestDist = Infinity;
+      let nearestTargetZ = 38;
+      for (const e of this.units) {
+        if (e.team === u.team || e.state === 'dead' || e.state === 'garrisoned' || e.state === 'rising') continue;
+        const d = (e.x - u.x) * facing;
+        if (d > 20 && d < 860 && d < nearestDist) {
+          nearestDist = d;
+          nearestTargetZ = 44 * e.sizeScale; // aim cleanly toward head/upper torso!
+        }
+      }
+      if (nearestDist < Infinity) {
+        const speedEst = 760 * power;
+        const tFlight = Math.min(0.95, nearestDist / speedEst);
+        const targetDz = nearestTargetZ - startZ + 0.5 * 480 * tFlight * tFlight;
+        elev = Math.max(-0.18, Math.min(1.12, Math.atan2(targetDz, nearestDist)));
+      } else {
+        elev = 0.16;
+      }
+    }
+
+    const startX = u.x + facing * 15;
+    const speed = 760 * power;
+    const vx = Math.cos(elev) * speed * facing;
+    const vz = Math.sin(elev) * speed;
+    const worldAngle = Math.atan2(vz, vx);
+    return { startX, startZ, facing, elev, worldAngle, speed, vx, vz, power };
   }
 
   public cycleControlledUnit(): void {
@@ -788,9 +906,54 @@ export class GameEngine {
   }
 
   public update(dt: number): void {
-    if (this.paused || this.finished) return;
-    const clampedDt = Math.min(0.05, dt);
+    if (this.paused) return;
+    const rawDt = Math.min(0.05, dt);
+
+    // Dramatic Statue Destruction Slow-Motion Finale (1:1 SW:L crumble & camera pan!)
+    if (this.finished) {
+      if (this.finaleSlowMoTimer > 0) {
+        this.finaleSlowMoTimer = Math.max(0, this.finaleSlowMoTimer - rawDt);
+        const slowDt = rawDt * 0.42;
+        if (this.shakeAmount > 0) this.shakeAmount = Math.max(0, this.shakeAmount - rawDt * 18);
+        if (this.finaleFocusX !== null) {
+          const desired = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, this.finaleFocusX - this.viewportWidth * 0.5));
+          this.cameraX += (desired - this.cameraX) * Math.min(1, rawDt * 4.5);
+        }
+        const ctx = this.buildCombatContext();
+        if (this.playerStatue.hp <= 0 && this.playerStatue.crumbleProgress < 1) {
+          this.playerStatue.crumbleProgress = Math.min(1, this.playerStatue.crumbleProgress + slowDt * 1.15);
+          if (Math.random() < 0.35) {
+            spawnParticles(ctx, this.playerStatue.x + (Math.random() - 0.5) * 70, 0.48, 30 + Math.random() * 90, 3, 'smoke', '#b8b2a6', 130, 6.5, 0.7);
+          }
+        }
+        if (this.enemyStatue.hp <= 0 && this.enemyStatue.crumbleProgress < 1) {
+          this.enemyStatue.crumbleProgress = Math.min(1, this.enemyStatue.crumbleProgress + slowDt * 1.15);
+          if (Math.random() < 0.35) {
+            spawnParticles(ctx, this.enemyStatue.x + (Math.random() - 0.5) * 70, 0.48, 30 + Math.random() * 90, 3, 'smoke', '#b8b2a6', 130, 6.5, 0.7);
+          }
+        }
+        this.updateParticlesAndTexts(slowDt);
+      }
+      return;
+    }
+
+    // Crisp micro hit-stop freeze on heavy Leap Slams & UC Headshots
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
+      if (this.shakeAmount > 0) this.shakeAmount = Math.max(0, this.shakeAmount - rawDt * 24);
+      return;
+    }
+
+    const clampedDt = rawDt;
     this.elapsedTime += clampedDt;
+
+    // Smooth Battle Intro Pan back to Order base
+    if (this.introPanTimer > 0) {
+      this.introPanTimer = Math.max(0, this.introPanTimer - clampedDt);
+      if (!this.manualCameraControl && this.controlledUnitId === null) {
+        this.targetCameraX = 0;
+      }
+    }
 
     // Banners
     for (let i = this.banners.length - 1; i >= 0; i--) {
@@ -1225,6 +1388,12 @@ export class GameEngine {
 
   private updateSingleUnit(ctx: AIUpdateContext, u: BattleUnit, dt: number): void {
     u.animTime += dt;
+    if (u.spawnFade !== undefined && u.spawnFade < 1) {
+      u.spawnFade = Math.min(1, u.spawnFade + dt * 3.6);
+    }
+    if (u.ucSelectTimer && u.ucSelectTimer > 0) {
+      u.ucSelectTimer = Math.max(0, u.ucSelectTimer - dt);
+    }
 
     if (u.state === 'dead') {
       u.deathTimer -= dt;
@@ -1282,14 +1451,19 @@ export class GameEngine {
       }
     }
 
-    // Jump / Leap / Pounce physics
+    // Jump / Leap / Pounce physics (crisp synced arc gravity for Swordwrath Leap!)
+    const leapGrav = u.state === 'leap' ? 1240 : 980;
     if (u.jumpZ > 0 || u.jumpVz !== 0) {
       u.jumpZ += u.jumpVz * dt;
-      u.jumpVz -= 980 * dt;
+      u.jumpVz -= leapGrav * dt;
       if (u.jumpZ <= 0) {
         u.jumpZ = 0;
         u.jumpVz = 0;
-        if (u.state === 'pouncing') {
+        if (u.state === 'leap') {
+          // Crisp touchdown stop — never slide past target!
+          u.vx *= 0.18;
+          spawnParticles(ctx, u.x + u.facing * 18, u.y, 3, 7, 'smoke', '#b8a890', 95, 4.5, 0.38);
+        } else if (u.state === 'pouncing') {
           u.state = 'idle';
           const target = findNearestEnemy(ctx, u, 85);
           if (target) {
@@ -1300,10 +1474,15 @@ export class GameEngine {
       }
     }
 
-    // Knockback / horizontal impulse decay
+    // Horizontal ballistic motion during airborne leap vs ground knockback decay
     if (Math.abs(u.vx) > 2) {
       u.x += u.vx * dt;
-      u.vx *= Math.pow(0.04, dt);
+      if (u.state === 'leap' && u.jumpZ > 0) {
+        // Maintain calibrated ballistic horizontal velocity while airborne
+        u.vx *= Math.pow(0.86, dt);
+      } else {
+        u.vx *= Math.pow(0.04, dt);
+      }
     } else {
       u.vx = 0;
     }
@@ -1316,6 +1495,105 @@ export class GameEngine {
       this.updateUserControlledUnit(ctx, u, dt);
     } else {
       updateUnitAI(ctx, u, dt);
+    }
+  }
+
+  private triggerSwordwrathLeap(u: BattleUnit): void {
+    const airTime = (2 * 350) / 1240; // 0.5645s exact hang time!
+    // Smart target calibration: land right in front of the nearest enemy ahead so Leap NEVER overshoots & whiffs!
+    let bestDist = Infinity;
+    for (const e of this.units) {
+      if (e.team === u.team || e.state === 'dead' || e.state === 'garrisoned' || e.state === 'rising') continue;
+      const d = (e.x - u.x) * u.facing;
+      if (d >= -12 && d <= 220 && d < bestDist) {
+        bestDist = d;
+      }
+    }
+    const enemyStatue = u.team === 'player' ? this.enemyStatue : this.playerStatue;
+    if (bestDist === Infinity && enemyStatue.hp > 0) {
+      const sd = (enemyStatue.x - u.x) * u.facing;
+      if (sd >= 20 && sd <= 240) bestDist = sd - 30;
+    }
+
+    let launchVx: number;
+    if (bestDist < Infinity) {
+      const desiredTravel = Math.max(6, Math.min(185, bestDist - 26));
+      launchVx = (desiredTravel / airTime) * 1.05;
+    } else {
+      launchVx = 235;
+    }
+
+    u.leapCooldown = 3.0;
+    u.state = 'leap';
+    u.isBlocking = false;
+    u.attackAnimProgress = 0;
+    u.attackDealtHit = false;
+    u.leapElapsed = 0;
+    u.leapTotalTime = 0.64;
+    u.vx = u.facing * launchVx;
+    u.jumpVz = 350;
+    u.jumpZ = 2;
+    soundEngine.playSwordSlash();
+  }
+
+  private executeSwordwrathLeapSlam(
+    ctx: AIUpdateContext,
+    u: BattleUnit,
+    enemyStatue: StatueEntity,
+    enemyBarricade: BarricadeEntity | null
+  ): void {
+    const rageMult = u.rageTimer > 0 ? 1.25 : 1.0;
+    const leapDmg = u.damage * 2.0 * rageMult; // Heavy 2x base damage (4x under UC!)
+    const maxTargets = u.skin === 'vamp' ? 3 : 2;
+    let hits = 0;
+
+    // Sweeping overhead slam landing zone (-36px under feet to +96px forward)
+    const candidates = this.units
+      .filter((e) => {
+        if (e.team === u.team || e.state === 'dead' || e.state === 'garrisoned' || e.state === 'rising') return false;
+        const relX = (e.x - u.x) * u.facing;
+        return relX >= -36 && relX <= 96;
+      })
+      .sort((a, b) => Math.abs(a.x - u.x) - Math.abs(b.x - u.x));
+
+    for (const t of candidates) {
+      if (hits >= maxTargets) break;
+      applyDamageToUnit(ctx, u, t, leapDmg, {
+        knockback: 140,
+        stunDuration: 0.45,
+      });
+      hits++;
+    }
+
+    if (hits === 0) {
+      if (enemyBarricade && Math.abs(enemyBarricade.x - u.x) <= 105) {
+        enemyBarricade.hp = Math.max(0, enemyBarricade.hp - Math.round(leapDmg * (u.isUserControlled ? 2 : 1)));
+      } else if (enemyStatue.hp > 0 && Math.abs(enemyStatue.x - u.x) <= 125) {
+        applyDamageToStatue(ctx, enemyStatue, leapDmg * (u.isUserControlled ? 2 : 1), false);
+      }
+    }
+
+    soundEngine.playSwordSlash();
+    const slamX = u.x + u.facing * 26;
+    ctx.particles.push({
+      x: slamX,
+      y: u.y,
+      z: 6,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      size: 62,
+      color: '#ffe548',
+      alpha: 0.9,
+      life: 0.28,
+      maxLife: 0.28,
+      gravity: 0,
+      kind: 'ring',
+    });
+    spawnParticles(ctx, slamX, u.y, 16, 10, 'spark', '#ffe252', 145, 4, 0.36);
+    if (u.isUserControlled) {
+      this.shakeAmount = Math.max(this.shakeAmount, 4.8);
+      if (hits > 0) this.hitStopTimer = 0.032;
     }
   }
 
@@ -1344,19 +1622,27 @@ export class GameEngine {
       u.type === 'elite_spearton';
     u.isBlocking = canBlock && inp.block && u.state !== 'attack' && u.state !== 'leap';
 
-    // Movement
+    // Movement (Archidon slows gently to 64% while actively drawing bow, just like SW:L!)
     let mx = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
     let my = (inp.down ? 1 : 0) - (inp.up ? 1 : 0);
     const blockSlow =
       u.isBlocking && (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton')
         ? 0.55
+        : stats.isRanged && (inp.attack || inp.isAimingBow)
+        ? 0.64
         : 1.0;
 
-    if (mx !== 0 || my !== 0) {
-      if (mx !== 0) u.facing = mx > 0 ? 1 : -1;
+    if (u.state === 'leap') {
+      // Allow subtle mid-air lane/horizontal micro-steering while leaping
+      if (mx !== 0) u.x += mx * 65 * dt;
+      if (my !== 0) u.y += my * 0.26 * dt;
+    } else if (mx !== 0 || my !== 0) {
+      if (mx !== 0 && !(stats.isRanged && (inp.attack || inp.isAimingBow))) {
+        u.facing = mx > 0 ? 1 : -1;
+      }
       u.x += mx * u.moveSpeed * ucSpeedBoost * blockSlow * 1.15 * dt;
       u.y += my * 0.42 * dt;
-      if (u.state !== 'attack' && u.state !== 'leap') u.state = 'move';
+      if (u.state !== 'attack') u.state = 'move';
     } else if (u.state === 'move' || u.state === 'mine') {
       u.state = 'idle';
     }
@@ -1372,23 +1658,34 @@ export class GameEngine {
       u.goldCarried = 0;
     }
 
-    // Active Attack / Leap animation progression
-    if (u.state === 'attack' || u.state === 'leap') {
+    // Synced Swordwrath LEAP SLASH state (never snaps to idle in mid-air!)
+    if (u.state === 'leap') {
+      u.leapElapsed = (u.leapElapsed || 0) + dt;
+      const total = u.leapTotalTime || 0.64;
+      u.attackAnimProgress = Math.min(1, u.leapElapsed / total);
+      const descendingImpact = !u.attackDealtHit && ((u.jumpVz < 0 && u.jumpZ <= 18) || u.attackAnimProgress >= 0.78);
+      if (descendingImpact) {
+        u.attackDealtHit = true;
+        this.executeSwordwrathLeapSlam(ctx, u, enemyStatue, enemyBarricade);
+      }
+      if (u.attackAnimProgress >= 1 && u.jumpZ <= 0) {
+        u.state = 'idle';
+        u.attackAnimProgress = 0;
+      }
+      return;
+    }
+
+    // Active standard Attack animation progression
+    if (u.state === 'attack') {
       const asBoost =
         (u.skin === 'classic' && u.type === 'swordwrath' ? 1.25 : 1.0) *
         (u.skin === 'savage' ? 1.28 : 1.0) *
         (u.rageTimer > 0 ? 1.85 : 1.0);
-      const animSpeed =
-        u.state === 'leap'
-          ? 1.75
-          : stats.role === 'giant' || stats.role === 'boss'
-          ? 1.2
-          : 2.85;
+      const animSpeed = stats.role === 'giant' || stats.role === 'boss' ? 1.2 : 2.85;
       u.attackAnimProgress += dt * animSpeed * asBoost;
-      const hitAt = u.state === 'leap' ? 0.56 : 0.44;
-      if (!u.attackDealtHit && u.attackAnimProgress >= hitAt) {
+      if (!u.attackDealtHit && u.attackAnimProgress >= 0.44) {
         u.attackDealtHit = true;
-        const target = findNearestEnemy(ctx, u, u.attackRange + (u.state === 'leap' ? 75 : 55));
+        const target = findNearestEnemy(ctx, u, u.attackRange + 55);
         executeUnitAttackHit(ctx, u, target, enemyStatue, enemyBarricade);
       }
       if (u.attackAnimProgress >= 1) {
@@ -1398,26 +1695,56 @@ export class GameEngine {
       return;
     }
 
-    // Archidon Manual Bow Aim & Charge!
+    // 1:1 OFFICIAL ARCHIDON MANUAL BOW AIM, LIVE ROTATING BOW & EXACT BALLISTIC SHOT!
     if (stats.isRanged) {
+      const launch = this.computeArchidonLaunch(u);
+      // Smoothly update Archidon's live bow elevation angle & facing while aiming or moving mouse!
+      if (inp.attack || inp.isAimingBow || inp.aimMode === 'pointer') {
+        u.facing = launch.facing;
+        const curA = u.aimAngle ?? launch.elev;
+        u.aimAngle = curA + (launch.elev - curA) * Math.min(1, dt * 18);
+      } else {
+        const curA = u.aimAngle ?? 0.1;
+        u.aimAngle = curA + (0.1 - curA) * Math.min(1, dt * 8);
+      }
+
       if (inp.attack || inp.isAimingBow) {
-        u.facing = inp.aimWorldX >= u.x ? 1 : -1;
-        this.bowCharge = Math.min(1, this.bowCharge + dt * 1.45);
-      } else if (this.bowCharge > 0.15 && u.attackTimer <= 0) {
-        const dx = inp.aimWorldX - u.x;
-        const dyScreen = 500 - inp.aimWorldY;
-        const angle = Math.atan2(Math.max(40, dyScreen * 0.75), Math.abs(dx) < 30 ? u.facing * 200 : dx);
-        const kind = u.weaponTier >= 3 || u.type === 'golden_archidon' ? 'fire_arrow' : 'arrow';
-        fireProjectileFromUnit(ctx, u, inp.aimWorldX, u.y, kind, angle, 0.75 + this.bowCharge * 0.45);
-        u.attackTimer = u.attackCooldown * 0.72;
-        this.bowCharge = 0;
+        this.bowCharge = Math.min(1, this.bowCharge + dt * 1.9);
+        u.bowDraw = Math.min(1, 0.25 + this.bowCharge * 0.75);
+        this.pendingBowShot = false;
+      } else if (this.bowCharge > 0.03 || this.pendingBowShot) {
+        if (u.attackTimer <= 0) {
+          const finalLaunch = this.computeArchidonLaunch(u);
+          u.facing = finalLaunch.facing;
+          u.aimAngle = finalLaunch.elev;
+          const kind = u.weaponTier >= 3 || u.type === 'golden_archidon' ? 'fire_arrow' : 'arrow';
+          fireProjectileFromUnit(
+            ctx,
+            u,
+            finalLaunch.startX + finalLaunch.vx,
+            u.y,
+            kind,
+            finalLaunch.worldAngle,
+            finalLaunch.power
+          );
+          const cdMult = u.skin === 'savage' ? 0.82 : 1.0;
+          u.attackTimer = u.attackCooldown * 0.68 * cdMult;
+          this.bowCharge = 0;
+          this.pendingBowShot = false;
+          u.bowDraw = 0;
+        } else {
+          // Buffer release during tail of reload so quick shots NEVER vanish!
+          this.pendingBowShot = true;
+          u.bowDraw = Math.max(0.2, (u.bowDraw || 0) * 0.9);
+        }
       } else {
         this.bowCharge = 0;
+        u.bowDraw = Math.max(0, (u.bowDraw || 0) - dt * 6);
       }
       return;
     }
 
-    // Primary Attack / Manual Mining
+    // Primary Attack / Manual Mining / Running Forward Jump-Slash!
     if (inp.attack && u.attackTimer <= 0) {
       if (u.type === 'miner') {
         const nearMine = this.mines.find((m) => (m.infinite || m.gold > 0) && Math.abs(m.x - u.x) < 75);
@@ -1438,6 +1765,23 @@ export class GameEngine {
         }
       }
 
+      // Authentic SW:L Swordwrath control: Running forward + Attack into an enemy 62..180px ahead automatically performs Leap Slash!
+      if ((u.type === 'swordwrath' || u.type === 'elite_swordwrath') && mx !== 0 && u.leapCooldown <= 0) {
+        const fwdEnemy = this.units.find(
+          (e) =>
+            e.team !== u.team &&
+            e.state !== 'dead' &&
+            e.state !== 'garrisoned' &&
+            e.state !== 'rising' &&
+            (e.x - u.x) * u.facing >= 62 &&
+            (e.x - u.x) * u.facing <= 185
+        );
+        if (fwdEnemy) {
+          this.triggerSwordwrathLeap(u);
+          return;
+        }
+      }
+
       u.state = 'attack';
       u.attackAnimProgress = 0;
       u.attackDealtHit = false;
@@ -1453,15 +1797,9 @@ export class GameEngine {
     // Special Abilities (`F` / Special button)
     if (inp.special) {
       inp.special = false;
-      // Swordwrath LEAP SLASH (exact 5s cooldown, high overhead jump arc!)
+      // Swordwrath LEAP SLASH (exact 3.0s snappy cooldown, smart target-calibrated jump slam!)
       if ((u.type === 'swordwrath' || u.type === 'elite_swordwrath') && u.leapCooldown <= 0) {
-        u.leapCooldown = 5.0;
-        u.state = 'leap';
-        u.attackAnimProgress = 0;
-        u.attackDealtHit = false;
-        u.vx = u.facing * 395;
-        u.jumpVz = 310;
-        soundEngine.playSwordSlash();
+        this.triggerSwordwrathLeap(u);
         return;
       }
       // Spearton SPEAR THROW!
@@ -1517,6 +1855,8 @@ export class GameEngine {
         applyDamageToUnit(ctx, u, target, u.damage * 1.15, { knockback: 220, stunDuration: 1.5 });
         spawnParticles(ctx, target.x, target.y, 44, 8, 'spark', '#ffe052', 130, 3.8, 0.45);
         addFloatingText(ctx, target.x, target.y, 56, 'HEADBUTT!', '#ffaa33', 1.1, 0.85);
+        this.shakeAmount = Math.max(this.shakeAmount, 4.2);
+        this.hitStopTimer = 0.028;
       }
     }
   }
@@ -1531,6 +1871,8 @@ export class GameEngine {
       p.trail.push({ x: p.x, z: p.z });
       if (p.trail.length > 7) p.trail.shift();
 
+      const prevX = p.x;
+      const prevZ = p.z;
       const gravity = p.kind === 'toxic_glob' ? 540 : 480;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -1540,36 +1882,56 @@ export class GameEngine {
       const enemyTeam: Team = p.team === 'player' ? 'enemy' : 'player';
       const shooter = this.units.find((u) => u.id === p.shooterId) || null;
 
-      // Hit unit check
+      // Swept 3-substep hit check so fast UC arrows NEVER tunnel through thin stickman heads!
       for (const u of this.units) {
         if (u.team !== enemyTeam || u.state === 'dead' || u.state === 'garrisoned' || u.state === 'rising') continue;
         const hitRadiusX = 22 * u.sizeScale;
-        const unitTopZ = 56 * u.sizeScale + u.jumpZ;
-        if (Math.abs(p.x - u.x) <= hitRadiusX && p.z >= u.jumpZ && p.z <= unitTopZ) {
-          // Headshot zone: upper 28% of stickman!
+        const unitTopZ = 58 * u.sizeScale + u.jumpZ;
+        let hitX = p.x;
+        let hitZ = p.z;
+        let hit = false;
+        for (let step = 1; step <= 3; step++) {
+          const frac = step / 3;
+          const sx = prevX + (p.x - prevX) * frac;
+          const sz = prevZ + (p.z - prevZ) * frac;
+          if (Math.abs(sx - u.x) <= hitRadiusX && sz >= u.jumpZ && sz <= unitTopZ) {
+            hit = true;
+            hitX = sx;
+            hitZ = sz;
+            break;
+          }
+        }
+        if (hit) {
+          // Generous crisp Headshot zone: upper 32% of stickman!
+          const headThreshold = u.jumpZ + (unitTopZ - u.jumpZ) * 0.68;
           const isHeadshot =
             !!UNIT_STATS[u.type].headshotVulnerable &&
             p.kind !== 'toxic_glob' &&
-            p.z >= unitTopZ * 0.72 &&
+            hitZ >= headThreshold &&
             (p.userControlled || Math.random() < 0.35);
 
           applyDamageToUnit(ctx, shooter, u, p.damage, {
             isRanged: true,
             isHeadshot,
-            knockback: p.kind === 'spear' ? 120 : 22,
+            knockback: p.kind === 'spear' ? 120 : isHeadshot ? 48 : 22,
           });
           soundEngine.playArrowHit(isHeadshot);
+          if (isHeadshot && p.userControlled) {
+            this.shakeAmount = Math.max(this.shakeAmount, 3.2);
+            this.hitStopTimer = 0.022;
+            spawnParticles(ctx, hitX, u.y, hitZ, 8, 'spark', '#ffe84d', 140, 3.6, 0.38);
+          }
 
           if (p.kind === 'toxic_glob' && u.skin !== 'vamp') {
             u.poisonTimer = Math.max(u.poisonTimer, 4.5);
-            spawnParticles(ctx, u.x, u.y, p.z, 6, 'circle', '#7ae038', 80, 4, 0.45);
+            spawnParticles(ctx, u.x, u.y, hitZ, 6, 'circle', '#7ae038', 80, 4, 0.45);
           }
 
           // Stick arrow/spear into unit body (authentic SW:L!)
           if (p.kind !== 'toxic_glob' && u.stuckArrows.length < 6) {
             u.stuckArrows.push({
-              offsetX: p.x - u.x,
-              offsetY: p.z - u.jumpZ,
+              offsetX: hitX - u.x,
+              offsetY: hitZ - u.jumpZ,
               angle: Math.atan2(-p.vz, p.vx),
               isFire: p.kind === 'fire_arrow',
               isSpear: p.kind === 'spear',
@@ -1750,6 +2112,21 @@ export class GameEngine {
     if (victory) soundEngine.playVictory();
     else soundEngine.playDefeat();
 
+    // Dramatic SW:L Statue Destruction Slow-Motion Finale!
+    this.finaleSlowMoTimer = 1.45;
+    this.shakeAmount = Math.max(this.shakeAmount, 14);
+    const fallenStatue = !victory
+      ? this.playerStatue
+      : this.enemyStatue.maxHp > 1 && this.enemyStatue.hp <= 0
+      ? this.enemyStatue
+      : null;
+    if (fallenStatue) {
+      this.finaleFocusX = fallenStatue.x;
+      const ctx = this.buildCombatContext();
+      spawnParticles(ctx, fallenStatue.x, 0.48, 70, 22, 'smoke', '#c4beb2', 180, 7.5, 0.9);
+      spawnParticles(ctx, fallenStatue.x, 0.48, 50, 14, 'spark', '#ffe28a', 170, 4.5, 0.7);
+    }
+
     const cfg = this.config;
     const diffBonus = cfg.difficulty === 'insane' ? 1.5 : cfg.difficulty === 'hard' ? 1.25 : 1.0;
 
@@ -1770,6 +2147,7 @@ export class GameEngine {
       } else if (cfg.mode === 'tournament') {
         gemsEarned = Math.round(90 * diffBonus);
         starsEarned = 2;
+        upgradePointsEarned = 3;
       } else if (cfg.mode === 'weekly' && cfg.weeklyMission) {
         gemsEarned = Math.round(cfg.weeklyMission.rewardGems * diffBonus);
         starsEarned = cfg.weeklyMission.rewardStars;
@@ -1803,10 +2181,18 @@ export class GameEngine {
       remainingBarricadeHp: playerBar ? Math.round(playerBar.hp) : 0,
       stageId: cfg.stage?.id,
       weeklyId: cfg.weeklyMission?.id,
+      stageTitle: cfg.stage
+        ? cfg.stage.name.en
+        : cfg.tournamentOpponent
+        ? cfg.tournamentOpponent.name
+        : cfg.weeklyMission
+        ? cfg.weeklyMission.name.en
+        : undefined,
+      endlessNight: cfg.endlessNight,
     };
 
     if (this.onBattleEnd) {
-      window.setTimeout(() => this.onBattleEnd?.(result), 1100);
+      window.setTimeout(() => this.onBattleEnd?.(result), 1450);
     }
   }
 }

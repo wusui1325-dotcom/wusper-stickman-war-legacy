@@ -208,7 +208,8 @@ const ARMORY_GROUPS: Array<{
 export function renderArmoryHTML(
   save: GlobalSaveData,
   target: 'campaign' | 'endless' | 'tournament',
-  selectedKey: keyof ArmoryUpgrades = 'minerPickaxe'
+  selectedKey: keyof ArmoryUpgrades = 'minerPickaxe',
+  lastUpgradedKey: keyof ArmoryUpgrades | null = null
 ): string {
   const lang = save.language;
   const holder =
@@ -234,10 +235,13 @@ export function renderArmoryHTML(
   const selLocked = selGroup.unit !== 'statue' && !unlocked.includes(selGroup.unit);
   const selLv = holder.upgrades[selTrack.key];
   const selCanBuy = !selLocked && selLv < 3 && holder.upgradePoints > 0;
+  const selCanMax = !selLocked && selLv < 2 && holder.upgradePoints >= 2;
+  const selCanUndo = !selLocked && selLv > 0;
 
   const renderHotspot = (tr: ArmoryTrack, isLocked: boolean) => {
     const lv = holder.upgrades[tr.key];
     const isSel = tr.key === selTrack.key;
+    const isFlash = tr.key === lastUpgradedKey;
     const canUp = !isLocked && lv < 3 && holder.upgradePoints > 0;
     const pips = [0, 1, 2]
       .map((i) => `<span class="arm-box-pip ${i < lv ? 'on' : ''}"></span>`)
@@ -245,10 +249,11 @@ export function renderArmoryHTML(
     return `
       <button
         type="button"
-        class="swl-arm-hotspot ${isSel ? 'selected' : ''} ${lv >= 3 ? 'maxed' : ''} ${isLocked ? 'locked' : ''}"
+        class="swl-arm-hotspot ${isSel ? 'selected' : ''} ${lv >= 3 ? 'maxed' : ''} ${isLocked ? 'locked' : ''} ${isFlash ? 'just-upgraded' : ''}"
         style="left:${tr.boxLeft}%; top:${tr.boxTop}%;"
         data-select-upgrade="${tr.key}"
-        title="${t(tr.label, lang)} (Lv ${lv}/3)"
+        data-upgrade-target="${target}"
+        title="${t(tr.label, lang)} (Lv ${lv}/3)${isSel && canUp ? (lang === 'zh-TW' ? ' — 再次點擊直接升級' : ' — Tap again to upgrade') : ''}"
       >
         ${canUp ? `<img src="${ASSETS.ui.upgradePoint}" class="arm-up-badge" alt="+" />` : ''}
         <span class="arm-box-tag">${t(tr.shortTag, lang)}</span>
@@ -270,10 +275,11 @@ export function renderArmoryHTML(
         1,
         ...grp.tracks.map((tr) => holder.upgrades[tr.key])
       );
+      const hasFlash = grp.tracks.some((tr) => tr.key === lastUpgradedKey);
       const hotspots = grp.tracks.map((tr) => renderHotspot(tr, isLocked)).join('');
       const isGiant = unitType === 'giant';
       return `
-        <div class="swl-arm-pedestal ${isLocked ? 'is-locked' : ''} ${selGroup.unit === grp.unit ? 'is-active-unit' : ''}">
+        <div class="swl-arm-pedestal ${isLocked ? 'is-locked' : ''} ${selGroup.unit === grp.unit ? 'is-active-unit' : ''} ${hasFlash ? 'pedestal-pop' : ''}">
           <div class="swl-arm-unit-stage">
             <canvas
               class="skin-preview-canvas swl-arm-unit-canvas ${isGiant ? 'is-giant' : ''}"
@@ -327,7 +333,7 @@ export function renderArmoryHTML(
             </button>
           </div>
 
-          <div class="swl-armory-detail-plank">
+          <div class="swl-armory-detail-plank ${lastUpgradedKey === selTrack.key ? 'plank-flash' : ''}">
             <div class="arm-detail-top">
               <div>
                 <div class="arm-detail-unit">${t(selGroup.title, lang)}</div>
@@ -338,20 +344,32 @@ export function renderArmoryHTML(
             <p class="arm-detail-desc">${t(selTrack.desc, lang)}</p>
             <div class="arm-detail-foot">
               <div class="upgrade-pips">${detailPips}</div>
-              <button
-                class="${selLocked ? 'swl-btn-wood' : selLv >= 3 ? 'swl-btn-wood' : 'swl-btn-green'}"
-                data-upgrade-key="${selTrack.key}"
-                data-upgrade-target="${target}"
-                ${selCanBuy ? '' : 'disabled'}
-              >
+              <div class="arm-detail-btns">
                 ${
-                  selLocked
-                    ? `🔒 ${t(UI_TEXT.locked, lang)}`
-                    : selLv >= 3
-                    ? `✓ ${t(UI_TEXT.maxed, lang)}`
-                    : `<img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" /> ${lang === 'zh-TW' ? '升級 (1點)' : 'UPGRADE'}`
+                  selCanUndo
+                    ? `<button class="swl-btn-sm swl-btn-wood" data-downgrade-key="${selTrack.key}" data-upgrade-target="${target}" title="${lang === 'zh-TW' ? '退回 1 點' : 'Refund 1 point'}">-1</button>`
+                    : ''
                 }
-              </button>
+                ${
+                  selCanMax
+                    ? `<button class="swl-btn-sm swl-btn-gold" data-max-upgrade-key="${selTrack.key}" data-upgrade-target="${target}">MAX</button>`
+                    : ''
+                }
+                <button
+                  class="${selLocked ? 'swl-btn-wood' : selLv >= 3 ? 'swl-btn-wood' : 'swl-btn-green'}"
+                  data-upgrade-key="${selTrack.key}"
+                  data-upgrade-target="${target}"
+                  ${selCanBuy ? '' : 'disabled'}
+                >
+                  ${
+                    selLocked
+                      ? `🔒 ${t(UI_TEXT.locked, lang)}`
+                      : selLv >= 3
+                      ? `✓ ${t(UI_TEXT.maxed, lang)}`
+                      : `<img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" /> ${lang === 'zh-TW' ? '升級 (+1)' : 'UPGRADE'}`
+                  }
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -882,7 +900,11 @@ export function renderTournamentHTML(
                   <div style="font-size:13px; color:#f0deb8;">"${opp.quotes.intro}" — ${t(mtInfo.desc, lang)}</div>
                 </div>
               </div>
-              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                <button class="swl-btn-gold ${ts.upgradePoints > 0 ? 'swl-pulse-cta' : ''}" id="btn-open-tournament-armory" type="button">
+                  <img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" />
+                  ${lang === 'zh-TW' ? '軍械庫加點' : 'UPGRADES'} ${ts.upgradePoints > 0 ? `(+${ts.upgradePoints})` : ''}
+                </button>
                 <button class="swl-btn-blue" id="btn-play-tournament-match">⚔️ ${lang === 'zh-TW' ? '開始下一輪' : 'PLAY NEXT ROUND'}</button>
                 <button class="swl-btn-sm swl-btn-wood" id="btn-forfeit-tournament">${t(UI_TEXT.surrender, lang)}</button>
               </div>
@@ -892,7 +914,6 @@ export function renderTournamentHTML(
       <div class="coi-slate-board">
         <div class="bracket-grid">${colsHtml}</div>
       </div>
-      <div style="margin-top:16px;">${renderArmoryHTML(save, 'tournament', selectedArmoryKey)}</div>
     </div>
   `;
 }
@@ -1105,7 +1126,7 @@ export function renderChestRewardModalHTML(
 ): string {
   const sp = SPELLS[reward.spell];
   const skinHtml = reward.unlockedSkin
-    ? `<div style="margin-top:12px; padding:12px; background:rgba(255,220,82,0.18); border:2px solid #ffe148; border-radius:10px; display:flex; align-items:center; justify-content:center; gap:14px;">
+    ? `<div class="swl-chest-card-pop" style="animation-delay:0.52s; margin-top:12px; padding:12px; background:rgba(255,220,82,0.18); border:2px solid #ffe148; border-radius:10px; display:flex; align-items:center; justify-content:center; gap:14px;">
          <img src="${ASSETS.skins[reward.unlockedSkin.skin]}" style="height:82px; border-radius:6px; border:2px solid #ffe148;" />
          <div style="text-align:left;">
            <div style="font-size:12px; color:#ffe552; font-weight:900; letter-spacing:1px;">✨ ${lang === 'zh-TW' ? '獲得限定皮膚！' : 'NEW SKIN UNLOCKED!'}</div>
@@ -1118,21 +1139,24 @@ export function renderChestRewardModalHTML(
 
   return `
     <div class="modal-backdrop" id="chest-reward-backdrop">
-      <div class="swl-wood-modal" style="max-width:460px; text-align:center;">
-        <img src="${ASSETS.ui.chestIcon}" style="width:74px; height:74px; margin-bottom:6px; filter:drop-shadow(0 0 18px rgba(255,224,70,0.85));" />
-        <h2 style="font-family:var(--font-display); color:#ffe552; font-size:28px; margin-bottom:14px; text-shadow:0 2px 3px #000;">
+      <div class="swl-wood-modal swl-chest-reward-modal" style="max-width:460px; text-align:center;">
+        <div class="swl-chest-burst-stage">
+          <div class="swl-chest-sunburst"></div>
+          <img src="${ASSETS.ui.chestIcon}" class="swl-chest-pop-icon" />
+        </div>
+        <h2 class="swl-chest-card-pop" style="animation-delay:0.12s; font-family:var(--font-display); color:#ffe552; font-size:28px; margin-bottom:14px; text-shadow:0 2px 3px #000;">
           ${lang === 'zh-TW' ? '戰利品寶箱開啟！' : 'CHEST REWARD!'}
         </h2>
         <div style="display:flex; justify-content:center; gap:12px; flex-wrap:wrap; margin-bottom:8px;">
-          <div class="swl-pill-gold" style="font-size:18px; padding:8px 16px;">
+          <div class="swl-pill-gold swl-chest-card-pop" style="animation-delay:0.24s; font-size:18px; padding:8px 16px;">
             <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" style="width:22px; height:22px;" /> +${reward.gems}
           </div>
-          <div class="swl-pill-gold" style="font-size:16px; padding:8px 16px;">
+          <div class="swl-pill-gold swl-chest-card-pop" style="animation-delay:0.38s; font-size:16px; padding:8px 16px;">
             <img src="${ASSETS.spells[reward.spell]}" style="width:24px; height:24px; border-radius:50%;" /> ${t(sp.name, lang)} ×${reward.spellCount}
           </div>
         </div>
         ${skinHtml}
-        <button class="swl-btn-green" id="btn-close-chest-reward" style="width:100%; margin-top:18px;">
+        <button class="swl-btn-green swl-chest-card-pop" id="btn-close-chest-reward" style="animation-delay:0.62s; width:100%; margin-top:18px;">
           ✓ ${t(UI_TEXT.claim, lang)}
         </button>
       </div>
