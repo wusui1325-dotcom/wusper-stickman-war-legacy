@@ -142,6 +142,7 @@ export class GameEngine {
     isAimingBow: false,
   };
   public bowCharge = 0;
+  public arrowCamFollow = false;
   private pendingBowShot = false;
   private ucHealTimer = 5.0;
 
@@ -1121,7 +1122,7 @@ export class GameEngine {
         controlled.type === 'golden_archidon' ||
         controlled.type === 'elite_archidon';
       const trackedArrow =
-        isArch && this.manualInput.block
+        isArch && (this.manualInput.block || this.arrowCamFollow)
           ? this.projectiles.find((p) => p.active && p.team === 'player' && p.userControlled)
           : null;
       if (trackedArrow) {

@@ -1061,7 +1061,7 @@ export function renderSettingsModalHTML(save: GlobalSaveData): string {
           <div style="border-top:1px solid rgba(245,206,107,0.3); padding-top:10px; font-size:12.5px; color:#eedcb5; line-height:1.55;">
             <strong style="color:#ffe552;">🎮 ${t(UI_TEXT.controlsGuide, lang)}:</strong><br/>
             • <strong>${lang === 'zh-TW' ? '觸控／行動端' : 'Mobile Touch'}</strong>: ${lang === 'zh-TW' ? '滑動畫面平移視角；點擊友軍顯示左下虛擬搖桿與右下攻擊／格擋／技能鈕（弓箭手可長按拖曳瞄準！）' : 'Swipe to pan; tap friendly unit for left joystick & right attack/block/skill buttons (drag Archidon attack to aim!)'}<br/>
-            • <strong>${lang === 'zh-TW' ? '鍵盤 (PC)' : 'Keyboard (PC)'}</strong>: <strong>1–6</strong> ${lang === 'zh-TW' ? '訓練' : 'Train'} · <strong>Q/W/E</strong> ${lang === 'zh-TW' ? '軍隊指令' : 'Commands'} · <strong>Tab/點擊</strong> ${lang === 'zh-TW' ? '手動操控' : 'Control'} · <strong>WASD</strong> ${lang === 'zh-TW' ? '移動' : 'Move'} · <strong>Space/Shift/F/G</strong> ${lang === 'zh-TW' ? '攻擊／格擋／技能／頭錘' : 'Atk/Blk/Skill/Bash'}
+            • <strong>${lang === 'zh-TW' ? '鍵盤 (PC)' : 'Keyboard (PC)'}</strong>: <strong>1–6</strong> ${lang === 'zh-TW' ? '訓練' : 'Train'} · <strong>Q/W/E</strong> ${lang === 'zh-TW' ? '軍隊指令' : 'Commands'} · <strong>${lang === 'zh-TW' ? 'Tab/點擊' : 'Tab/Click'}</strong> ${lang === 'zh-TW' ? '手動操控' : 'Control'} · <strong>WASD</strong> ${lang === 'zh-TW' ? '移動' : 'Move'} · <strong>Space/Shift/F/G</strong> ${lang === 'zh-TW' ? '攻擊／格擋／技能／頭錘' : 'Atk/Blk/Skill/Bash'}
           </div>
         </div>
         <button class="swl-btn-green" id="btn-close-settings" style="width:100%;">${t(UI_TEXT.continue, lang)}</button>

@@ -548,7 +548,7 @@ export class BattleHUDController {
           }
           ${
             isArchidon
-              ? `<button class="swl-act-circle swl-act-sm" id="uc-track" title="${lang === 'zh-TW' ? '按住追蹤箭矢視角' : 'Hold to Follow Arrow Camera'} (Shift)">
+              ? `<button class="swl-act-circle swl-act-sm ${engine.arrowCamFollow ? 'active' : ''}" id="uc-track" aria-pressed="${engine.arrowCamFollow}" title="${lang === 'zh-TW' ? '切換追蹤箭矢視角' : 'Toggle Follow Arrow Camera'} (Shift)">
                    <svg viewBox="0 0 44 44" width="28" height="28">
                      <circle cx="22" cy="22" r="13" fill="none" stroke="#111" stroke-width="3"/>
                      <circle cx="22" cy="22" r="4" fill="#111"/>
@@ -721,22 +721,33 @@ export class BattleHUDController {
       atkBtn.addEventListener('pointercancel', releaseAtk);
     }
 
-    // ---- BLOCK / SHIELD HOLD OR ARCHIDON ARROW-FOLLOW CAMERA HOLD ----
-    const holdBtn = document.getElementById('uc-blk') || document.getElementById('uc-track');
-    if (holdBtn) {
-      holdBtn.addEventListener('pointerdown', (e) => {
+    // ---- BLOCK / SHIELD HOLD ----
+    const blkBtn = document.getElementById('uc-blk');
+    if (blkBtn) {
+      blkBtn.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         e.preventDefault();
-        holdBtn.setPointerCapture?.(e.pointerId);
+        blkBtn.setPointerCapture?.(e.pointerId);
         engine.manualInput.block = true;
-        holdBtn.classList.add('pressed');
+        blkBtn.classList.add('pressed');
       });
-      const upHold = () => {
+      const upBlock = () => {
         engine.manualInput.block = false;
-        holdBtn.classList.remove('pressed');
+        blkBtn.classList.remove('pressed');
       };
-      holdBtn.addEventListener('pointerup', upHold);
-      holdBtn.addEventListener('pointercancel', upHold);
+      blkBtn.addEventListener('pointerup', upBlock);
+      blkBtn.addEventListener('pointercancel', upBlock);
+    }
+
+    // ---- ARCHIDON ARROW-FOLLOW CAMERA TOGGLE ----
+    const trackBtn = document.getElementById('uc-track');
+    if (trackBtn) {
+      trackBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        engine.arrowCamFollow = !engine.arrowCamFollow;
+        trackBtn.classList.toggle('active', engine.arrowCamFollow);
+        trackBtn.setAttribute('aria-pressed', String(engine.arrowCamFollow));
+      });
     }
 
     document.getElementById('uc-spc')?.addEventListener('pointerdown', (e) => {
