@@ -10,12 +10,13 @@ import {
   StatueModelId,
   StatueTextureId,
 } from './types/game';
+import { ASSETS, preloadCoreAssets } from './assets/AssetLoader';
 import { saveManager } from './state/SaveManager';
 import { soundEngine } from './audio/SoundEngine';
 import { t, UI_TEXT } from './data/i18n';
 import { getStageById } from './data/stages';
 import { ORDER_UNIT_LIST, UNIT_STATS } from './data/units';
-import { SKINS, STATUE_TEXTURES } from './data/skins';
+import { STATUE_TEXTURES } from './data/skins';
 import { SPELLS } from './data/spells';
 import { getContestantById } from './data/tournament';
 import { WEEKLY_MISSIONS } from './data/missions';
@@ -64,7 +65,7 @@ class StickWarApp {
   private hud: BattleHUDController;
 
   private screen: ScreenId = 'title';
-  private prevMetaScreen: ScreenId = 'modes';
+  private prevMetaScreen: ScreenId = 'title';
   private engine: GameEngine | null = null;
   private lastBattleConfig: BattleConfig | null = null;
 
@@ -75,7 +76,8 @@ class StickWarApp {
   private showSettings = false;
   private showPause = false;
   private skinsTab: 'units' | 'statues' = 'units';
-  private selectedSkinUnit: OrderUnitType = 'swordwrath';
+  private selectedSkinUnit: OrderUnitType = 'spearton';
+  private shopTab: 'spells' | 'chests' = 'spells';
   private armoryTarget: 'campaign' | 'endless' | 'tournament' = 'campaign';
   private toastMessage: string | null = null;
   private chestRewardModal: {
@@ -87,6 +89,7 @@ class StickWarApp {
 
   // Input & camera drag state
   private isDraggingCanvas = false;
+  private dragPointerId: number | null = null;
   private dragStartX = 0;
   private dragCamStart = 0;
   private pointerDownTime = 0;
@@ -99,6 +102,7 @@ class StickWarApp {
     this.uiRoot = document.getElementById('ui-root') as HTMLElement;
     this.hud = new BattleHUDController(this.uiRoot);
 
+    preloadCoreAssets();
     soundEngine.setVolumes(saveManager.data.musicVolume, saveManager.data.sfxVolume);
     this.bindGlobalEvents();
     this.resizeCanvas();
@@ -117,6 +121,9 @@ class StickWarApp {
 
   private bindGlobalEvents(): void {
     window.addEventListener('resize', () => this.resizeCanvas());
+    window.addEventListener('orientationchange', () => {
+      window.setTimeout(() => this.resizeCanvas(), 120);
+    });
 
     const unlockOnce = () => {
       soundEngine.unlock();
@@ -127,67 +134,68 @@ class StickWarApp {
     window.addEventListener('pointerdown', unlockOnce);
     window.addEventListener('keydown', unlockOnce);
 
-    // Keyboard controls for Battle (capture phase ensures Tab/Space never trapped on HUD buttons!)
-    window.addEventListener('keydown', (e) => {
-      if (this.screen !== 'battle' || !this.engine) return;
-      const eng = this.engine;
+    // Keyboard controls (Desktop)
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (this.screen !== 'battle' || !this.engine) return;
+        const eng = this.engine;
 
-      if (eng.finalBossQTE.active && (e.code === 'Space' || e.code === 'Enter')) {
-        e.preventDefault();
-        eng.tapFinalBossQTE();
-        return;
-      }
-
-      if (e.code === 'Escape') {
-        if (eng.controlledUnitId !== null) {
-          eng.selectUnitForControl(null);
-        } else {
-          this.togglePause();
+        if (eng.finalBossQTE.active && (e.code === 'Space' || e.code === 'Enter')) {
+          e.preventDefault();
+          eng.tapFinalBossQTE();
+          return;
         }
-        return;
-      }
 
-      if (eng.paused) return;
-
-      // Unit Training hotkeys 1..6
-      if (e.key >= '1' && e.key <= '6') {
-        const idx = Number(e.key) - 1;
-        const unitType = ORDER_UNIT_LIST[idx];
-        if (
-          unitType &&
-          (eng.config.playerUnlockedUnits.includes(unitType) ||
-            (unitType === 'swordwrath' && eng.config.useClubmen))
-        ) {
-          eng.queueUnit('player', unitType);
+        if (e.code === 'Escape') {
+          if (eng.controlledUnitId !== null) {
+            eng.selectUnitForControl(null);
+          } else {
+            this.togglePause();
+          }
+          return;
         }
-        return;
-      }
 
-      // Army Commands Q/W/E
-      if (e.code === 'KeyQ') eng.setCommand('player', 'garrison');
-      if (e.code === 'KeyW' && !eng.getControlledUnit()) eng.setCommand('player', 'defend');
-      if (e.code === 'KeyE') eng.setCommand('player', 'attack');
-      if (e.code === 'Tab') {
-        e.preventDefault();
-        e.stopPropagation();
-        (document.activeElement as HTMLElement | null)?.blur?.();
-        eng.cycleControlledUnit();
-        return;
-      }
+        if (eng.paused) return;
 
-      // Manual unit controls or camera pan
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') eng.manualInput.left = true;
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') eng.manualInput.right = true;
-      if (e.code === 'KeyW' || e.code === 'ArrowUp') eng.manualInput.up = true;
-      if (e.code === 'KeyS' || e.code === 'ArrowDown') eng.manualInput.down = true;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        eng.manualInput.attack = true;
-      }
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') eng.manualInput.block = true;
-      if (e.code === 'KeyF' || e.code === 'KeyR') eng.manualInput.special = true;
-      if (e.code === 'KeyG') eng.manualInput.headbutt = true;
-    }, true);
+        if (e.key >= '1' && e.key <= '6') {
+          const idx = Number(e.key) - 1;
+          const unitType = ORDER_UNIT_LIST[idx];
+          if (
+            unitType &&
+            (eng.config.playerUnlockedUnits.includes(unitType) ||
+              (unitType === 'swordwrath' && eng.config.useClubmen))
+          ) {
+            eng.queueUnit('player', unitType);
+          }
+          return;
+        }
+
+        if (e.code === 'KeyQ') eng.setCommand('player', 'garrison');
+        if (e.code === 'KeyW' && !eng.getControlledUnit()) eng.setCommand('player', 'defend');
+        if (e.code === 'KeyE') eng.setCommand('player', 'attack');
+        if (e.code === 'Tab') {
+          e.preventDefault();
+          e.stopPropagation();
+          (document.activeElement as HTMLElement | null)?.blur?.();
+          eng.cycleControlledUnit();
+          return;
+        }
+
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') eng.manualInput.left = true;
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') eng.manualInput.right = true;
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') eng.manualInput.up = true;
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') eng.manualInput.down = true;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          eng.manualInput.attack = true;
+        }
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') eng.manualInput.block = true;
+        if (e.code === 'KeyF' || e.code === 'KeyR') eng.manualInput.special = true;
+        if (e.code === 'KeyG') eng.manualInput.headbutt = true;
+      },
+      true
+    );
 
     window.addEventListener('keyup', (e) => {
       if (!this.engine) return;
@@ -200,7 +208,7 @@ class StickWarApp {
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') inp.block = false;
     });
 
-    // Canvas Mouse/Touch: Click to select unit for User Control, Drag to pan camera, Aim bow!
+    // Canvas Multi-Touch / Mouse: Swipe to pan camera, Tap unit for User Control, Aim Archidon bow!
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.screen !== 'battle' || !this.engine || this.engine.paused) return;
       const eng = this.engine;
@@ -213,7 +221,6 @@ class StickWarApp {
       eng.manualInput.aimWorldX = worldX;
       eng.manualInput.aimWorldY = e.clientY;
 
-      // If controlling an Archidon, holding mouse aims and charges bow!
       if (
         controlled &&
         (controlled.type === 'archidon' ||
@@ -221,7 +228,6 @@ class StickWarApp {
           controlled.type === 'elite_archidon') &&
         e.button === 0
       ) {
-        // Still allow clicking a different friendly unit to switch control
         const clickedUnit = this.hitTestFriendlyUnit(e.clientX, e.clientY);
         if (clickedUnit && clickedUnit.id !== controlled.id) {
           eng.selectUnitForControl(clickedUnit.id);
@@ -232,6 +238,7 @@ class StickWarApp {
       }
 
       this.isDraggingCanvas = true;
+      this.dragPointerId = e.pointerId;
       this.dragStartX = e.clientX;
       this.dragCamStart = eng.targetCameraX;
       this.pointerDownTime = performance.now();
@@ -240,10 +247,11 @@ class StickWarApp {
     window.addEventListener('pointermove', (e) => {
       if (this.screen !== 'battle' || !this.engine) return;
       const eng = this.engine;
-      eng.manualInput.aimWorldX = e.clientX + eng.cameraX;
-      eng.manualInput.aimWorldY = e.clientY;
-
-      if (this.isDraggingCanvas) {
+      if (eng.manualInput.isAimingBow) {
+        eng.manualInput.aimWorldX = e.clientX + eng.cameraX;
+        eng.manualInput.aimWorldY = e.clientY;
+      }
+      if (this.isDraggingCanvas && e.pointerId === this.dragPointerId) {
         const dx = e.clientX - this.dragStartX;
         if (Math.abs(dx) > 6) {
           eng.manualCameraControl = true;
@@ -255,23 +263,23 @@ class StickWarApp {
       }
     });
 
-    window.addEventListener('pointerup', (e) => {
+    const endDrag = (e: PointerEvent) => {
       if (this.screen !== 'battle' || !this.engine) return;
       const eng = this.engine;
-      if (eng.manualInput.isAimingBow) {
+      if (eng.manualInput.isAimingBow && e.target === this.canvas) {
         eng.manualInput.isAimingBow = false;
         return;
       }
-      if (this.isDraggingCanvas) {
+      if (this.isDraggingCanvas && e.pointerId === this.dragPointerId) {
         const moved = Math.abs(e.clientX - this.dragStartX);
         const dt = performance.now() - this.pointerDownTime;
         this.isDraggingCanvas = false;
-        if (moved < 10 && dt < 320) {
+        this.dragPointerId = null;
+        if (moved < 14 && dt < 360) {
           const hit = this.hitTestFriendlyUnit(e.clientX, e.clientY);
           if (hit) {
             eng.selectUnitForControl(hit.id);
           } else if (eng.getControlledUnit()) {
-            // Quick click attacks when controlling melee unit!
             eng.manualInput.attack = true;
             window.setTimeout(() => {
               if (this.engine) this.engine.manualInput.attack = false;
@@ -279,24 +287,27 @@ class StickWarApp {
           }
         }
       }
-    });
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
   }
 
   private hitTestFriendlyUnit(clientX: number, clientY: number) {
     if (!this.engine) return null;
     const h = window.innerHeight;
-    const groundStartY = h * 0.65;
-    const groundBandH = h * 0.25;
+    // Match Renderer.ts groundStartY & groundBandH exactly!
+    const groundStartY = h * 0.56;
+    const groundBandH = h * 0.34;
     const worldX = clientX + this.engine.cameraX;
 
     let best = null;
-    let bestDist = 48;
+    let bestDist = 66; // Generous mobile-friendly touch radius!
     for (const u of this.engine.units) {
       if (u.team !== 'player' || u.state === 'dead' || u.state === 'garrisoned') continue;
       if (!UNIT_STATS[u.type].canUserControl) continue;
-      const uy = groundStartY + u.y * groundBandH - 28 * u.sizeScale;
+      const uy = groundStartY + u.y * groundBandH - 32 * u.sizeScale;
       const d = Math.hypot(u.x - worldX, uy - clientY);
-      if (d < bestDist * Math.max(1, u.sizeScale * 0.75)) {
+      if (d < bestDist * Math.max(1, u.sizeScale * 0.78)) {
         bestDist = d;
         best = u;
       }
@@ -313,7 +324,6 @@ class StickWarApp {
     const h = window.innerHeight;
 
     if (this.screen === 'battle' && this.engine) {
-      // Camera arrow/A-D pan when NOT controlling a unit
       if (!this.engine.paused && !this.engine.getControlledUnit()) {
         const panSpeed = 720;
         if (this.engine.manualInput.left) {
@@ -330,7 +340,8 @@ class StickWarApp {
       this.renderer.render(this.ctx, this.engine, w, h);
       this.hud.sync(this.engine, saveManager.data);
     } else {
-      renderTitleBackground(this.ctx, w, h, this.animTime);
+      const bgMode = this.screen === 'title' ? 'title' : this.screen === 'skins' ? 'skins' : 'menu';
+      renderTitleBackground(this.ctx, w, h, this.animTime, bgMode);
     }
 
     requestAnimationFrame((t2) => this.loop(t2));
@@ -344,7 +355,7 @@ class StickWarApp {
         this.toastMessage = null;
         if (this.screen !== 'battle') this.renderUI();
       }
-    }, 2800);
+    }, 2600);
   }
 
   private togglePause(): void {
@@ -443,22 +454,55 @@ class StickWarApp {
     }
   }
 
-  private renderTopBar(titleText: string, backTo: ScreenId, extraRight = ''): string {
+  // 1:1 Official Hanging Wooden Top Nav Bar (matching skin_menu.png, ss_2.png, shop_swl.jpg!)
+  private renderWoodenTopBar(
+    backTo: ScreenId,
+    centerHtml: string,
+    extraRight = ''
+  ): string {
     const save = saveManager.data;
-    const lang = save.language;
     return `
-      <div class="top-nav-bar">
-        <div style="display:flex; align-items:center; gap:12px;">
-          <button class="sw-btn sw-btn-sm" data-nav="${backTo}">◀ ${t(UI_TEXT.back, lang)}</button>
-          <span class="nav-title">${titleText}</span>
-        </div>
-        <div class="resource-pills">
+      <div class="swl-meta-topbar">
+        <button class="swl-hanging-back" data-nav="${backTo}" title="Back">
+          <span class="swl-back-inner">◀</span>
+        </button>
+
+        <div class="swl-topbar-center">${centerHtml}</div>
+
+        <div class="swl-topbar-right">
           ${extraRight}
-          <span class="res-pill gems">💎 ${save.gems}</span>
-          <span class="res-pill stars">⭐ ${save.stars}/5</span>
-          ${save.chestsAvailable > 0 ? `<span class="res-pill stars">🎁 ${save.chestsAvailable}</span>` : ''}
-          <button class="sw-btn sw-btn-sm" id="btn-open-settings">⚙️</button>
+          <div class="swl-currency-stack">
+            <div class="swl-cur-pill gem-pill">
+              <img src="${ASSETS.ui.gemIcon}" alt="Gems" class="swl-cur-ico" />
+              <span>${save.gems}</span>
+            </div>
+            <div class="swl-cur-pill chest-pill" data-open-chests="1" style="cursor:pointer;">
+              <img src="${ASSETS.ui.chestIcon}" alt="Chests" class="swl-cur-ico" />
+              <span>${save.chestsAvailable}</span>
+            </div>
+          </div>
+          <button class="swl-icon-sq-btn" id="btn-open-settings" title="Settings">⚙️</button>
         </div>
+      </div>
+    `;
+  }
+
+  private renderShopSkinsTabs(): string {
+    const lang = saveManager.data.language;
+    const isSpells = this.screen === 'shop' && this.shopTab === 'spells';
+    const isSkins = this.screen === 'skins';
+    const isChests = this.screen === 'shop' && this.shopTab === 'chests';
+    return `
+      <div class="swl-wood-tabs-rack">
+        <button class="swl-tab-pill tab-orange ${isSpells ? 'active' : ''}" data-open-shop-tab="spells">
+          ${lang === 'zh-TW' ? '法術' : 'SPELLS'}
+        </button>
+        <button class="swl-tab-pill tab-gold ${isSkins ? 'active' : ''}" data-nav="skins">
+          ${lang === 'zh-TW' ? '皮膚' : 'SKINS'}
+        </button>
+        <button class="swl-tab-pill tab-green ${isChests ? 'active' : ''}" data-open-shop-tab="chests">
+          ${lang === 'zh-TW' ? '寶箱' : 'CHESTS'}
+        </button>
       </div>
     `;
   }
@@ -468,39 +512,45 @@ class StickWarApp {
     const lang = save.language;
     let html = '';
 
+    // ---- 1:1 OFFICIAL TITLE SCREEN (exact match to screen_1.png!) ----
     if (this.screen === 'title') {
       const canDaily = saveManager.canClaimDailyReward();
       html = `
-        <div class="title-overlay">
-          <div class="title-top-row">
-            <div class="resource-pills">
-              <span class="res-pill gems">💎 ${save.gems}</span>
-              <span class="res-pill stars">🎁 ${save.chestsAvailable}</span>
-            </div>
-            <div style="display:flex; gap:8px;">
-              <button class="sw-btn sw-btn-sm" data-set-lang="${lang === 'zh-TW' ? 'en' : 'zh-TW'}">
-                🌐 ${lang === 'zh-TW' ? 'EN' : '繁中'}
+        <div class="swl-title-screen">
+          <div class="swl-title-right-col">
+            <img src="${ASSETS.ui.swlLogo}" alt="Stick War: Legacy" class="swl-official-logo" />
+            <div class="swl-title-sub-tag">${lang === 'zh-TW' ? '火柴人戰爭：遺產' : 'THE ORDER EMPIRE'}</div>
+
+            <div class="swl-title-cta-stack">
+              <button class="swl-big-candy-btn btn-candy-red" id="btn-title-play">
+                ${lang === 'zh-TW' ? '開始遊戲' : 'PLAY'}
               </button>
-              <button class="sw-btn sw-btn-sm" id="btn-open-settings">⚙️ ${t(UI_TEXT.settings, lang)}</button>
+              <button class="swl-big-candy-btn btn-candy-blue" data-nav="skins">
+                ${lang === 'zh-TW' ? '皮膚裝備' : 'SKINS'}
+              </button>
             </div>
           </div>
 
-          <div class="title-hero">
-            <div class="title-crest">INAMORTA · ORDER EMPIRE</div>
-            <h1 class="title-logo">${t(UI_TEXT.gameTitle, lang)}</h1>
-            <div class="title-sub">${t(UI_TEXT.gameSubtitle, lang)}</div>
-            <button class="sw-btn sw-btn-crimson title-play-btn" id="btn-title-play">
-              ⚔️ ${t(UI_TEXT.play, lang)}
+          <!-- Official Circular Golden Bottom-Right Icon Bar (exact screen_1.png!) -->
+          <div class="swl-title-icon-dock">
+            <button class="swl-circle-gold-ico ${canDaily ? 'has-dot' : ''}" data-nav="achievements" title="${t(UI_TEXT.achievements, lang)}">
+              <span>🏆</span>
             </button>
-          </div>
-
-          <div class="title-bottom-dock">
-            <button class="sw-btn" data-nav="skins">🎨 ${t(UI_TEXT.skins, lang)}</button>
-            <button class="sw-btn" data-nav="shop">⚡ ${t(UI_TEXT.shop, lang)}</button>
-            <button class="sw-btn" data-nav="achievements" style="${canDaily ? 'border-color:#ffe066;' : ''}">
-              🏆 ${t(UI_TEXT.achievements, lang)} ${canDaily ? `<span style="background:#ef4444;color:#fff;font-size:10px;padding:1px 6px;border-radius:10px;">NEW</span>` : ''}
+            <button class="swl-circle-gold-ico" id="btn-replay-story" title="${lang === 'zh-TW' ? '世界觀序章' : 'Story Lore'}">
+              <span>📖</span>
             </button>
-            <button class="sw-btn" id="btn-replay-story">📜 ${lang === 'zh-TW' ? '世界觀序章' : 'STORY'}</button>
+            <button class="swl-circle-gold-ico" data-set-lang="${lang === 'zh-TW' ? 'en' : 'zh-TW'}" title="${t(UI_TEXT.language, lang)}">
+              <span style="font-size:16px; font-weight:900;">${lang === 'zh-TW' ? 'Aa' : '繁'}</span>
+            </button>
+            <button class="swl-circle-gold-ico" data-open-shop-tab="spells" title="${t(UI_TEXT.shop, lang)}">
+              <span>🛒</span>
+            </button>
+            <button class="swl-circle-gold-ico ${save.chestsAvailable > 0 ? 'has-dot' : ''}" data-open-shop-tab="chests" title="${t(UI_TEXT.chests, lang)}">
+              <img src="${ASSETS.ui.chestIcon}" style="width:28px; height:28px;" />
+            </button>
+            <button class="swl-circle-gold-ico" id="btn-open-settings" title="${t(UI_TEXT.settings, lang)}">
+              <span>⚙️</span>
+            </button>
           </div>
         </div>
       `;
@@ -508,56 +558,45 @@ class StickWarApp {
       const lines = UI_TEXT.storyIntroLines;
       const line = lines[Math.min(this.storyStep, lines.length - 1)];
       html = `
-        <div class="modal-backdrop" style="background:rgba(10,6,3,0.82);">
-          <div class="parchment-panel scroll-modal">
-            <h2>📜 ${t(UI_TEXT.gameTitle, lang)}</h2>
-            <p style="font-size:20px; min-height:110px;">${t(line, lang)}</p>
-            <div style="display:flex; justify-content:space-between; align-items:center;">
-              <button class="sw-btn" id="btn-story-skip">${t(UI_TEXT.storySkip, lang)}</button>
-              <span style="font-weight:800; color:#6b4720;">${this.storyStep + 1} / ${lines.length}</span>
-              <button class="sw-btn sw-btn-crimson" id="btn-story-next">${t(UI_TEXT.storyNext, lang)}</button>
+        <div class="modal-backdrop" style="background:rgba(10,8,4,0.72);">
+          <div class="swl-scroll-modal">
+            <h2>${t(UI_TEXT.gameTitle, lang)}</h2>
+            <p style="font-size:19px; min-height:110px;">${t(line, lang)}</p>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+              <button class="swl-btn-wood" id="btn-story-skip">${t(UI_TEXT.storySkip, lang)}</button>
+              <span style="font-weight:900; color:#5e3914;">${this.storyStep + 1} / ${lines.length}</span>
+              <button class="swl-btn-red" id="btn-story-next">${t(UI_TEXT.storyNext, lang)}</button>
             </div>
           </div>
         </div>
       `;
     } else if (this.screen === 'modes') {
+      // ---- 1:1 OFFICIAL MODE SELECT POSTERS (exact match to ss_2.png!) ----
       const totalCrowns = save.crownsWon.normal + save.crownsWon.hard + save.crownsWon.insane;
       const bestNight = Math.max(save.endlessBestNight.normal, save.endlessBestNight.hard, save.endlessBestNight.insane);
       const bestStages = Math.max(...save.campaignSlots.map((s) => s.completedStages.filter((id) => id.startsWith('stage_')).length));
 
       html = `
         <div class="screen-full">
-          ${this.renderTopBar(t(UI_TEXT.gameTitle, lang), 'title', `
-            <button class="sw-btn sw-btn-sm" data-nav="skins">🎨 ${t(UI_TEXT.skins, lang)}</button>
-            <button class="sw-btn sw-btn-sm" data-nav="shop">⚡ ${t(UI_TEXT.shop, lang)}</button>
-            <button class="sw-btn sw-btn-sm" data-nav="achievements">🏆 ${t(UI_TEXT.achievements, lang)}</button>
-          `)}
-          <div class="meta-body" style="display:flex; align-items:center;">
-            <div class="mode-grid">
-              <div class="mode-card" id="card-mode-campaign">
-                <div class="mode-card-icon">🗺️</div>
-                <h2>${t(UI_TEXT.campaign, lang)}</h2>
-                <p>${t(UI_TEXT.campaignDesc, lang)}</p>
-                <div class="mode-card-meta">⚔️ ${bestStages} / 12 ${lang === 'zh-TW' ? '主線領土已征服' : 'Territories Conquered'}</div>
-              </div>
-              <div class="mode-card" id="card-mode-endless">
-                <div class="mode-card-icon">🧟</div>
-                <h2>${t(UI_TEXT.endlessDeads, lang)}</h2>
-                <p>${t(UI_TEXT.endlessDesc, lang)}</p>
-                <div class="mode-card-meta">🌙 ${lang === 'zh-TW' ? '最高紀錄：第' : 'Best: Night'} ${bestNight} ${lang === 'zh-TW' ? '夜' : ''}</div>
-              </div>
-              <div class="mode-card" id="card-mode-tournament">
-                <div class="mode-card-icon">👑</div>
-                <h2>${t(UI_TEXT.tournament, lang)}</h2>
-                <p>${t(UI_TEXT.tournamentDesc, lang)}</p>
-                <div class="mode-card-meta">🏆 ${lang === 'zh-TW' ? '已奪皇冠：' : 'Crowns Won: '}${totalCrowns}</div>
-              </div>
-              <div class="mode-card" id="card-mode-weekly">
-                <div class="mode-card-icon">📜</div>
-                <h2>${t(UI_TEXT.weeklyMissions, lang)}</h2>
-                <p>${t(UI_TEXT.weeklyDesc, lang)}</p>
-                <div class="mode-card-meta">⭐ ${save.completedWeeklyMissions.length} / ${WEEKLY_MISSIONS.length} ${t(UI_TEXT.completed, lang)}</div>
-              </div>
+          ${this.renderWoodenTopBar('title', this.renderShopSkinsTabs())}
+          <div class="swl-modes-stage">
+            <div class="swl-posters-row">
+              <button class="swl-mode-poster" id="card-mode-campaign" type="button">
+                <img src="${ASSETS.modes.campaign}" alt="Classic Campaign" class="swl-poster-img" />
+                <div class="swl-poster-badge">${lang === 'zh-TW' ? `經典戰役 · ${bestStages}/12` : `${bestStages}/12 Conquered`}</div>
+              </button>
+              <button class="swl-mode-poster" id="card-mode-tournament" type="button">
+                <img src="${ASSETS.modes.tournament}" alt="Tournament Mode" class="swl-poster-img" />
+                <div class="swl-poster-badge">${lang === 'zh-TW' ? `錦標賽 · 👑 ${totalCrowns}` : `👑 ${totalCrowns} Crowns`}</div>
+              </button>
+              <button class="swl-mode-poster" id="card-mode-endless" type="button">
+                <img src="${ASSETS.modes.endless}" alt="Endless Deads" class="swl-poster-img" />
+                <div class="swl-poster-badge">${lang === 'zh-TW' ? `無盡殭屍 · 最高第${bestNight}夜` : `Best: Night ${bestNight}`}</div>
+              </button>
+              <button class="swl-mode-poster" id="card-mode-weekly" type="button">
+                <img src="${ASSETS.modes.weekly}" alt="Weekly Missions" class="swl-poster-img" />
+                <div class="swl-poster-badge">${lang === 'zh-TW' ? `每週挑戰 · ${save.completedWeeklyMissions.length}/${WEEKLY_MISSIONS.length}` : `${save.completedWeeklyMissions.length}/${WEEKLY_MISSIONS.length} Clear`}</div>
+              </button>
             </div>
           </div>
         </div>
@@ -566,19 +605,16 @@ class StickWarApp {
       const slot = saveManager.activeSlot;
       html = `
         <div class="screen-full">
-          ${this.renderTopBar(
-            `${t(UI_TEXT.campaign, lang)} (${slot.difficulty.toUpperCase()})`,
+          ${this.renderWoodenTopBar(
             'modes',
-            `
-            <button class="sw-btn sw-btn-sm sw-btn-gold" id="btn-open-armory">
-              ⚒️ ${t(UI_TEXT.armory, lang)} ${slot.upgradePoints > 0 ? `(+${slot.upgradePoints})` : ''}
-            </button>
-            <button class="sw-btn sw-btn-sm" data-nav="skins">🎨 ${t(UI_TEXT.skins, lang)}</button>
-            <button class="sw-btn sw-btn-sm" data-nav="shop">⚡ ${t(UI_TEXT.shop, lang)}</button>
-            <button class="sw-btn sw-btn-sm" id="btn-toggle-bonus">
-              ${this.showBonusOnMap ? '★ ' : ''}${t(UI_TEXT.bonusStages, lang)}
-            </button>
-          `
+            `<div class="swl-wood-tabs-rack">
+               <button class="swl-tab-pill tab-gold active" id="btn-open-armory">
+                 ⚒️ ${t(UI_TEXT.armory, lang)} ${slot.upgradePoints > 0 ? `(+${slot.upgradePoints})` : ''}
+               </button>
+               <button class="swl-tab-pill tab-orange" data-nav="skins">${t(UI_TEXT.skins, lang)}</button>
+               <button class="swl-tab-pill tab-green" data-open-shop-tab="spells">${t(UI_TEXT.spells, lang)}</button>
+               <button class="swl-tab-pill tab-purple" id="btn-toggle-bonus">${this.showBonusOnMap ? '★ ' : ''}${t(UI_TEXT.bonusStages, lang)}</button>
+             </div>`
           )}
           ${renderInamortaMapHTML(slot, lang, this.showBonusOnMap)}
         </div>
@@ -588,59 +624,50 @@ class StickWarApp {
       }
     } else if (this.screen === 'armory') {
       html = `
-        <div class="screen-full">
-          ${this.renderTopBar(`⚒️ ${t(UI_TEXT.armory, lang)}`, 'campaign_map')}
+        <div class="screen-full swl-armory-backdrop" style="background-image: linear-gradient(rgba(15,10,5,0.58), rgba(15,10,5,0.72)), url('${ASSETS.ui.armoryBg}');">
+          ${this.renderWoodenTopBar('campaign_map', `<div class="swl-wood-title-sign">⚒️ ${t(UI_TEXT.armory, lang)}</div>`)}
           <div class="meta-body">${renderArmoryHTML(save, this.armoryTarget)}</div>
         </div>
       `;
     } else if (this.screen === 'skins') {
       html = `
         <div class="screen-full">
-          ${this.renderTopBar(`🎨 ${t(UI_TEXT.skins, lang)}`, this.prevMetaScreen)}
+          ${this.renderWoodenTopBar(this.prevMetaScreen, this.renderShopSkinsTabs())}
           <div class="meta-body">${renderSkinsHTML(save, this.skinsTab, this.selectedSkinUnit)}</div>
         </div>
       `;
     } else if (this.screen === 'shop') {
       html = `
         <div class="screen-full">
-          ${this.renderTopBar(`⚡ ${t(UI_TEXT.shop, lang)}`, this.prevMetaScreen)}
-          <div class="meta-body">${renderShopHTML(save)}</div>
+          ${this.renderWoodenTopBar(this.prevMetaScreen, this.renderShopSkinsTabs())}
+          <div class="meta-body">${renderShopHTML(save, this.shopTab)}</div>
         </div>
       `;
     } else if (this.screen === 'endless_hub') {
       html = `
         <div class="screen-full">
-          ${this.renderTopBar(`🧟 ${t(UI_TEXT.endlessDeads, lang)}`, 'modes', `
-            <button class="sw-btn sw-btn-sm" data-nav="skins">🎨 ${t(UI_TEXT.skins, lang)}</button>
-            <button class="sw-btn sw-btn-sm" data-nav="shop">⚡ ${t(UI_TEXT.shop, lang)}</button>
-          `)}
+          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">🧟 ${t(UI_TEXT.endlessDeads, lang)}</div>`)}
           <div class="meta-body">${renderEndlessHubHTML(save)}</div>
         </div>
       `;
     } else if (this.screen === 'tournament_hub') {
       html = `
         <div class="screen-full">
-          ${this.renderTopBar(`👑 ${t(UI_TEXT.tournament, lang)}`, 'modes', `
-            <button class="sw-btn sw-btn-sm" data-nav="skins">🎨 ${t(UI_TEXT.skins, lang)}</button>
-            <button class="sw-btn sw-btn-sm" data-nav="shop">⚡ ${t(UI_TEXT.shop, lang)}</button>
-          `)}
+          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">👑 ${t(UI_TEXT.tournament, lang)}</div>`)}
           <div class="meta-body">${renderTournamentHTML(save)}</div>
         </div>
       `;
     } else if (this.screen === 'weekly_hub') {
       html = `
         <div class="screen-full">
-          ${this.renderTopBar(`📜 ${t(UI_TEXT.weeklyMissions, lang)}`, 'modes', `
-            <button class="sw-btn sw-btn-sm" data-nav="skins">🎨 ${t(UI_TEXT.skins, lang)}</button>
-            <button class="sw-btn sw-btn-sm" data-nav="shop">⚡ ${t(UI_TEXT.shop, lang)}</button>
-          `)}
+          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">📜 ${t(UI_TEXT.weeklyMissions, lang)}</div>`)}
           <div class="meta-body">${renderWeeklyMissionsHTML(save)}</div>
         </div>
       `;
     } else if (this.screen === 'achievements') {
       html = `
         <div class="screen-full">
-          ${this.renderTopBar(`🏆 ${t(UI_TEXT.achievements, lang)}`, this.prevMetaScreen)}
+          ${this.renderWoodenTopBar(this.prevMetaScreen, `<div class="swl-wood-title-sign">🏆 ${t(UI_TEXT.achievements, lang)}</div>`)}
           <div class="meta-body">${renderAchievementsHTML(save)}</div>
         </div>
       `;
@@ -650,7 +677,7 @@ class StickWarApp {
     if (this.showSettings) html += renderSettingsModalHTML(save);
     if (this.chestRewardModal) html += renderChestRewardModalHTML(this.chestRewardModal, lang);
     if (this.toastMessage) {
-      html += `<div class="hud-banner-stack"><div class="hud-banner" style="color:#ffe57f;">${this.toastMessage}</div></div>`;
+      html += `<div class="hud-banner-stack"><div class="hud-banner" style="color:#ffe552;">${this.toastMessage}</div></div>`;
     }
 
     this.uiRoot.innerHTML = html;
@@ -662,19 +689,19 @@ class StickWarApp {
     this.uiRoot.querySelectorAll<HTMLCanvasElement>('.skin-preview-canvas').forEach((cv) => {
       const unit = cv.dataset.unit as OrderUnitType;
       const skin = (cv.dataset.skin as SkinId) || 'classic';
-      const tier = Number(cv.dataset.tier || 2);
-      drawSkinPreviewStickman(cv, unit, skin, tier);
+      const tier = Number(cv.dataset.tier || 3);
+      const selected = cv.dataset.selected === '1';
+      drawSkinPreviewStickman(cv, unit, skin, tier, selected);
     });
     this.uiRoot.querySelectorAll<HTMLCanvasElement>('.statue-preview-canvas').forEach((cv) => {
       const model = cv.dataset.model || 'classic';
       const texKey = (cv.dataset.tex as StatueTextureId) || 'classic';
       const tex = STATUE_TEXTURES[texKey] || STATUE_TEXTURES.classic;
-      drawStatuePreviewCanvas(cv, model, tex.stoneColor, tex.highlightColor);
+      drawStatuePreviewCanvas(cv, model, tex.stoneColor, tex.highlightColor, texKey);
     });
   }
 
   private bindUIEvents(): void {
-    // Generic Nav buttons
     this.uiRoot.querySelectorAll<HTMLElement>('[data-nav]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
@@ -689,7 +716,30 @@ class StickWarApp {
       });
     });
 
-    // Quick lang toggle
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-open-shop-tab]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        if (this.screen !== 'skins' && this.screen !== 'shop' && this.screen !== 'achievements') {
+          this.prevMetaScreen = this.screen;
+        }
+        this.shopTab = el.dataset.openShopTab as 'spells' | 'chests';
+        this.screen = 'shop';
+        this.renderUI();
+      });
+    });
+
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-open-chests]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        if (this.screen !== 'skins' && this.screen !== 'shop' && this.screen !== 'achievements') {
+          this.prevMetaScreen = this.screen;
+        }
+        this.shopTab = 'chests';
+        this.screen = 'shop';
+        this.renderUI();
+      });
+    });
+
     this.uiRoot.querySelectorAll<HTMLElement>('[data-set-lang]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
@@ -698,7 +748,6 @@ class StickWarApp {
       });
     });
 
-    // Settings
     document.getElementById('btn-open-settings')?.addEventListener('click', () => {
       soundEngine.playClick();
       this.showSettings = true;
@@ -711,7 +760,6 @@ class StickWarApp {
       });
     }
 
-    // Title actions
     document.getElementById('btn-title-play')?.addEventListener('click', () => {
       soundEngine.playClick();
       soundEngine.playTrack('menu');
@@ -730,7 +778,6 @@ class StickWarApp {
       this.renderUI();
     });
 
-    // Story intro
     document.getElementById('btn-story-skip')?.addEventListener('click', () => {
       soundEngine.playClick();
       saveManager.markStorySeen();
@@ -748,7 +795,6 @@ class StickWarApp {
       this.renderUI();
     });
 
-    // Mode Select cards
     document.getElementById('card-mode-campaign')?.addEventListener('click', () => {
       soundEngine.playClick();
       this.showSaveSlots = true;
@@ -773,7 +819,6 @@ class StickWarApp {
       this.renderUI();
     });
 
-    // Save slots modal
     document.getElementById('btn-close-slots')?.addEventListener('click', () => {
       soundEngine.playClick();
       this.showSaveSlots = false;
@@ -799,15 +844,7 @@ class StickWarApp {
         this.renderUI();
       });
     });
-    this.uiRoot.querySelectorAll<HTMLElement>('[data-reset-slot]').forEach((el) => {
-      el.addEventListener('click', () => {
-        soundEngine.playClick();
-        saveManager.resetCampaignSlot(Number(el.dataset.resetSlot));
-        this.renderUI();
-      });
-    });
 
-    // Campaign map nodes & scroll
     document.getElementById('btn-open-armory')?.addEventListener('click', () => {
       soundEngine.playClick();
       this.armoryTarget = 'campaign';
@@ -856,7 +893,6 @@ class StickWarApp {
       });
     });
 
-    // Armory upgrades
     this.uiRoot.querySelectorAll<HTMLElement>('[data-upgrade-key]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
@@ -872,7 +908,6 @@ class StickWarApp {
       this.renderUI();
     });
 
-    // Skins
     this.uiRoot.querySelectorAll<HTMLElement>('[data-skins-tab]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
@@ -883,6 +918,7 @@ class StickWarApp {
     this.uiRoot.querySelectorAll<HTMLElement>('[data-skin-unit]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
+        this.skinsTab = 'units';
         this.selectedSkinUnit = el.dataset.skinUnit as OrderUnitType;
         this.renderUI();
       });
@@ -918,14 +954,13 @@ class StickWarApp {
       });
     });
 
-    // Shop & Chests
     this.uiRoot.querySelectorAll<HTMLElement>('[data-buy-spell]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
         const sid = el.dataset.buySpell as SpellId;
         const qty = Number(el.dataset.qty || 1);
         if (saveManager.buySpell(sid, qty)) {
-          this.showToast(`${SPELLS[sid].icon} +${qty} ${t(SPELLS[sid].name, saveManager.data.language)}!`);
+          this.showToast(`+${qty} ${t(SPELLS[sid].name, saveManager.data.language)}!`);
         }
       });
     });
@@ -937,22 +972,20 @@ class StickWarApp {
         this.renderUI();
       }
     });
-    document.getElementById('btn-close-chest-modal')?.addEventListener('click', () => {
+    document.getElementById('btn-close-chest-reward')?.addEventListener('click', () => {
       soundEngine.playClick();
       this.chestRewardModal = null;
       this.renderUI();
     });
 
-    // Daily Reward
     document.getElementById('btn-claim-daily')?.addEventListener('click', () => {
       soundEngine.playVictory();
       const r = saveManager.claimDailyReward();
       if (r) {
-        this.showToast(`📅 Day ${r.day}: +${r.gems} 💎 & ${SPELLS[r.spell].icon} ×${r.count}!`);
+        this.showToast(`Day ${r.day}: +${r.gems} Gems & ${t(SPELLS[r.spell].name, saveManager.data.language)} ×${r.count}!`);
       }
     });
 
-    // Endless Deads Hub
     this.uiRoot.querySelectorAll<HTMLElement>('[data-start-endless]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
@@ -987,7 +1020,6 @@ class StickWarApp {
       });
     });
 
-    // Tournament Hub
     this.uiRoot.querySelectorAll<HTMLElement>('[data-start-tournament]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
@@ -1021,7 +1053,6 @@ class StickWarApp {
       });
     });
 
-    // Weekly Missions
     this.uiRoot.querySelectorAll<HTMLElement>('[data-play-weekly]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
