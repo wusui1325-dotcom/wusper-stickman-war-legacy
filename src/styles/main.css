@@ -3553,14 +3553,15 @@ button:disabled {
   }
   .swl-top-bar {
     flex-direction: column;
-    max-width: calc(100vw - 126px);
+    max-width: calc(100vw - 114px);
   }
   .swl-wood-plank {
-    padding: 4px 6px 6px 6px;
+    padding: 4px 4px 5px 4px;
+    gap: 3px;
   }
   .swl-unit-circle {
-    width: 42px;
-    height: 42px;
+    width: 38px;
+    height: 38px;
   }
   .swl-unit-cancel {
     top: calc(100% + 2px);
@@ -3573,20 +3574,26 @@ button:disabled {
     gap: 10px;
     padding: 3px 8px;
     min-width: 0;
-    margin-top: 22px;
+    margin-top: 20px;
   }
   .swl-spell-bolt-btn {
-    top: calc(var(--safe-top) + 114px);
+    top: calc(var(--safe-top) + 108px);
     left: 8px;
     width: 44px;
     height: 44px;
   }
   .swl-cmd-wheel {
-    width: 132px;
-    height: 132px;
+    width: 110px;
+    height: 110px;
+  }
+  .swl-wheel-pause {
+    top: 7px;
+    right: 7px;
+    width: 30px;
+    height: 30px;
   }
   .swl-wheel-btn svg {
-    width: 34px;
+    width: 28px;
   }
   .swl-meta-topbar {
     flex-wrap: wrap;

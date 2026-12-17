@@ -856,7 +856,12 @@ export function renderTournamentHTML(
       <div class="meta-wrap" style="max-width:1100px;">
         ${eliminatedBanner}
         <div class="coi-lobby-top">
-          <img src="${ASSETS.ui.coiBanner}" alt="Crown of Inamorta" class="coi-lobby-banner" />
+          <div style="display:flex; align-items:center; gap:10px;">
+            <img src="${ASSETS.ui.coiBanner}" alt="Crown of Inamorta" class="coi-lobby-banner" />
+            <div style="font-family:var(--font-title); font-size:clamp(16px,2.2vw,22px); color:#ffe484; text-shadow:0 2px 4px #000; letter-spacing:0.6px;">
+              ${lang === 'zh-TW' ? '伊納莫塔皇冠錦標賽 · 16強淘汰制' : 'CROWN OF INAMORTA · 16-PLAYER TOURNAMENT'}
+            </div>
+          </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <span class="swl-pill-gold" title="${lang === 'zh-TW' ? '普通難度藍寶石皇冠' : 'Normal Blue Crowns'}"><img src="${ASSETS.ui.crownNormal}" style="width:20px; height:20px;" /> ${save.crownsWon.normal}</span>
             <span class="swl-pill-gold" title="${lang === 'zh-TW' ? '困難難度紅寶石皇冠' : 'Hard Red Crowns'}"><img src="${ASSETS.ui.crownHard}" style="width:20px; height:20px;" /> ${save.crownsWon.hard}</span>
