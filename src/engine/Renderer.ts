@@ -172,8 +172,8 @@ export class BattleRenderer {
     for (const bar of engine.barricades) {
       if (bar.hp <= 0) continue;
       const bx = bar.x - engine.cameraX;
-      if (bx < -110 || bx > width + 110) continue;
-      this.drawBarricade(ctx, bx, groundStartY + groundBandH * 0.5, bar.hp, bar.maxHp, bar.level);
+      if (bx < -150 || bx > width + 150) continue;
+      this.drawBarricade(ctx, bx, groundStartY + groundBandH * 0.5, bar.hp, bar.maxHp, bar.level, bar.team === 'neutral');
     }
 
     // 9. SALVAGE SCRAP PICKUPS
@@ -1043,9 +1043,70 @@ export class BattleRenderer {
     y: number,
     hp: number,
     maxHp: number,
-    level: number
+    level: number,
+    isCenterRock = false
   ): void {
     ctx.save();
+    const ratio = Math.max(0, hp / maxHp);
+    if (isCenterRock) {
+      // Official SW:L Tournament Barricades: towering jagged center Rock Barrier!
+      const hScale = 0.6 + 0.4 * ratio;
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(x, y + 26, 62, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const rockGrad = ctx.createLinearGradient(x - 54, y - 120 * hScale, x + 54, y + 24);
+      rockGrad.addColorStop(0, '#8a857e');
+      rockGrad.addColorStop(0.5, '#66615b');
+      rockGrad.addColorStop(1, '#44403c');
+      ctx.fillStyle = rockGrad;
+      ctx.strokeStyle = '#1d1b19';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - 56, y + 24);
+      ctx.lineTo(x - 48, y - 48 * hScale);
+      ctx.lineTo(x - 28, y - 92 * hScale);
+      ctx.lineTo(x - 6, y - 122 * hScale);
+      ctx.lineTo(x + 22, y - 98 * hScale);
+      ctx.lineTo(x + 46, y - 54 * hScale);
+      ctx.lineTo(x + 56, y + 24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Facet highlights & damage cracks
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - 26, y - 88 * hScale);
+      ctx.lineTo(x - 10, y - 40 * hScale);
+      ctx.lineTo(x - 22, y + 14);
+      ctx.stroke();
+
+      if (ratio < 0.75) {
+        ctx.strokeStyle = '#181513';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(x - 12, y - 80 * hScale);
+        ctx.lineTo(x + 4, y - 48 * hScale);
+        ctx.lineTo(x - 8, y - 18 * hScale);
+        if (ratio < 0.45) {
+          ctx.moveTo(x + 22, y - 62 * hScale);
+          ctx.lineTo(x + 6, y - 24 * hScale);
+          ctx.lineTo(x + 18, y + 8);
+        }
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#111';
+      ctx.fillRect(x - 44, y - 134 * hScale - 12, 88, 9);
+      ctx.fillStyle = '#f2b830';
+      ctx.fillRect(x - 43, y - 134 * hScale - 11, 86 * ratio, 7);
+      ctx.restore();
+      return;
+    }
+
     ctx.fillStyle = level >= 3 ? '#6d7782' : level === 2 ? '#785a38' : '#8a5b2e';
     ctx.strokeStyle = '#1f140a';
     ctx.lineWidth = 2.5;
@@ -1067,7 +1128,6 @@ export class BattleRenderer {
     ctx.fillRect(x - 30, y - 10, 60, 10);
     ctx.strokeRect(x - 30, y - 10, 60, 10);
 
-    const ratio = Math.max(0, hp / maxHp);
     ctx.fillStyle = '#111';
     ctx.fillRect(x - 30, y - 92, 60, 7);
     ctx.fillStyle = '#58e324';

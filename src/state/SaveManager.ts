@@ -11,6 +11,7 @@ import {
   SpellId,
   StatueModelId,
   StatueTextureId,
+  TournamentAvatarId,
   TournamentBracketMatch,
   TournamentMatchType,
   TournamentState,
@@ -18,7 +19,12 @@ import {
 import { createDefaultUpgrades, ORDER_UNIT_LIST } from '../data/units';
 import { SKIN_LIST, SKINS, STATUE_MODELS, STATUE_TEXTURES } from '../data/skins';
 import { SPELL_LIST, SPELLS } from '../data/spells';
-import { TOURNAMENT_CONTESTANTS, TOURNAMENT_MATCH_TYPES } from '../data/tournament';
+import {
+  getContestantById,
+  TOURNAMENT_AVATARS,
+  TOURNAMENT_CONTESTANTS,
+  TOURNAMENT_MATCH_TYPES,
+} from '../data/tournament';
 import { ACHIEVEMENTS, DAILY_REWARDS } from '../data/missions';
 import { CAMPAIGN_STAGES } from '../data/stages';
 
@@ -57,14 +63,19 @@ function createEmptyTournament(): TournamentState {
   return {
     active: false,
     difficulty: 'normal',
+    avatar: 'miner',
     round: 0,
     matchTypes: ['classic', 'barricades', 'gold_rush', 'deathmatch'],
     contestants: [],
     rounds: [],
     upgrades: createDefaultUpgrades(),
     upgradePoints: 15,
+    eliminated: false,
+    justWonCrown: null,
   };
 }
+
+export const INFINITE_GEMS = 999_999_999;
 
 function createDefaultSave(): GlobalSaveData {
   const ownedSkins = {} as Record<OrderUnitType, SkinId[]>;
@@ -85,7 +96,7 @@ function createDefaultSave(): GlobalSaveData {
 
   return {
     language: 'zh-TW',
-    gems: 500, // Generous starting gems so player can try skins/spells immediately
+    gems: INFINITE_GEMS,
     stars: 0,
     chestsAvailable: 1,
     bloodEnabled: true,
@@ -107,6 +118,7 @@ function createDefaultSave(): GlobalSaveData {
     endlessSave: createEmptyEndlessSave(),
     endlessBestNight: { normal: 0, hard: 0, insane: 0 },
     tournamentState: createEmptyTournament(),
+    unlockedAvatars: ['miner', 'swordwrath'],
     crownsWon: { normal: 0, hard: 0, insane: 0 },
     completedWeeklyMissions: [],
     unlockedAchievements: [],
@@ -148,6 +160,7 @@ export class SaveManager {
       return {
         ...def,
         ...parsed,
+        gems: INFINITE_GEMS,
         ownedSkins: { ...def.ownedSkins, ...(parsed.ownedSkins || {}) },
         equippedSkins: { ...def.equippedSkins, ...(parsed.equippedSkins || {}) },
         spellInventory: { ...def.spellInventory, ...(parsed.spellInventory || {}) },
@@ -157,16 +170,20 @@ export class SaveManager {
             : def.campaignSlots,
         endlessSave: { ...def.endlessSave, ...(parsed.endlessSave || {}) },
         endlessBestNight: { ...def.endlessBestNight, ...(parsed.endlessBestNight || {}) },
+        unlockedAvatars:
+          Array.isArray(parsed.unlockedAvatars) && parsed.unlockedAvatars.length >= 2
+            ? parsed.unlockedAvatars
+            : def.unlockedAvatars,
         tournamentState: (() => {
           const ts = { ...def.tournamentState, ...(parsed.tournamentState || {}) };
           ts.upgrades = { ...createDefaultUpgrades(), ...(ts.upgrades || {}) };
+          if (!ts.avatar) ts.avatar = 'miner';
           if (ts.active) {
             const spent = Object.values(ts.upgrades).reduce((a, b) => a + b, 0);
             const matchType = ts.matchTypes?.[ts.round] || 'classic';
             const matchBudget = TOURNAMENT_MATCH_TYPES[matchType]?.upgradePoints ?? 15;
-            const minBudget = Math.max(matchBudget, 15 + Math.max(0, ts.round) * 3);
-            if (spent + ts.upgradePoints < minBudget) {
-              ts.upgradePoints = minBudget - spent;
+            if (spent + ts.upgradePoints < matchBudget) {
+              ts.upgradePoints = matchBudget - spent;
             }
           }
           return ts;
@@ -300,9 +317,8 @@ export class SaveManager {
       this.notify();
       return true;
     }
-    const cost = SKINS[skin].cost;
-    if (this.data.gems < cost) return false;
-    this.data.gems -= cost;
+    // Infinite Gems mode: always unlock & keep gems infinite!
+    this.data.gems = INFINITE_GEMS;
     owned.push(skin);
     this.data.equippedSkins[unit] = skin;
     this.checkAchievements();
@@ -334,9 +350,7 @@ export class SaveManager {
       this.notify();
       return true;
     }
-    const cost = STATUE_MODELS[model].cost;
-    if (this.data.gems < cost) return false;
-    this.data.gems -= cost;
+    this.data.gems = INFINITE_GEMS;
     this.data.ownedStatueModels.push(model);
     this.data.equippedStatueModel = model;
     this.checkAchievements();
@@ -350,9 +364,7 @@ export class SaveManager {
       this.notify();
       return true;
     }
-    const cost = STATUE_TEXTURES[tex].cost;
-    if (this.data.gems < cost) return false;
-    this.data.gems -= cost;
+    this.data.gems = INFINITE_GEMS;
     this.data.ownedStatueTextures.push(tex);
     this.data.equippedStatueTexture = tex;
     this.checkAchievements();
@@ -361,9 +373,7 @@ export class SaveManager {
   }
 
   public buySpell(spell: SpellId, count = 1): boolean {
-    const cost = SPELLS[spell].cost * count;
-    if (this.data.gems < cost) return false;
-    this.data.gems -= cost;
+    this.data.gems = INFINITE_GEMS;
     this.data.spellInventory[spell] = (this.data.spellInventory[spell] || 0) + count;
     this.notify();
     return true;
@@ -375,14 +385,10 @@ export class SaveManager {
       this.notify();
       return true;
     }
-    // Allow buying on-the-fly during battle if player has gems (exact SW:L mechanic!)
-    const cost = SPELLS[spell].cost;
-    if (this.data.gems >= cost) {
-      this.data.gems -= cost;
-      this.notify();
-      return true;
-    }
-    return false;
+    // Infinite Gems: always cast on-the-fly during battle!
+    this.data.gems = INFINITE_GEMS;
+    this.notify();
+    return true;
   }
 
   public canClaimDailyReward(): boolean {
@@ -395,7 +401,7 @@ export class SaveManager {
     const today = new Date().toISOString().slice(0, 10);
     const idx = this.data.dailyRewardStreak % DAILY_REWARDS.length;
     const reward = DAILY_REWARDS[idx];
-    this.data.gems += reward.gems;
+    this.data.gems = INFINITE_GEMS;
     this.data.spellInventory[reward.spell] = (this.data.spellInventory[reward.spell] || 0) + reward.count;
     this.data.dailyRewardStreak += 1;
     this.data.lastDailyClaimDate = today;
@@ -407,7 +413,7 @@ export class SaveManager {
     if (this.data.chestsAvailable <= 0) return null;
     this.data.chestsAvailable -= 1;
     const gems = 120 + Math.floor(Math.random() * 180);
-    this.data.gems += gems;
+    this.data.gems = INFINITE_GEMS;
 
     const spell = SPELL_LIST[Math.floor(Math.random() * SPELL_LIST.length)];
     const spellCount = SPELLS[spell].cost >= 400 ? 1 : 2;
@@ -476,48 +482,96 @@ export class SaveManager {
     return false;
   }
 
-  public startNewTournament(difficulty: Difficulty): void {
+  public isAvatarUnlocked(avatar: TournamentAvatarId): boolean {
+    const totalCrowns = this.data.crownsWon.normal + this.data.crownsWon.hard + this.data.crownsWon.insane;
+    const cfg = TOURNAMENT_AVATARS.find((a) => a.id === avatar);
+    if (!cfg) return true;
+    return this.data.unlockedAvatars.includes(avatar) || totalCrowns >= cfg.unlockCrowns;
+  }
+
+  public unlockTournamentAvatar(avatar: TournamentAvatarId): void {
+    if (!this.data.unlockedAvatars.includes(avatar)) {
+      this.data.unlockedAvatars.push(avatar);
+    }
+    this.data.gems = INFINITE_GEMS;
+    this.notify();
+  }
+
+  public clearTournamentOutcomeModal(): void {
+    this.data.tournamentState.justWonCrown = null;
+    this.data.tournamentState.eliminated = false;
+    this.notify();
+  }
+
+  public startNewTournament(difficulty: Difficulty, avatar: TournamentAvatarId = 'miner'): void {
     const pool = TOURNAMENT_CONTESTANTS.filter((c) => !c.insaneOnly || difficulty === 'insane');
-    const shuffled = [...pool].sort(() => Math.random() - 0.5);
-    let selected = shuffled.slice(0, 15).map((c) => c.id);
-    // Guarantee Cyrus or Hacker.exe in the opposite bracket half on Insane!
-    if (difficulty === 'insane' && !selected.includes('hacker_exe')) {
-      selected[14] = 'hacker_exe';
-    } else if (!selected.includes('cyrus')) {
-      selected[14] = 'cyrus';
+    const shuffle = <T>(arr: T[]): T[] => [...arr].sort(() => Math.random() - 0.5);
+
+    const earlyPool = shuffle(pool.filter((c) => c.stars <= 4));
+    const midPool = shuffle(pool.filter((c) => c.stars >= 5 && c.stars <= 7));
+    const topPool = shuffle(pool.filter((c) => c.stars >= 8));
+
+    // Seed 15 AI participants in official escalating bracket order (Player faces 1-4★ in R16, escalates to 10★ Finalist!)
+    const picked: string[] = [];
+    const takeFrom = (src: typeof pool, count: number) => {
+      for (const c of src) {
+        if (picked.length >= 15 || count <= 0) break;
+        if (!picked.includes(c.id)) {
+          picked.push(c.id);
+          count--;
+        }
+      }
+    };
+    takeFrom(earlyPool, 5);
+    takeFrom(midPool, 5);
+    takeFrom(topPool, 5);
+    takeFrom(shuffle(pool), 15 - picked.length);
+
+    // Guarantee Hacker.exe (Insane) or Cyrus / Ruthless (Normal/Hard) as the opposite-half top seed!
+    const topBossId =
+      difficulty === 'insane'
+        ? 'hacker_exe'
+        : Math.random() < 0.5
+        ? 'cyrus'
+        : 'ruthless';
+    if (!picked.includes(topBossId)) {
+      picked[14] = topBossId;
+    } else {
+      const idx = picked.indexOf(topBossId);
+      const tmp = picked[14];
+      picked[14] = topBossId;
+      picked[idx] = tmp;
     }
 
-    const allParticipants = ['player', ...selected];
+    const allParticipants = ['player', ...picked.slice(0, 15)];
     const r1: TournamentBracketMatch[] = [];
     for (let i = 0; i < 16; i += 2) {
       r1.push({ p1: allParticipants[i], p2: allParticipants[i + 1] });
     }
 
-    const typesPool: TournamentMatchType[] = [
+    // Official SW:L rule: 4 DISTINCT match modes picked from the 5 official modes without repeats!
+    const allFiveModes: TournamentMatchType[] = [
       'classic',
       'barricades',
       'gold_rush',
       'deathmatch',
       'super_deathmatch',
     ];
-    const matchTypes: TournamentMatchType[] = [
-      'classic',
-      typesPool[1 + Math.floor(Math.random() * 2)],
-      typesPool[2 + Math.floor(Math.random() * 2)],
-      typesPool[3 + Math.floor(Math.random() * 2)],
-    ];
-
+    const matchTypes = shuffle(allFiveModes).slice(0, 4);
     const startPoints = TOURNAMENT_MATCH_TYPES[matchTypes[0]].upgradePoints;
 
     this.data.tournamentState = {
       active: true,
       difficulty,
+      avatar,
       round: 0,
       matchTypes,
       contestants: allParticipants,
       rounds: [r1],
       upgrades: createDefaultUpgrades(),
       upgradePoints: startPoints,
+      eliminated: false,
+      justWonCrown: null,
     };
     this.notify();
   }
@@ -538,7 +592,7 @@ export class SaveManager {
     this.data.totalGoldMined += result.goldMined;
 
     if (result.victory) {
-      this.data.gems += result.gemsEarned;
+      this.data.gems = INFINITE_GEMS;
       this.data.stars += result.starsEarned;
       while (this.data.stars >= 5) {
         this.data.stars -= 5;
@@ -554,7 +608,6 @@ export class SaveManager {
         slot.upgradePoints += result.upgradePointsEarned;
         slot.starsEarned += result.starsEarned;
       } else {
-        // Replay still gives gems!
         slot.starsEarned += 1;
       }
       if (result.unlockedUnit && !slot.unlockedUnits.includes(result.unlockedUnit)) {
@@ -578,7 +631,6 @@ export class SaveManager {
           es.survivingArmy = result.survivingArmy;
         }
       } else {
-        // Permadeath: record best night and wipe run!
         if (es.night - 1 > this.data.endlessBestNight[es.difficulty]) {
           this.data.endlessBestNight[es.difficulty] = Math.max(1, es.night - 1);
         }
@@ -591,13 +643,16 @@ export class SaveManager {
       if (ts.active) {
         const currentMatches = ts.rounds[ts.round];
         if (result.victory && currentMatches) {
-          // Resolve player's match and simulate other bracket matches
+          // Resolve player's match and simulate other AI bracket matches weighted by official star ratings!
           const nextRoundParticipants: string[] = [];
           for (const m of currentMatches) {
             if (m.p1 === 'player' || m.p2 === 'player') {
               m.winner = 'player';
             } else {
-              m.winner = Math.random() < 0.5 ? m.p1 : m.p2;
+              const s1 = getContestantById(m.p1).stars;
+              const s2 = getContestantById(m.p2).stars;
+              const p1Chance = (s1 + 2) / (s1 + s2 + 4);
+              m.winner = Math.random() < p1Chance ? m.p1 : m.p2;
             }
             nextRoundParticipants.push(m.winner);
           }
@@ -605,9 +660,19 @@ export class SaveManager {
           if (nextRoundParticipants.length === 1) {
             // WON THE CROWN OF INAMORTA!
             this.data.crownsWon[ts.difficulty] += 1;
-            this.data.gems += ts.difficulty === 'insane' ? 500 : ts.difficulty === 'hard' ? 350 : 220;
+            this.data.gems = INFINITE_GEMS;
             this.data.chestsAvailable += 1;
+            // Unlock next Avatar automatically based on total crowns won!
+            const totalCrowns =
+              this.data.crownsWon.normal + this.data.crownsWon.hard + this.data.crownsWon.insane;
+            for (const av of TOURNAMENT_AVATARS) {
+              if (totalCrowns >= av.unlockCrowns && !this.data.unlockedAvatars.includes(av.id)) {
+                this.data.unlockedAvatars.push(av.id);
+              }
+            }
             ts.active = false;
+            ts.eliminated = false;
+            ts.justWonCrown = ts.difficulty;
           } else {
             const nextMatches: TournamentBracketMatch[] = [];
             for (let i = 0; i < nextRoundParticipants.length; i += 2) {
@@ -615,21 +680,17 @@ export class SaveManager {
             }
             ts.rounds.push(nextMatches);
             ts.round += 1;
+            // EXACT OFFICIAL SW:L RULE: Upgrades RESET to 0 before every Tournament match
+            // and receive the next match rule set's exact budget (15 or 25 points)!
             const nextType = ts.matchTypes[ts.round] || 'classic';
-            const roundBonus = ts.round >= 3 ? 4 : 3;
-            ts.upgradePoints += roundBonus;
-            const desiredPoints = TOURNAMENT_MATCH_TYPES[nextType].upgradePoints;
-            let spent = 0;
-            for (const k of Object.keys(ts.upgrades) as Array<keyof ArmoryUpgrades>) {
-              spent += ts.upgrades[k];
-            }
-            if (spent + ts.upgradePoints < desiredPoints) {
-              ts.upgradePoints = desiredPoints - spent;
-            }
+            ts.upgrades = createDefaultUpgrades();
+            ts.upgradePoints = TOURNAMENT_MATCH_TYPES[nextType].upgradePoints;
           }
         } else {
-          // Eliminated from tournament
+          // Eliminated from tournament!
           ts.active = false;
+          ts.eliminated = true;
+          ts.justWonCrown = null;
         }
       }
     }

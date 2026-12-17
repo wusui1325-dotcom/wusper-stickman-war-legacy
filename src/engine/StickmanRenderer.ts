@@ -114,9 +114,18 @@ export function drawStickmanUnit(
   const riseOffset = u.state === 'rising' ? (1 - u.riseProgress) * 62 * s : 0;
   const baseY = groundY - u.jumpZ + riseOffset;
 
-  // OFFICIAL HD BOSS / SPECIAL SPRITE MODELS (Final Boss, Griffon the Great, Kai Rider!)
-  if (u.type === 'final_boss' || u.type === 'griffon' || u.type === 'kai_rider') {
-    const drawn = drawOfficialBossSprite(ctx, u, screenX, baseY, s, fallAngle, time);
+  // OFFICIAL HD TRANSPARENT FULL-BODY SPRITE MODELS:
+  // 1) All 12 Official Special / Dead / Boss Units (Final Boss, Griffon, Kai Rider, Stone Giant, Meric, Deadkai, Spearton Dead, Toxic Dead, Dead, Riser Dead, Native Spearman, Minion, Clubman)
+  // 2) All 5 Official Transparent Skinned Giants (Leaf, Ice, Savage, Undead, Voltaic)!
+  const officialFullUrl =
+    u.state !== 'crawling'
+      ? u.type === 'giant' && ASSETS.skinnedGiants[u.skin]
+        ? ASSETS.skinnedGiants[u.skin]!
+        : ASSETS.unitSprites[u.type] || null
+      : null;
+
+  if (officialFullUrl) {
+    const drawn = drawOfficialUnitSprite(ctx, u, officialFullUrl, screenX, baseY, s, fallAngle, time);
     if (drawn) {
       ctx.restore();
       drawUnitOverlays(ctx, u, screenX, baseY, s, time);
@@ -142,12 +151,12 @@ export function drawStickmanUnit(
   if (isDeadUnit) {
     bodyColor =
       u.type === 'toxic_dead'
-        ? '#455c32'
+        ? '#141714'
         : u.type === 'pouncer_dead'
         ? '#395e34'
         : u.type === 'deadkai'
-        ? '#1d2d3b'
-        : '#544a3a';
+        ? '#172b36'
+        : '#0f0f0f';
     gearColor = '#737d68';
     accentColor = u.type === 'deadkai' ? '#b366ff' : '#7ae835';
   } else if (isGoldUnit) {
@@ -159,9 +168,8 @@ export function drawStickmanUnit(
     gearColor = '#f4f0e4';
     accentColor = '#ffe44d';
   } else if (u.skin !== 'classic') {
-    // Keep crisp dark silhouette contrast while reflecting iconic skin body tint
-    if (u.skin === 'undead') bodyColor = '#3f5236';
-    else if (u.skin === 'vamp') bodyColor = u.team === 'player' ? '#170a10' : '#5e141c';
+    // Official SW:L keeps pure crisp dark stickman silhouette so vibrant skin armor pops 1:1!
+    if (u.skin === 'vamp') bodyColor = u.team === 'player' ? '#0a070c' : '#5e1424';
     gearColor = skinCfg.secondaryColor;
     accentColor = skinCfg.accentColor;
   }
@@ -227,7 +235,6 @@ export function drawStickmanUnit(
   const atkP = u.state === 'attack' || isLeaping ? u.attackAnimProgress : 0;
   let swingAngle = 0;
   if (isLeaping) {
-    // Rising coil high overhead (0..0.54) -> Explosive downward cleave (0.54..0.84) -> Slam hold (0.84..1.0)!
     if (atkP < 0.54) {
       swingAngle = -1.95 * Math.sin((atkP / 0.54) * Math.PI * 0.5);
     } else if (atkP < 0.84) {
@@ -267,7 +274,6 @@ export function drawStickmanUnit(
   ctx.lineWidth = legW;
 
   if (isLeaping && u.jumpZ > 4) {
-    // Athletic airborne SW:L Leap pose: front knee tucked high, rear leg extended trailing behind!
     drawLegWithFoot(ctx, hipX, hipY, hipX - 8, hipY + 9, hipX - 15, hipY + 18, footLen);
     drawLegWithFoot(ctx, hipX, hipY, hipX + 11, hipY + 3, hipX + 6, hipY + 13, footLen);
   } else {
@@ -276,26 +282,24 @@ export function drawStickmanUnit(
     const backLift = walking ? Math.max(0, -walkCycle) * 4 : 0;
     const frontLift = walking ? Math.max(0, walkCycle) * 4 : 0;
 
-    // Back leg + flat capsule foot
     drawLegWithFoot(ctx, hipX, hipY, (hipX + backFootX) * 0.5 + 2.5, hipY + 12, backFootX, -3 - backLift, footLen);
-    // Front leg + flat capsule foot
     drawLegWithFoot(ctx, hipX, hipY, (hipX + frontFootX) * 0.5 + 4, hipY + 11, frontFootX, -3 - frontLift, footLen);
   }
 
-  // ---- FLOWING CAPE / ROBE (Vamp, Meric, Deadkai, Champion) ----
-  if (u.skin === 'vamp' || u.type === 'meric' || u.type === 'deadkai' || u.isChampion) {
-    ctx.fillStyle =
-      u.type === 'meric'
-        ? '#f2eee4'
-        : u.type === 'deadkai'
-        ? '#241436'
-        : '#750c1a';
+  // ---- FLOWING CAPE / ROBE (Official Vamp deep purple + electric cyan trim, Champion crimson) ----
+  if (u.skin === 'vamp' || u.isChampion) {
+    ctx.save();
+    ctx.fillStyle = u.skin === 'vamp' ? '#4a0933' : '#851018';
+    ctx.strokeStyle = u.skin === 'vamp' ? '#35f3ff' : '#d4a12a';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(shoulderX - 3, shoulderY + 1);
-    ctx.lineTo(shoulderX - 18 - Math.sin(time * 7 + u.id) * 3.5, hipY + 14);
-    ctx.lineTo(hipX - 3, hipY + 12);
+    ctx.lineTo(shoulderX - 17 - Math.sin(time * 7 + u.id) * 3.5, hipY + 15);
+    ctx.lineTo(hipX - 2, hipY + 12);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   // ---- CHUNKY SOLID TORSO ----
@@ -306,15 +310,10 @@ export function drawStickmanUnit(
   ctx.lineTo(shoulderX, shoulderY);
   ctx.stroke();
 
-  // Toxic Dead glowing green belly & Undead ribs / Lava cracks
-  if (u.type === 'toxic_dead') {
-    ctx.fillStyle = '#7ce835';
-    ctx.beginPath();
-    ctx.ellipse(hipX + 3, (hipY + shoulderY) * 0.52, 6.5, 8, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (u.skin === 'undead' || u.skin === 'savage') {
-    ctx.strokeStyle = u.skin === 'undead' ? '#b0f578' : '#e6cfb0';
-    ctx.lineWidth = 2.0;
+  // Skin-specific torso details (Undead skeletal ribs w/ cyan soul glow, Lava magma veins, Pyroblaze embers, Voltaic sparks!)
+  if (u.skin === 'undead') {
+    ctx.strokeStyle = '#e5dec6';
+    ctx.lineWidth = 1.9;
     for (let r = 0; r < 3; r++) {
       const ry = shoulderY + 5 + r * 4.5;
       ctx.beginPath();
@@ -322,16 +321,61 @@ export function drawStickmanUnit(
       ctx.lineTo(shoulderX + 4, ry);
       ctx.stroke();
     }
-  } else if (u.skin === 'lava' || u.skin === 'pyroblaze') {
-    ctx.strokeStyle = u.skin === 'pyroblaze' ? '#ffe545' : '#ff6a14';
-    ctx.lineWidth = 2.2;
+    ctx.fillStyle = '#6ef2ff';
+    ctx.beginPath();
+    ctx.arc(shoulderX, shoulderY + 9, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (u.skin === 'savage') {
+    ctx.strokeStyle = '#c95d12';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(shoulderX - 4, shoulderY + 4);
+    ctx.lineTo(hipX + 4, hipY - 3);
+    ctx.stroke();
+  } else if (u.skin === 'lava') {
+    ctx.strokeStyle = '#ff9d1a';
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.moveTo(shoulderX - 1, shoulderY + 3);
-    ctx.lineTo(hipX + 1, hipY - 3);
+    ctx.lineTo(hipX + 2, (shoulderY + hipY) * 0.5);
+    ctx.lineTo(hipX - 1, hipY - 3);
+    ctx.stroke();
+  } else if (u.skin === 'pyroblaze') {
+    // Official SW:L Wiki: Pyroblaze units constantly emit glowing embers from their bodies!
+    for (let e = 0; e < 3; e++) {
+      const p = (time * 1.9 + e * 0.34 + u.id * 0.17) % 1;
+      const ex = (Math.sin(time * 5 + e * 2.1 + u.id) * 9);
+      const ey = -16 - p * 44;
+      ctx.fillStyle = p < 0.5 ? '#fff054' : '#ff7314';
+      ctx.globalAlpha = alpha * (1 - p);
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2.3 * (1 - p * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = alpha;
+  } else if (u.skin === 'voltaic') {
+    // Subtle crackling electric cyan spark around torso!
+    const sp = Math.sin(time * 18 + u.id);
+    if (sp > 0.35) {
+      ctx.strokeStyle = '#5eeeff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(shoulderX - 6, shoulderY + 4);
+      ctx.lineTo(shoulderX - 1, shoulderY + 9);
+      ctx.lineTo(shoulderX - 5, shoulderY + 14);
+      ctx.stroke();
+    }
+  } else if (u.skin === 'vamp') {
+    // Subtle glowing electric cyan chaos rune on chest
+    ctx.strokeStyle = '#35f3ff';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(shoulderX - 2, shoulderY + 6);
+    ctx.lineTo(shoulderX + 2, shoulderY + 12);
     ctx.stroke();
   }
 
-  // ---- ARCHIDON QUIVER SLUNG BEHIND BACK (exact golden/brown quiver!) ----
+  // ---- ARCHIDON QUIVER SLUNG BEHIND BACK (100% OFFICIAL EXTRACTED QUIVER PNGs FOR ALL 10 SKINS!) ----
   if (u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon') {
     drawArchidonQuiver(ctx, u, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit);
   }
@@ -343,16 +387,20 @@ export function drawStickmanUnit(
   ctx.arc(headX, headY, headR, 0, Math.PI * 2);
   ctx.fill();
 
-  // Sharp expressive white/glowing eyes (Deads, Bosses, Skins)
-  if (isDeadUnit || u.skin === 'vamp' || u.skin === 'voltaic' || u.skin === 'lava' || u.skin === 'pyroblaze') {
+  // Expressive glowing eyes for skins & Pouncer Dead
+  if (u.type === 'pouncer_dead' || u.skin === 'vamp' || u.skin === 'voltaic' || u.skin === 'lava' || u.skin === 'pyroblaze' || u.skin === 'undead') {
     ctx.fillStyle =
       u.type === 'pouncer_dead'
         ? '#ffe838'
-        : isDeadUnit
-        ? '#9dff4f'
-        : skinCfg.accentColor;
+        : u.skin === 'vamp'
+        ? '#35f3ff'
+        : u.skin === 'voltaic'
+        ? '#5eeeff'
+        : u.skin === 'undead'
+        ? '#6ef2ff'
+        : '#ffaa1d';
     ctx.beginPath();
-    ctx.ellipse(headX + headR * 0.45, headY - 1, 2.5, 1.7, -0.25, 0, Math.PI * 2);
+    ctx.ellipse(headX + headR * 0.44, headY - 1, 2.4, 1.6, -0.25, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -398,44 +446,67 @@ export function drawStickmanUnit(
   drawUnitOverlays(ctx, u, screenX, baseY, s, time);
 }
 
-function drawOfficialBossSprite(
+function drawOfficialUnitSprite(
   ctx: CanvasRenderingContext2D,
   u: BattleUnit,
+  url: string,
   screenX: number,
   baseY: number,
   s: number,
   fallAngle: number,
   time: number
 ): boolean {
-  const url =
-    u.type === 'final_boss'
-      ? ASSETS.battle.finalBoss
-      : u.type === 'griffon'
-      ? ASSETS.battle.griffon
-      : ASSETS.battle.kaiRider;
   const img = getLoadedImage(url);
   if (!img) return false;
 
-  const walking = u.state === 'move';
-  const stompBob = walking ? Math.abs(Math.sin(u.animTime * 5.2)) * 8 : Math.sin(time * 2.5) * 2;
-  const walkRock = walking ? Math.sin(u.animTime * 5.2) * 0.055 : 0;
+  const isBig =
+    u.type === 'final_boss' ||
+    u.type === 'griffon' ||
+    u.type === 'kai_rider' ||
+    u.type === 'stone_giant' ||
+    u.type === 'giant' ||
+    u.type === 'giant_spearton_dead';
+
+  const walking = u.state === 'move' || u.state === 'return_gold';
+  const freq = isBig ? 5.2 : 9.4;
+  const stompBob = walking ? Math.abs(Math.sin(u.animTime * freq)) * (isBig ? 7.5 : 4.2) : Math.sin(time * 2.8 + u.id) * 1.4;
+  const walkRock = walking ? Math.sin(u.animTime * freq) * (isBig ? 0.055 : 0.075) : 0;
   const atkP = u.state === 'attack' ? u.attackAnimProgress : 0;
   const swingTilt =
     u.state === 'attack'
-      ? atkP < 0.35
-        ? -0.22 * (atkP / 0.35)
-        : -0.22 + 0.48 * Math.sin(((atkP - 0.35) / 0.65) * Math.PI)
+      ? atkP < 0.34
+        ? -0.22 * (atkP / 0.34)
+        : -0.22 + 0.48 * Math.sin(((atkP - 0.34) / 0.66) * Math.PI)
       : 0;
+  const lungeX = u.state === 'attack' ? Math.sin(atkP * Math.PI) * (isBig ? 12 : 9) * u.facing : 0;
 
-  // Natural facing in official images: final_boss faces LEFT (-1), griffon faces RIGHT (+1), kai_rider faces RIGHT (+1)
-  const spriteNaturalFacing = u.type === 'final_boss' ? -1 : 1;
-  const targetH = u.type === 'final_boss' ? 112 * s : u.type === 'griffon' ? 98 * s : 96 * s;
+  // Verified natural facing of each official transparent PNG:
+  // final_boss & deadkai face LEFT (-1); all other official unit PNGs face RIGHT (+1)!
+  const spriteNaturalFacing = u.type === 'final_boss' || u.type === 'deadkai' ? -1 : 1;
+  const heightMap: Partial<Record<BattleUnit['type'], number>> = {
+    final_boss: 114,
+    griffon: 100,
+    kai_rider: 98,
+    giant: 94,
+    stone_giant: 94,
+    giant_spearton_dead: 86,
+    meric: 72,
+    deadkai: 78,
+    spearton_dead: 74,
+    toxic_dead: 68,
+    dead: 64,
+    riser_dead: 64,
+    native_spearman: 74,
+    minion: 62,
+    clubman: 62,
+  };
+  const targetH = (heightMap[u.type] ?? 72) * s;
   const aspect = img.naturalWidth / img.naturalHeight;
   const drawW = targetH * aspect;
   const drawH = targetH;
 
   ctx.save();
-  ctx.translate(screenX, baseY - stompBob);
+  ctx.translate(screenX + lungeX, baseY - stompBob);
   if (fallAngle !== 0) ctx.rotate(fallAngle);
   ctx.scale(u.facing * spriteNaturalFacing, 1);
   ctx.rotate(walkRock + swingTilt);
@@ -444,11 +515,13 @@ function drawOfficialBossSprite(
     ctx.filter = 'brightness(2.4) contrast(1.2)';
   } else if (u.freezeTimer > 0) {
     ctx.filter = 'hue-rotate(170deg) saturate(1.8) brightness(1.3)';
+  } else if (u.rageTimer > 0 || u.madnessTimer > 0) {
+    ctx.filter = 'drop-shadow(0 0 8px rgba(255,60,20,0.85))';
   }
-  ctx.drawImage(img, -drawW * 0.48, -drawH + 6, drawW, drawH);
+  ctx.drawImage(img, -drawW * 0.5, -drawH + 5, drawW, drawH);
   ctx.filter = 'none';
 
-  // Draw stuck arrows right on the giant boss!
+  // Stuck arrows directly on official sprite!
   for (const sa of u.stuckArrows) {
     ctx.save();
     ctx.translate(sa.offsetX * u.facing * spriteNaturalFacing, -sa.offsetY);
@@ -456,7 +529,7 @@ function drawOfficialBossSprite(
     ctx.strokeStyle = '#1f1812';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(-18, 0);
+    ctx.moveTo(-16, 0);
     ctx.lineTo(4, 0);
     ctx.stroke();
     ctx.restore();
@@ -528,7 +601,7 @@ function drawMinerGroundSack(
   ctx.rotate(-0.18);
 
   if (u.skin === 'leaf') {
-    // Leaf skin woven vine & berry bush sack (from skin_menu / ss_3!)
+    // Leaf skin woven vine & orange blossom sack
     ctx.fillStyle = '#5c3c18';
     ctx.strokeStyle = '#2b1b0a';
     ctx.lineWidth = 2;
@@ -542,10 +615,48 @@ function drawMinerGroundSack(
       ctx.arc(i * 6, -4 + (i % 2) * 3, 5.5, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = '#ff5917';
+    ctx.fillStyle = '#ff571a';
     ctx.beginPath();
-    ctx.arc(-6, -4, 2.3, 0, Math.PI * 2);
-    ctx.arc(5, -2, 2.3, 0, Math.PI * 2);
+    ctx.arc(-6, -4, 2.4, 0, Math.PI * 2);
+    ctx.arc(5, -2, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (u.skin === 'salvage') {
+    // Salvage bolted wooden plank crate-bag with riveted scrap iron straps
+    const rw = sackW * 1.1;
+    const rh = sackH * 1.45;
+    ctx.fillStyle = '#7d4e21';
+    ctx.strokeStyle = '#2b1808';
+    ctx.lineWidth = 1.8;
+    ctx.fillRect(-rw * 0.5, -rh * 0.5, rw, rh);
+    ctx.strokeRect(-rw * 0.5, -rh * 0.5, rw, rh);
+    ctx.fillStyle = '#545a64';
+    ctx.fillRect(-rw * 0.52, -rh * 0.16, rw * 1.04, rh * 0.34);
+    ctx.strokeRect(-rw * 0.52, -rh * 0.16, rw * 1.04, rh * 0.34);
+    ctx.fillStyle = '#9aa4b2';
+    ctx.beginPath();
+    ctx.arc(-rw * 0.35, 0, 1.5, 0, Math.PI * 2);
+    ctx.arc(rw * 0.35, 0, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (u.skin === 'undead') {
+    // Undead bleached rib-bone cage holding a glowing cyan soul gem
+    ctx.fillStyle = '#332d25';
+    ctx.strokeStyle = '#dcd4bc';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, sackW * 0.56, sackH * 0.78, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#ece6d4';
+    ctx.lineWidth = 2;
+    for (let rx = -8; rx <= 8; rx += 5.3) {
+      ctx.beginPath();
+      ctx.moveTo(rx, -sackH * 0.65);
+      ctx.quadraticCurveTo(rx + 2, 0, rx, sackH * 0.65);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#6ef2ff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
     ctx.fill();
   } else {
     const sackColor =
@@ -554,19 +665,28 @@ function drawMinerGroundSack(
           ? '#e8c125'
           : '#b88f46'
         : u.skin === 'ice'
-        ? '#59a6e8'
-        : u.skin === 'lava' || u.skin === 'pyroblaze'
-        ? '#8f2511'
-        : u.skin === 'undead'
-        ? '#7b8c6b'
+        ? '#4c58d4'
+        : u.skin === 'savage'
+        ? '#c95d12'
+        : u.skin === 'lava'
+        ? '#591008'
+        : u.skin === 'pyroblaze'
+        ? '#1a1715'
         : u.skin === 'voltaic'
-        ? '#2e6ec9'
+        ? '#bda06d'
         : u.skin === 'vamp'
-        ? '#731424'
+        ? '#6e114c'
         : gearColor;
 
     ctx.fillStyle = sackColor;
-    ctx.strokeStyle = '#33220a';
+    ctx.strokeStyle =
+      u.skin === 'vamp'
+        ? '#35f3ff'
+        : u.skin === 'ice'
+        ? '#9ceeff'
+        : u.skin === 'pyroblaze'
+        ? '#ff7b14'
+        : '#2a1a08';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(sackW * 0.55, -2);
@@ -577,19 +697,82 @@ function drawMinerGroundSack(
     ctx.fill();
     ctx.stroke();
 
-    // Sack folds & golden ore glint
-    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(-sackW * 0.2, -sackH * 0.2);
-    ctx.quadraticCurveTo(sackW * 0.1, 0, sackW * 0.35, -1);
-    ctx.stroke();
-
-    if (fillRatio > 0.15) {
-      ctx.fillStyle = u.skin === 'ice' ? '#c7f5ff' : accentColor === '#d12420' ? '#ffea54' : accentColor;
+    // Skin-authentic surface details on sack
+    if (u.skin === 'vamp') {
+      // Electric cyan lightning veins across deep purple chaos sack
+      ctx.strokeStyle = '#35f3ff';
+      ctx.lineWidth = 1.7;
       ctx.beginPath();
-      ctx.arc(sackW * 0.2, -sackH * 0.35, 3 + fillRatio * 3, 0, Math.PI * 2);
+      ctx.moveTo(-sackW * 0.35, -2);
+      ctx.lineTo(-2, -4);
+      ctx.lineTo(5, 3);
+      ctx.lineTo(sackW * 0.3, -1);
+      ctx.stroke();
+    } else if (u.skin === 'voltaic') {
+      // Riveted brass straps + glowing sky-blue Tesla core
+      ctx.strokeStyle = '#78623e';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-5, -sackH * 0.7);
+      ctx.lineTo(-5, sackH * 0.7);
+      ctx.stroke();
+      ctx.fillStyle = '#4de6ff';
+      ctx.beginPath();
+      ctx.arc(3, 0, 3.8, 0, Math.PI * 2);
       ctx.fill();
+    } else if (u.skin === 'lava' || u.skin === 'pyroblaze') {
+      // Glowing molten magma veins / roaring embers
+      ctx.strokeStyle = u.skin === 'pyroblaze' ? '#fff04d' : '#ffaa1d';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-sackW * 0.3, -4);
+      ctx.lineTo(2, 1);
+      ctx.lineTo(sackW * 0.25, -3);
+      ctx.moveTo(2, 1);
+      ctx.lineTo(-4, 5);
+      ctx.stroke();
+    } else if (u.skin === 'savage') {
+      // Ivory bone fangs & emerald gem clasp
+      ctx.fillStyle = '#eee3c8';
+      for (let f = -8; f <= 6; f += 7) {
+        ctx.beginPath();
+        ctx.moveTo(f - 2, -sackH * 0.55);
+        ctx.lineTo(f, -sackH * 0.95);
+        ctx.lineTo(f + 2, -sackH * 0.55);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = '#36f254';
+      ctx.beginPath();
+      ctx.arc(2, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.skin === 'ice') {
+      // Bright white 4-point glacial frost sparkle
+      ctx.fillStyle = '#e5fbff';
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(1.8, -1.8);
+      ctx.lineTo(6, 0);
+      ctx.lineTo(1.8, 1.8);
+      ctx.lineTo(0, 6);
+      ctx.lineTo(-1.8, 1.8);
+      ctx.lineTo(-6, 0);
+      ctx.lineTo(-1.8, -1.8);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-sackW * 0.2, -sackH * 0.2);
+      ctx.quadraticCurveTo(sackW * 0.1, 0, sackW * 0.35, -1);
+      ctx.stroke();
+      if (fillRatio > 0.15) {
+        ctx.fillStyle = accentColor === '#d12420' ? '#ffea54' : accentColor;
+        ctx.beginPath();
+        ctx.arc(sackW * 0.2, -sackH * 0.35, 3 + fillRatio * 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
   ctx.restore();
@@ -647,24 +830,40 @@ function drawArchidonQuiver(
   ctx.translate(shoulderX - 8, shoulderY + 6);
   ctx.rotate(-0.42);
 
-  // Arrow fletchings sticking cleanly out top
-  ctx.strokeStyle = '#141414';
-  ctx.lineWidth = 2.1;
-  for (let a = -4; a <= 4; a += 3.5) {
-    ctx.beginPath();
-    ctx.moveTo(a, -11);
-    ctx.lineTo(a, -20);
-    ctx.stroke();
-    ctx.fillStyle = isGoldUnit ? '#2b2408' : '#1a1a1a';
-    ctx.beginPath();
-    ctx.moveTo(a - 2.5, -17);
-    ctx.lineTo(a, -21);
-    ctx.lineTo(a + 2.5, -17);
-    ctx.closePath();
-    ctx.fill();
+  // ALL 10 SKINS HAVE VERIFIED OFFICIAL EXTRACTED QUIVER PNGs!
+  const quiverUrl = isGoldUnit ? ASSETS.skinQuivers.classic : ASSETS.skinQuivers[u.skin];
+  const qImg = quiverUrl ? getLoadedImage(quiverUrl) : null;
+
+  // Arrow fletchings sticking out behind the quiver top (salvage_quiver already has fletchings baked in!)
+  if (u.skin !== 'salvage' || !qImg) {
+    ctx.strokeStyle = '#141414';
+    ctx.lineWidth = 2.0;
+    for (let a = -3.5; a <= 3.5; a += 3.5) {
+      ctx.beginPath();
+      ctx.moveTo(a, -11);
+      ctx.lineTo(a, -20);
+      ctx.stroke();
+      ctx.fillStyle = isGoldUnit ? '#2b2408' : '#1a1a1a';
+      ctx.beginPath();
+      ctx.moveTo(a - 2.4, -17);
+      ctx.lineTo(a, -21);
+      ctx.lineTo(a + 2.4, -17);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 
-  // Quiver cylinder
+  if (qImg && (u.skin !== 'classic' || isGoldUnit || u.armorTier >= 1)) {
+    const aspect = qImg.naturalWidth / qImg.naturalHeight;
+    const qH = u.skin === 'salvage' ? 33 : 29;
+    const qW = Math.min(20, Math.max(10, qH * aspect));
+    const offsetY = u.skin === 'salvage' ? -qH * 0.54 : -qH * 0.46;
+    ctx.drawImage(qImg, -qW * 0.5, offsetY, qW, qH);
+    ctx.restore();
+    return;
+  }
+
+  // Fallback / Classic Lv0 leather quiver cylinder
   const qCol = isGoldUnit || u.armorTier >= 2 ? '#f5c218' : u.skin === 'classic' ? '#7a4a1e' : gearColor;
   ctx.fillStyle = qCol;
   ctx.strokeStyle = '#241608';
@@ -678,7 +877,6 @@ function drawArchidonQuiver(
   ctx.fill();
   ctx.stroke();
 
-  // Top rim highlight
   ctx.fillStyle = isGoldUnit || u.armorTier >= 2 ? '#fff4a6' : accentColor;
   ctx.fillRect(-5.5, -12.5, 11, 2.5);
   ctx.restore();
@@ -733,7 +931,36 @@ function drawHeadgear(
     }
   }
 
-  // 2. SPEARTON CLASSIC LV2-3 — REAL OFFICIAL HD GLADIATOR HELMET SPRITE!
+  // 2. SKINNED SPEARTONS WITH OFFICIAL EXTRACTED HELMET PNGs (leaf, ice, savage, vamp, pyroblaze)!
+  if (
+    (u.type === 'spearton' || u.type === 'elite_spearton') &&
+    u.skin !== 'classic'
+  ) {
+    const spHelmUrl = ASSETS.skinSpHelms[u.skin];
+    if (spHelmUrl) {
+      const img = getLoadedImage(spHelmUrl);
+      if (img) {
+        const aspect = img.naturalWidth / img.naturalHeight;
+        const drawH =
+          u.skin === 'savage'
+            ? 29
+            : u.skin === 'pyroblaze'
+            ? 28
+            : u.skin === 'ice'
+            ? 27
+            : u.skin === 'vamp'
+            ? 24
+            : 26;
+        const drawW = drawH * aspect;
+        const ox = u.skin === 'savage' ? -drawW * 0.46 : -drawW * 0.55;
+        const oy = u.skin === 'vamp' ? -drawH * 0.72 : -drawH * 0.64;
+        ctx.drawImage(img, hx + ox, hy + oy, drawW, drawH);
+        return;
+      }
+    }
+  }
+
+  // 3. SPEARTON CLASSIC LV2-3 — REAL OFFICIAL HD GLADIATOR HELMET SPRITE!
   if (
     (u.type === 'spearton' || u.type === 'elite_spearton') &&
     u.skin === 'classic' &&
@@ -746,7 +973,7 @@ function drawHeadgear(
     }
   }
 
-  // 3. OTHER SPEARTONS (Lv0-1, Skins, Spearton Dead, Stone Giant) — High-detail Corinthian Helm + Sweeping Plume!
+  // 4. OTHER SPEARTONS (Classic Lv0-1, Lava, Voltaic, Salvage, Undead, Spearton Dead, Stone Giant)
   if (
     u.type === 'spearton' ||
     u.type === 'golden_spearton' ||
@@ -755,19 +982,114 @@ function drawHeadgear(
     u.type === 'giant_spearton_dead' ||
     u.type === 'stone_giant'
   ) {
+    if (u.skin === 'voltaic') {
+      // Riveted antique brass steampunk Corinthian visor with glowing cyan Tesla fin & eye slit
+      ctx.fillStyle = '#4de6ff';
+      ctx.beginPath();
+      ctx.moveTo(hx - hr - 6, hy - 2);
+      ctx.lineTo(hx - hr - 8, hy - hr - 8);
+      ctx.lineTo(hx + 2, hy - hr - 11);
+      ctx.lineTo(hx + hr + 4, hy - hr - 4);
+      ctx.lineTo(hx + 2, hy - hr + 2);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#bda06d';
+      ctx.strokeStyle = '#3b2d18';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(hx, hy - 1, hr + 2.4, Math.PI * 0.85, Math.PI * 2.12);
+      ctx.lineTo(hx + hr + 2, hy + 7);
+      ctx.lineTo(hx + 2, hy + 4);
+      ctx.lineTo(hx - hr - 2, hy + 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#4de6ff';
+      ctx.fillRect(hx + 1, hy - 3, 8, 3);
+      return;
+    }
+
+    if (u.skin === 'salvage') {
+      // Bolted scrap-iron bucket helm with wooden plank crest & rivets
+      ctx.fillStyle = '#7d4e21';
+      ctx.strokeStyle = '#291708';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(hx - hr - 4, hy - 4);
+      ctx.lineTo(hx - 2, hy - hr - 10);
+      ctx.lineTo(hx + 6, hy - hr - 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#545a64';
+      ctx.strokeStyle = '#1b1d22';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(hx - hr - 2, hy - hr - 1.5, (hr + 2) * 2, hr * 2 + 4, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#121212';
+      ctx.fillRect(hx + 1, hy - 2.5, 8, 3.2);
+      ctx.fillStyle = '#b4bdc9';
+      ctx.beginPath();
+      ctx.arc(hx - 6, hy - 5, 1.3, 0, Math.PI * 2);
+      ctx.arc(hx - 6, hy + 4, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (u.skin === 'undead') {
+      // Bleached rib-crested bone skull helmet with dorsal spine ribs & glowing cyan soul gem!
+      ctx.fillStyle = '#dcd4bc';
+      ctx.strokeStyle = '#332d22';
+      ctx.lineWidth = 1.5;
+      // Fanning dorsal bone spines
+      for (let i = -3; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(hx + i * 3.2, hy - hr);
+        ctx.lineTo(hx + i * 4.4 - 2, hy - hr - 9 + Math.abs(i));
+        ctx.lineTo(hx + i * 3.2 + 2.4, hy - hr);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(hx, hy - 1, hr + 2.2, Math.PI * 0.85, Math.PI * 2.15);
+      ctx.lineTo(hx + hr + 2.5, hy + 6);
+      ctx.lineTo(hx + 2, hy + 4);
+      ctx.lineTo(hx - hr - 2, hy + 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Glowing pale cyan soul gem on forehead + dark eye socket
+      ctx.fillStyle = '#120e0b';
+      ctx.beginPath();
+      ctx.ellipse(hx + 5, hy - 0.5, 3, 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#6ef2ff';
+      ctx.beginPath();
+      ctx.arc(hx + 2, hy - 6, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
     const helmColor =
       u.type === 'stone_giant'
         ? '#8c949e'
         : isGoldUnit
         ? '#f5c22e'
+        : u.skin === 'lava'
+        ? '#591008'
         : u.skin === 'classic'
         ? u.armorTier >= 1
           ? '#a3a8b0'
           : '#8a7352'
         : gearColor;
-    const plumeCol = isGoldUnit ? '#f7e188' : u.skin === 'classic' ? '#d41b17' : accentColor;
+    const plumeCol = isGoldUnit ? '#f7e188' : u.skin === 'lava' ? '#ffaa1d' : u.skin === 'classic' ? '#d41b17' : accentColor;
 
-    // Sweeping Spartan mohawk plume!
+    // Sweeping Spartan mohawk / flame plume!
     ctx.fillStyle = plumeCol;
     ctx.strokeStyle = '#260808';
     ctx.lineWidth = 1.5;
@@ -792,15 +1114,26 @@ function drawHeadgear(
     ctx.fill();
     ctx.stroke();
 
+    if (u.skin === 'lava') {
+      // Glowing magma crack veins across volcanic helm
+      ctx.strokeStyle = '#ffaa1d';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(hx - 6, hy - 4);
+      ctx.lineTo(hx, hy - 7);
+      ctx.lineTo(hx + 4, hy - 3);
+      ctx.stroke();
+    }
+
     // Glowing eye slit
-    ctx.fillStyle = u.skin === 'ice' ? '#c7f7ff' : '#ffffff';
+    ctx.fillStyle = u.skin === 'lava' ? '#ffea42' : u.skin === 'ice' ? '#c7f7ff' : '#ffffff';
     ctx.beginPath();
     ctx.ellipse(hx + 4.5, hy - 1, 3.2, 1.8, -0.2, 0, Math.PI * 2);
     ctx.fill();
     return;
   }
 
-  // 4. MAGIKILL — REAL OFFICIAL GOLDEN CONICAL WIZARD HAT (Classic Lv2-3) or Exact MagikillLegacy.png Tall Hat with Top Pom-Pom!
+  // 5. MAGIKILL — Official Classic Hat + 1:1 Skin Hats Matching All 10 Official Skin Cards!
   if (u.type === 'magikill') {
     if (u.skin === 'classic' && u.armorTier >= 2) {
       const img = getLoadedImage(ASSETS.equip.magikillHat);
@@ -809,8 +1142,198 @@ function drawHeadgear(
         return;
       }
     }
-    ctx.fillStyle = u.skin === 'classic' ? (u.armorTier >= 1 ? '#b8941c' : '#0a0a0a') : gearColor;
-    ctx.strokeStyle = '#18141e';
+
+    if (u.skin === 'voltaic') {
+      // Official voltaic.png card: curved riveted brass wizard hat w/ cyan glowing band gems & lightning tip!
+      ctx.fillStyle = '#78623e';
+      ctx.strokeStyle = '#291f10';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(hx, hy - hr + 3, hr + 10, 3.8, -0.04, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#9e8253';
+      ctx.beginPath();
+      ctx.moveTo(hx - hr - 2, hy - hr + 2);
+      ctx.quadraticCurveTo(hx - 8, hy - hr - 14, hx - 12, hy - hr - 20);
+      ctx.quadraticCurveTo(hx + 4, hy - hr - 19, hx + hr + 2, hy - hr + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Brass band & cyan glowing Tesla gems
+      ctx.fillStyle = '#4de6ff';
+      for (const gx of [-6, 0, 6]) {
+        ctx.fillRect(hx + gx - 1.5, hy - hr - 2, 3, 4);
+      }
+      // Spark at curved tip
+      ctx.beginPath();
+      ctx.arc(hx - 12, hy - hr - 20, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (u.skin === 'vamp') {
+      // Official vamp.png card: sweeping deep chaos-purple hooded cowl with electric cyan lightning veins!
+      ctx.fillStyle = '#6e114c';
+      ctx.strokeStyle = '#26041a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(hx - hr - 8, hy + 4);
+      ctx.quadraticCurveTo(hx - hr - 10, hy - hr - 12, hx + 2, hy - hr - 14);
+      ctx.quadraticCurveTo(hx + hr + 8, hy - hr - 8, hx + hr + 5, hy + 1);
+      ctx.quadraticCurveTo(hx + 2, hy - 3, hx - hr - 3, hy + 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Electric cyan veins & glowing horn crest
+      ctx.strokeStyle = '#35f3ff';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(hx - hr - 4, hy - 2);
+      ctx.lineTo(hx - 2, hy - hr - 7);
+      ctx.lineTo(hx + 7, hy - hr - 10);
+      ctx.moveTo(hx - 3, hy - hr - 1);
+      ctx.lineTo(hx + 6, hy - hr + 1);
+      ctx.stroke();
+      return;
+    }
+
+    if (u.skin === 'pyroblaze') {
+      // Official pyroblaze.png card: charred black brim roaring straight up into blazing yellow-orange flames!
+      ctx.fillStyle = '#ff6b0a';
+      ctx.beginPath();
+      ctx.moveTo(hx - hr - 3, hy - hr + 2);
+      ctx.lineTo(hx - 8, hy - hr - 16);
+      ctx.lineTo(hx - 3, hy - hr - 9);
+      ctx.lineTo(hx + 1, hy - hr - 23);
+      ctx.lineTo(hx + 5, hy - hr - 11);
+      ctx.lineTo(hx + 10, hy - hr - 15);
+      ctx.lineTo(hx + hr + 2, hy - hr + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff04d';
+      ctx.beginPath();
+      ctx.moveTo(hx - 6, hy - hr + 1);
+      ctx.lineTo(hx - 1, hy - hr - 15);
+      ctx.lineTo(hx + 4, hy - hr - 6);
+      ctx.lineTo(hx + 7, hy - hr + 1);
+      ctx.closePath();
+      ctx.fill();
+      // Charred black wide brim with magma cracks
+      ctx.fillStyle = '#1a1715';
+      ctx.strokeStyle = '#ff7b14';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(hx, hy - hr + 3, hr + 10, 3.8, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      return;
+    }
+
+    if (u.skin === 'salvage') {
+      // Official salvage.png card: bolted dark-iron brim + patched wood & ivory bone pyramid cone!
+      ctx.fillStyle = '#7d4e21';
+      ctx.strokeStyle = '#261708';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(hx - hr - 1, hy - hr + 2);
+      ctx.lineTo(hx - 2, hy - hr - 22);
+      ctx.lineTo(hx + hr + 2, hy - hr + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Ivory bone center patch & dark iron cap
+      ctx.fillStyle = '#e8dec5';
+      ctx.beginPath();
+      ctx.moveTo(hx - 3, hy - hr + 1);
+      ctx.lineTo(hx - 1, hy - hr - 12);
+      ctx.lineTo(hx + 4, hy - hr + 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#545a64';
+      ctx.strokeStyle = '#1b1d22';
+      ctx.beginPath();
+      ctx.roundRect(hx - hr - 9, hy - hr, (hr + 9) * 2, 5.5, 2);
+      ctx.fill();
+      ctx.stroke();
+      return;
+    }
+
+    if (u.skin === 'undead') {
+      // Official undead.png card: arched skeletal ribcage hood with spinal spikes & cyan forehead gem!
+      ctx.fillStyle = '#dcd4bc';
+      ctx.strokeStyle = '#332b20';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(hx - 1, hy - 3, hr + 5, Math.PI * 0.78, Math.PI * 2.15);
+      ctx.lineTo(hx + hr + 5, hy + 2);
+      ctx.lineTo(hx - hr - 5, hy + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#6b604e';
+      ctx.lineWidth = 1.3;
+      for (let r = -6; r <= 6; r += 3) {
+        ctx.beginPath();
+        ctx.moveTo(hx + r, hy - hr - 5);
+        ctx.lineTo(hx + r * 0.8, hy + 1);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#6ef2ff';
+      ctx.beginPath();
+      ctx.arc(hx + 3, hy - hr - 1, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (u.skin === 'savage') {
+      // Official savage.png card: horned ivory wolf-skull mask with orange fur mane & glowing emerald eye!
+      ctx.fillStyle = '#c95d12';
+      ctx.beginPath();
+      ctx.arc(hx - 2, hy - 2, hr + 4.5, Math.PI * 0.7, Math.PI * 2.1);
+      ctx.fill();
+      // Antlers / bone horns
+      ctx.strokeStyle = '#2e241b';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(hx - 4, hy - hr - 2);
+      ctx.quadraticCurveTo(hx - 12, hy - hr - 14, hx - 3, hy - hr - 18);
+      ctx.moveTo(hx + 2, hy - hr - 2);
+      ctx.quadraticCurveTo(hx - 2, hy - hr - 14, hx + 6, hy - hr - 16);
+      ctx.stroke();
+      // Wolf skull snout
+      ctx.fillStyle = '#e8dfc8';
+      ctx.strokeStyle = '#362a1d';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(hx - 5, hy - hr - 2);
+      ctx.lineTo(hx + hr + 8, hy - 1);
+      ctx.lineTo(hx + 2, hy + 3);
+      ctx.lineTo(hx - 7, hy - 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#36f254';
+      ctx.beginPath();
+      ctx.arc(hx + 4, hy - 4, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    // Classic Lv0-1, Leaf, Ice, Lava tall conical wizard hats with authentic skin details!
+    ctx.fillStyle =
+      u.skin === 'classic'
+        ? u.armorTier >= 1
+          ? '#b8941c'
+          : '#0a0a0a'
+        : u.skin === 'lava'
+        ? '#591008'
+        : u.skin === 'ice'
+        ? '#4c58d4'
+        : u.skin === 'leaf'
+        ? '#1f8a2c'
+        : gearColor;
+    ctx.strokeStyle = u.skin === 'ice' ? '#c9f6ff' : u.skin === 'lava' ? '#ffaa1d' : '#18141e';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.ellipse(hx, hy - hr + 3, hr + 9.5, 3.8, -0.06, 0, Math.PI * 2);
@@ -818,20 +1341,97 @@ function drawHeadgear(
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(hx - hr - 1.5, hy - hr + 2);
-    ctx.quadraticCurveTo(hx - 4, hy - hr - 11, hx - 1, hy - hr - 24);
+    ctx.quadraticCurveTo(hx - 6, hy - hr - 12, hx - (u.skin === 'lava' || u.skin === 'ice' ? 7 : 1), hy - hr - 24);
     ctx.lineTo(hx + hr + 1.5, hy - hr + 2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Exact MagikillLegacy.png pom-pom ball at hat peak
-    ctx.beginPath();
-    ctx.arc(hx - 1, hy - hr - 26.5, 2.3, 0, Math.PI * 2);
-    ctx.fill();
+
+    if (u.skin === 'leaf') {
+      ctx.fillStyle = '#ff571a';
+      ctx.beginPath();
+      ctx.arc(hx - 3, hy - hr - 6, 2.5, 0, Math.PI * 2);
+      ctx.arc(hx + 4, hy - hr - 2, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.skin === 'ice') {
+      ctx.fillStyle = '#e8fcff';
+      ctx.beginPath();
+      ctx.arc(hx - 1, hy - hr - 8, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.skin === 'lava') {
+      ctx.strokeStyle = '#ffaa1d';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(hx - 5, hy - hr - 1);
+      ctx.lineTo(hx - 1, hy - hr - 10);
+      ctx.lineTo(hx + 3, hy - hr - 3);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(hx - 1, hy - hr - 26.5, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
     return;
   }
 
-  // 5. SWORDWRATH — Iconic Jeweled Golden Helmet (Lv3) / Tiered Helm / Skin Headgear (matching user_control_swl.jpg!)
+  // 6. SWORDWRATH — Official Extracted Skin Helmets (6 skins + Pyroblaze) + Classic Jeweled Royal Helm!
   if (u.type === 'swordwrath' || u.type === 'elite_swordwrath') {
+    const swHelmUrl =
+      u.skin === 'pyroblaze' ? ASSETS.skinSpHelms.pyroblaze : ASSETS.skinSwHelms[u.skin];
+    if (swHelmUrl) {
+      const img = getLoadedImage(swHelmUrl);
+      if (img) {
+        const aspect = img.naturalWidth / img.naturalHeight;
+        const drawH = u.skin === 'undead' ? 18 : u.skin === 'pyroblaze' ? 23 : 22;
+        const drawW = drawH * aspect;
+        const ox = u.skin === 'vamp' ? -drawW * 0.44 : -drawW * 0.5;
+        const oy = u.skin === 'undead' ? -drawH * 0.88 : -drawH * 0.66;
+        ctx.drawImage(img, hx + ox, hy + oy, drawW, drawH);
+        return;
+      }
+    }
+
+    if (u.skin === 'voltaic') {
+      // Riveted brass Tesla helmet with sky-blue visor & crackling twin fins
+      ctx.fillStyle = '#bda06d';
+      ctx.strokeStyle = '#3b2d18';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(hx, hy - 1.5, hr + 2.4, Math.PI * 0.9, Math.PI * 2.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#4de6ff';
+      ctx.fillRect(hx - 4, hy - 5, 11, 2.8);
+      ctx.beginPath();
+      ctx.moveTo(hx - 3, hy - hr - 2);
+      ctx.lineTo(hx + 2, hy - hr - 10);
+      ctx.lineTo(hx + 5, hy - hr - 2);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+
+    if (u.skin === 'salvage') {
+      // Bolted scrap-iron & wooden-plank Swordwrath helm
+      ctx.fillStyle = '#545a64';
+      ctx.strokeStyle = '#1b1d22';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(hx, hy - 1.5, hr + 2.4, Math.PI * 0.9, Math.PI * 2.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#7d4e21';
+      ctx.fillRect(hx - hr - 1, hy - 4, (hr + 1) * 2, 3.2);
+      ctx.fillStyle = '#b4bdc9';
+      ctx.beginPath();
+      ctx.arc(hx - 5, hy - 2.4, 1.2, 0, Math.PI * 2);
+      ctx.arc(hx + 5, hy - 2.4, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
     if (u.skin === 'classic' && u.armorTier >= 1) {
       const hCol = u.armorTier >= 3 ? '#dbb425' : u.armorTier === 2 ? '#b38b40' : '#8a9199';
       ctx.fillStyle = hCol;
@@ -862,30 +1462,90 @@ function drawHeadgear(
     }
   }
 
-  // 6. GIANT LAVA / SKIN MASK (matching ref_ss5.png!)
+  // 7. GIANT SKIN MASKS (for lava, salvage, vamp, pyroblaze — leaf/ice/savage/undead/voltaic use full official Giant PNGs!)
   if (u.type === 'giant' && u.skin !== 'classic') {
-    ctx.fillStyle = u.skin === 'lava' ? '#665b54' : gearColor;
-    ctx.strokeStyle = '#1b1410';
+    if (u.skin === 'vamp') {
+      ctx.fillStyle = '#6e114c';
+      ctx.strokeStyle = '#35f3ff';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(hx + 1, hy - 1, hr + 2.5, Math.PI * 0.75, Math.PI * 2.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Swept purple-cyan horns
+      ctx.fillStyle = '#35f3ff';
+      ctx.beginPath();
+      ctx.moveTo(hx - 4, hy - hr);
+      ctx.lineTo(hx - 12, hy - hr - 11);
+      ctx.lineTo(hx + 2, hy - hr - 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(hx + 6, hy - 2, 3.6, 2.1, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    if (u.skin === 'pyroblaze') {
+      // Roaring flame crown + charred soot mask
+      ctx.fillStyle = '#ff7b14';
+      ctx.beginPath();
+      ctx.moveTo(hx - 8, hy - hr + 1);
+      ctx.lineTo(hx - 4, hy - hr - 13);
+      ctx.lineTo(hx + 2, hy - hr - 6);
+      ctx.lineTo(hx + 7, hy - hr - 14);
+      ctx.lineTo(hx + 10, hy - hr + 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#1a1715';
+      ctx.strokeStyle = '#ff941a';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(hx + 2, hy, hr + 2, -Math.PI * 0.7, Math.PI * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff04d';
+      ctx.beginPath();
+      ctx.ellipse(hx + 6, hy - 2, 3.5, 2, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    if (u.skin === 'salvage') {
+      ctx.fillStyle = '#545a64';
+      ctx.strokeStyle = '#1b1d22';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(hx - hr - 2, hy - hr - 2, (hr + 2) * 2, hr * 2 + 4, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#7d4e21';
+      ctx.fillRect(hx - hr - 2, hy - 3, (hr + 2) * 2, 4);
+      ctx.fillStyle = '#ffd670';
+      ctx.fillRect(hx + 3, hy - 2.5, 6, 2.8);
+      return;
+    }
+    ctx.fillStyle = u.skin === 'lava' ? '#591008' : gearColor;
+    ctx.strokeStyle = u.skin === 'lava' ? '#ffaa1d' : '#1b1410';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(hx + 2, hy, hr + 1.5, -Math.PI * 0.65, Math.PI * 0.65);
+    ctx.arc(hx + 2, hy, hr + 1.8, -Math.PI * 0.65, Math.PI * 0.65);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = accentColor;
+    ctx.fillStyle = u.skin === 'lava' ? '#ffea42' : accentColor;
     ctx.beginPath();
     ctx.ellipse(hx + 6, hy - 2, 3.5, 2, -0.2, 0, Math.PI * 2);
     ctx.fill();
     return;
   }
 
-  // 7. MINION — Exact Minion2.png Cracked Bone Skull Helmet with Dorsal Crest & Dark Eye Socket!
+  // 8. MINION — Exact Minion2.png Cracked Bone Skull Helmet with Dorsal Crest & Dark Eye Socket!
   if (u.type === 'minion') {
     ctx.save();
     ctx.fillStyle = '#c8bfb0';
     ctx.strokeStyle = '#362d24';
     ctx.lineWidth = 1.5;
-    // Skull dome + swept dorsal fin crest + jagged jaw cheek
     ctx.beginPath();
     ctx.moveTo(hx - hr + 1, hy - 2);
     ctx.quadraticCurveTo(hx - 3, hy - hr - 3, hx - 1, hy - hr - 9);
@@ -897,12 +1557,10 @@ function drawHeadgear(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Hollow dark skull eye socket
     ctx.fillStyle = '#120e0b';
     ctx.beginPath();
     ctx.ellipse(hx + 5.5, hy, 3.3, 2.3, 0.18, 0, Math.PI * 2);
     ctx.fill();
-    // Fine bone crack line
     ctx.strokeStyle = '#3b3228';
     ctx.lineWidth = 1.1;
     ctx.beginPath();
@@ -913,7 +1571,7 @@ function drawHeadgear(
     return;
   }
 
-  // 8. MERIC WHITE HEALER HOOD WITH GOLD TRIM
+  // 9. MERIC WHITE HEALER HOOD WITH GOLD TRIM
   if (u.type === 'meric') {
     ctx.fillStyle = '#1b202e';
     ctx.strokeStyle = '#ffe548';
@@ -925,10 +1583,9 @@ function drawHeadgear(
     return;
   }
 
-  // 9. MINER / ARCHIDON / SKIN HELMETS & FLOURISHES
+  // 10. MINER / ARCHIDON / ALL-SKIN HELMETS & FLOURISHES
   if (u.armorTier >= 1 || u.skin !== 'classic' || isGoldUnit || u.isChampion) {
     if (u.type === 'miner' && u.skin === 'classic' && u.armorTier >= 2) {
-      // Iconic golden miner crown-cap / bandana
       ctx.fillStyle = '#f0c419';
       ctx.strokeStyle = '#473404';
       ctx.lineWidth = 1.4;
@@ -943,8 +1600,37 @@ function drawHeadgear(
       return;
     }
 
-    ctx.fillStyle = isGoldUnit ? '#ffd038' : gearColor;
-    ctx.strokeStyle = '#1a1510';
+    // Use official extracted helmet PNGs on Archidon & Miner too where they look ultra crisp!
+    if (
+      (u.type === 'archidon' || u.type === 'elite_archidon') &&
+      (u.skin === 'leaf' || u.skin === 'ice' || u.skin === 'savage' || u.skin === 'lava' || u.skin === 'undead' || u.skin === 'vamp')
+    ) {
+      const hUrl = ASSETS.skinSwHelms[u.skin];
+      const hImg = hUrl ? getLoadedImage(hUrl) : null;
+      if (hImg) {
+        const aspect = hImg.naturalWidth / hImg.naturalHeight;
+        const drawH = u.skin === 'undead' ? 16 : 20;
+        const drawW = drawH * aspect;
+        ctx.drawImage(hImg, hx - drawW * 0.5, hy - drawH * (u.skin === 'undead' ? 0.88 : 0.68), drawW, drawH);
+        return;
+      }
+    }
+
+    ctx.fillStyle =
+      isGoldUnit
+        ? '#ffd038'
+        : u.skin === 'vamp'
+        ? '#6e114c'
+        : u.skin === 'voltaic'
+        ? '#bda06d'
+        : u.skin === 'salvage'
+        ? '#545a64'
+        : u.skin === 'pyroblaze'
+        ? '#1a1715'
+        : u.skin === 'undead'
+        ? '#dcd4bc'
+        : gearColor;
+    ctx.strokeStyle = u.skin === 'vamp' ? '#35f3ff' : u.skin === 'voltaic' ? '#4de6ff' : '#1a1510';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.arc(hx, hy - 1, hr + 1.8, Math.PI * 0.92, Math.PI * 2.08);
@@ -960,17 +1646,23 @@ function drawHeadgear(
       ctx.moveTo(hx + 4, hy - hr);
       ctx.lineTo(hx + 9, hy - hr - 8);
       ctx.stroke();
+      if (u.skin === 'savage') {
+        ctx.fillStyle = '#36f254';
+        ctx.beginPath();
+        ctx.arc(hx + 3, hy - hr + 2, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else if (u.skin === 'leaf') {
       ctx.fillStyle = '#24b838';
       ctx.beginPath();
       ctx.ellipse(hx - 3, hy - hr - 3, 6.5, 3, -0.4, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ff5719';
+      ctx.fillStyle = '#ff571a';
       ctx.beginPath();
       ctx.arc(hx + 2, hy - hr - 3, 2, 0, Math.PI * 2);
       ctx.fill();
     } else if (u.skin === 'ice') {
-      ctx.fillStyle = '#9eeeff';
+      ctx.fillStyle = '#c9f6ff';
       ctx.beginPath();
       ctx.moveTo(hx - 4, hy - hr);
       ctx.lineTo(hx + 2, hy - hr - 10);
@@ -978,7 +1670,7 @@ function drawHeadgear(
       ctx.closePath();
       ctx.fill();
     } else if (u.skin === 'lava' || u.skin === 'pyroblaze') {
-      ctx.fillStyle = '#ff7b14';
+      ctx.fillStyle = u.skin === 'pyroblaze' ? '#fff04d' : '#ff7b14';
       ctx.beginPath();
       ctx.moveTo(hx - 5, hy - hr);
       ctx.lineTo(hx - 1, hy - hr - 10);
@@ -986,6 +1678,27 @@ function drawHeadgear(
       ctx.lineTo(hx + 8, hy - hr - 9);
       ctx.lineTo(hx + 6, hy - hr);
       ctx.closePath();
+      ctx.fill();
+    } else if (u.skin === 'vamp') {
+      ctx.fillStyle = '#35f3ff';
+      ctx.beginPath();
+      ctx.moveTo(hx - 3, hy - hr);
+      ctx.lineTo(hx - 8, hy - hr - 8);
+      ctx.lineTo(hx + 2, hy - hr - 2);
+      ctx.closePath();
+      ctx.fill();
+    } else if (u.skin === 'voltaic') {
+      ctx.fillStyle = '#4de6ff';
+      ctx.beginPath();
+      ctx.moveTo(hx - 2, hy - hr);
+      ctx.lineTo(hx + 2, hy - hr - 9);
+      ctx.lineTo(hx + 5, hy - hr);
+      ctx.closePath();
+      ctx.fill();
+    } else if (u.skin === 'undead') {
+      ctx.fillStyle = '#6ef2ff';
+      ctx.beginPath();
+      ctx.arc(hx + 2, hy - hr + 1, 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -1008,39 +1721,151 @@ function drawWeaponsAndArms(
   ctx.strokeStyle = bodyColor;
   ctx.lineWidth = isGiant ? 10.0 : 6.0;
 
-  // 1. MINER: Sweeping Iconic Curved Pickaxe!
+  // 1. MINER: Official Salvage Pickaxe PNG + 1:1 Skin-Accurate Pickaxes!
   if (u.type === 'miner') {
     ctx.save();
     ctx.translate(sx + 2, sy + 2);
     ctx.rotate(swingAngle);
     drawLimb(ctx, 0, 0, 9, 6, 15, 2);
 
+    if (u.skin === 'salvage') {
+      const pickImg = getLoadedImage(ASSETS.equip.salvagePick);
+      if (pickImg) {
+        ctx.save();
+        ctx.translate(15, 2);
+        ctx.rotate(0.28);
+        const ph = 34;
+        const pw = ph * (pickImg.naturalWidth / pickImg.naturalHeight);
+        ctx.drawImage(pickImg, -pw * 0.5, -ph * 0.72, pw, ph);
+        ctx.restore();
+        ctx.restore();
+        return;
+      }
+    }
+
     // Handle
-    ctx.strokeStyle = u.skin === 'classic' ? (u.weaponTier >= 3 ? '#e8bc1c' : '#734b24') : gearColor;
+    ctx.strokeStyle =
+      u.skin === 'classic'
+        ? u.weaponTier >= 3
+          ? '#e8bc1c'
+          : '#734b24'
+        : u.skin === 'voltaic'
+        ? '#9e8253'
+        : u.skin === 'vamp'
+        ? '#6e114c'
+        : u.skin === 'pyroblaze'
+        ? '#1a1715'
+        : u.skin === 'lava'
+        ? '#591008'
+        : u.skin === 'undead'
+        ? '#dcd4bc'
+        : u.skin === 'savage'
+        ? '#7a4b20'
+        : u.skin === 'ice'
+        ? '#3f4cc4'
+        : u.skin === 'leaf'
+        ? '#5c3c18'
+        : gearColor;
     ctx.lineWidth = 3.4;
     ctx.beginPath();
     ctx.moveTo(11, 10);
     ctx.lineTo(19, -18);
     ctx.stroke();
 
-    // Sweeping Pickaxe Blade
-    ctx.fillStyle =
-      u.skin !== 'classic'
-        ? accentColor
-        : u.weaponTier >= 3
-        ? '#ffd926'
-        : u.weaponTier >= 1
-        ? '#d9e0e8'
-        : '#8f969e';
-    ctx.strokeStyle = '#291e09';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(5, -15);
-    ctx.quadraticCurveTo(19, -24, 33, -10);
-    ctx.quadraticCurveTo(19, -16, 8, -11);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    if (u.skin === 'voltaic') {
+      // Official voltaic.png: Brass collar + glowing jagged sky-blue LIGHTNING pickaxe head!
+      ctx.fillStyle = '#bda06d';
+      ctx.beginPath();
+      ctx.arc(19, -17, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4de6ff';
+      ctx.strokeStyle = '#135c7d';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(8, -16);
+      ctx.lineTo(18, -23);
+      ctx.lineTo(27, -19);
+      ctx.lineTo(35, -10);
+      ctx.lineTo(25, -14);
+      ctx.lineTo(17, -16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (u.skin === 'vamp') {
+      // Deep chaos purple veined pickaxe with blazing electric cyan edges!
+      ctx.fillStyle = '#6e114c';
+      ctx.strokeStyle = '#35f3ff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(6, -15);
+      ctx.quadraticCurveTo(19, -25, 34, -10);
+      ctx.quadraticCurveTo(19, -15, 8, -11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (u.skin === 'pyroblaze') {
+      // Charred black collar erupting into roaring yellow-orange fire pickaxe!
+      ctx.fillStyle = '#ff6b0a';
+      ctx.beginPath();
+      ctx.moveTo(6, -15);
+      ctx.quadraticCurveTo(19, -27, 34, -10);
+      ctx.quadraticCurveTo(20, -14, 8, -11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff04d';
+      ctx.beginPath();
+      ctx.moveTo(12, -16);
+      ctx.quadraticCurveTo(20, -23, 29, -13);
+      ctx.quadraticCurveTo(20, -16, 12, -14);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Sweeping Pickaxe Blade (Classic / Leaf / Ice / Savage / Lava / Undead)
+      ctx.fillStyle =
+        u.skin === 'ice'
+          ? '#657cff'
+          : u.skin === 'lava'
+          ? '#ffaa1d'
+          : u.skin === 'undead'
+          ? '#e8e0cc'
+          : u.skin === 'savage'
+          ? '#ebe2cc'
+          : u.skin === 'leaf'
+          ? '#24a836'
+          : u.skin !== 'classic'
+          ? accentColor
+          : u.weaponTier >= 3
+          ? '#ffd926'
+          : u.weaponTier >= 1
+          ? '#d9e0e8'
+          : '#8f969e';
+      ctx.strokeStyle = u.skin === 'ice' ? '#c9f6ff' : u.skin === 'lava' ? '#591008' : '#291e09';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(5, -15);
+      ctx.quadraticCurveTo(19, -24, 33, -10);
+      ctx.quadraticCurveTo(19, -16, 8, -11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (u.skin === 'savage') {
+        ctx.fillStyle = '#36f254';
+        ctx.beginPath();
+        ctx.arc(19, -17, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (u.skin === 'undead') {
+        ctx.fillStyle = '#6ef2ff';
+        ctx.beginPath();
+        ctx.arc(19, -17, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (u.skin === 'leaf') {
+        ctx.fillStyle = '#ff571a';
+        ctx.beginPath();
+        ctx.arc(19, -17, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.restore();
     return;
   }
@@ -1054,18 +1879,54 @@ function drawWeaponsAndArms(
         : u.state === 'attack'
         ? Math.sin(u.attackAnimProgress * Math.PI) * 11
         : 0;
+    const bowStroke =
+      isGoldUnit
+        ? '#141414'
+        : u.skin === 'classic'
+        ? '#0e0e0e'
+        : u.skin === 'vamp'
+        ? '#6e114c'
+        : u.skin === 'voltaic'
+        ? '#bda06d'
+        : u.skin === 'ice'
+        ? '#4c58d4'
+        : u.skin === 'pyroblaze'
+        ? '#1a1715'
+        : u.skin === 'undead'
+        ? '#dcd4bc'
+        : gearColor;
+    const arrowCol =
+      u.skin === 'vamp'
+        ? '#35f3ff'
+        : u.skin === 'voltaic'
+        ? '#4de6ff'
+        : u.skin === 'ice'
+        ? '#9ceeff'
+        : u.skin === 'undead'
+        ? '#6ef2ff'
+        : u.skin === 'savage'
+        ? '#36f254'
+        : u.skin === 'lava' || u.skin === 'pyroblaze' || u.weaponTier >= 3 || isGoldUnit
+        ? '#ff7b1a'
+        : '#101010';
 
     if (!isDrawing) {
-      // Exact Archidon_sws.png carry stance: arm down at waist holding bow tilted ~35 deg with horizontal arrow!
       drawLimb(ctx, sx, sy + 2, sx + 4, sy + 11, sx + 8, sy + 16);
       ctx.save();
       ctx.translate(sx + 5, sy + 13);
       ctx.rotate(0.76);
-      ctx.strokeStyle = isGoldUnit ? '#141414' : u.skin === 'classic' ? '#0e0e0e' : gearColor;
+      ctx.strokeStyle = bowStroke;
       ctx.lineWidth = 3.8;
       ctx.beginPath();
       ctx.arc(-8, 0, 22, -Math.PI * 0.43, Math.PI * 0.43);
       ctx.stroke();
+      if (u.skin !== 'classic') {
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(-8, 0, 22, -Math.PI * 0.25, Math.PI * 0.25);
+        ctx.stroke();
+      }
       ctx.strokeStyle = '#181818';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -1074,14 +1935,13 @@ function drawWeaponsAndArms(
       ctx.stroke();
       ctx.restore();
 
-      // Horizontal arrow gripped at hip
-      ctx.strokeStyle = u.weaponTier >= 3 || isGoldUnit ? '#ff7b1a' : '#101010';
+      ctx.strokeStyle = arrowCol;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(sx - 6, sy + 17);
       ctx.lineTo(sx + 25, sy + 17);
       ctx.stroke();
-      ctx.fillStyle = u.weaponTier >= 3 ? '#ff941a' : '#101010';
+      ctx.fillStyle = arrowCol;
       ctx.beginPath();
       ctx.moveTo(sx + 23, sy + 14.5);
       ctx.lineTo(sx + 30, sy + 17);
@@ -1091,7 +1951,6 @@ function drawWeaponsAndArms(
       return;
     }
 
-    // Rotate entire bow rig smoothly around shoulder to match live manual aim elevation!
     const aimRot = -(u.isUserControlled ? (u.aimAngle ?? 0.14) : 0.12);
     ctx.save();
     ctx.translate(sx, sy + 2);
@@ -1100,14 +1959,13 @@ function drawWeaponsAndArms(
     drawLimb(ctx, 0, 0, 9, 2, 17, -1);
     drawLimb(ctx, 0, 0, 3 - drawBack, 3, 9 - drawBack, -1);
 
-    // Large authentic SW:L curved recurve bow
-    ctx.strokeStyle = isGoldUnit ? '#141414' : u.skin === 'classic' ? '#0e0e0e' : gearColor;
+    ctx.strokeStyle = bowStroke;
     ctx.lineWidth = 3.6;
     ctx.beginPath();
     ctx.arc(6, -1, 21, -Math.PI * 0.42, Math.PI * 0.42);
     ctx.stroke();
 
-    if (isGoldUnit || u.weaponTier >= 2) {
+    if (isGoldUnit || u.weaponTier >= 2 || u.skin !== 'classic') {
       ctx.strokeStyle = isGoldUnit ? '#ffd933' : accentColor;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -1115,7 +1973,6 @@ function drawWeaponsAndArms(
       ctx.stroke();
     }
 
-    // Bowstring pulling back smoothly
     ctx.strokeStyle = '#1c1c1c';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -1124,15 +1981,14 @@ function drawWeaponsAndArms(
     ctx.lineTo(11, 19);
     ctx.stroke();
 
-    // Nocked arrow (glows fiery orange when Lv3 / Golden / full charge!)
-    const isFireArrow = u.weaponTier >= 3 || isGoldUnit;
-    ctx.strokeStyle = isFireArrow ? '#ff7b1a' : '#121212';
+    const isFireArrow = u.weaponTier >= 3 || isGoldUnit || u.skin === 'lava' || u.skin === 'pyroblaze';
+    ctx.strokeStyle = arrowCol;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.moveTo(6 - drawBack, -1);
     ctx.lineTo(32 - drawBack * 0.35, -1);
     ctx.stroke();
-    ctx.fillStyle = isFireArrow ? '#ff941a' : '#121212';
+    ctx.fillStyle = arrowCol;
     ctx.beginPath();
     ctx.moveTo(30 - drawBack * 0.35, -4.5);
     ctx.lineTo(38 - drawBack * 0.35, -1);
@@ -1149,7 +2005,7 @@ function drawWeaponsAndArms(
     return;
   }
 
-  // 3. SPEARTON / GOLDEN SPEARTON / SPEARTON DEAD / STONE GIANT: Official Shield + Spear (or Kopis!)
+  // 3. SPEARTON / GOLDEN SPEARTON / SPEARTON DEAD / STONE GIANT: Official Extracted Shields & Spears!
   if (
     u.type === 'spearton' ||
     u.type === 'golden_spearton' ||
@@ -1158,47 +2014,114 @@ function drawWeaponsAndArms(
     u.type === 'giant_spearton_dead' ||
     u.type === 'stone_giant'
   ) {
-    // Spear / Kopis arm
     ctx.save();
     ctx.translate(sx, sy + 2);
     const jab = u.state === 'attack' ? Math.sin(u.attackAnimProgress * Math.PI) * 16 : 0;
     drawLimb(ctx, 0, 0, 9 + jab * 0.4, 3, 18 + jab, 0);
 
     if (u.hasSpear) {
+      const skinSpearUrl = u.skin !== 'classic' ? ASSETS.skinSpSpears[u.skin] : undefined;
       const spearImg =
         u.type === 'golden_spearton'
           ? getLoadedImage(ASSETS.equip.goldSpeartonSpear)
+          : skinSpearUrl
+          ? getLoadedImage(skinSpearUrl)
           : u.skin === 'classic' && u.weaponTier >= 2
           ? getLoadedImage(ASSETS.equip.speartonSpear)
           : null;
 
       if (spearImg) {
+        const aspect = spearImg.naturalWidth / spearImg.naturalHeight;
+        const spearH = 74;
+        const spearW = Math.max(10.5, spearH * aspect);
         ctx.save();
         ctx.translate(18 + jab, 1);
         ctx.rotate(u.state === 'attack' ? Math.PI * 0.45 : u.isBlocking ? Math.PI * 0.36 : 0.14);
-        ctx.drawImage(spearImg, -5.5, -46, 11, 76);
+        ctx.drawImage(spearImg, -spearW * 0.5, -spearH * 0.62, spearW, spearH);
         ctx.restore();
       } else {
-        ctx.strokeStyle = u.skin === 'ice' ? '#70c4ff' : '#4a3017';
+        // 1:1 custom spears for Pyroblaze, Voltaic, Lava, Salvage, Undead, Classic Lv0-1!
+        ctx.strokeStyle =
+          u.skin === 'pyroblaze'
+            ? '#1a1715'
+            : u.skin === 'voltaic'
+            ? '#9e8253'
+            : u.skin === 'lava'
+            ? '#591008'
+            : u.skin === 'undead'
+            ? '#dcd4bc'
+            : u.skin === 'ice'
+            ? '#4c58d4'
+            : '#4a3017';
         ctx.lineWidth = 3.2;
         ctx.beginPath();
         ctx.moveTo(-16 + jab, 5);
         ctx.lineTo(38 + jab, -3);
         ctx.stroke();
-        ctx.fillStyle = isGoldUnit ? '#ffe24d' : u.skin !== 'classic' ? accentColor : '#e8eef5';
-        ctx.strokeStyle = '#1c1814';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(35 + jab, -7);
-        ctx.lineTo(50 + jab, -4);
-        ctx.lineTo(35 + jab, 1);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+
+        if (u.skin === 'pyroblaze') {
+          // Charred black shaft erupting into a roaring yellow-orange flame spearhead!
+          ctx.fillStyle = '#ff6b0a';
+          ctx.beginPath();
+          ctx.moveTo(33 + jab, -9);
+          ctx.lineTo(54 + jab, -4);
+          ctx.lineTo(33 + jab, 3);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#fff04d';
+          ctx.beginPath();
+          ctx.moveTo(36 + jab, -6);
+          ctx.lineTo(48 + jab, -4);
+          ctx.lineTo(36 + jab, 0);
+          ctx.closePath();
+          ctx.fill();
+        } else if (u.skin === 'voltaic') {
+          // Brass Tesla prongs + glowing sky-blue lightning spearhead!
+          ctx.fillStyle = '#bda06d';
+          ctx.fillRect(32 + jab, -7, 4, 9);
+          ctx.fillStyle = '#4de6ff';
+          ctx.strokeStyle = '#11587a';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(35 + jab, -8);
+          ctx.lineTo(53 + jab, -4);
+          ctx.lineTo(35 + jab, 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle =
+            isGoldUnit
+              ? '#ffe24d'
+              : u.skin === 'lava'
+              ? '#ffaa1d'
+              : u.skin === 'salvage'
+              ? '#8e98a6'
+              : u.skin === 'undead'
+              ? '#ece4d0'
+              : u.skin !== 'classic'
+              ? accentColor
+              : '#e8eef5';
+          ctx.strokeStyle = u.skin === 'lava' ? '#591008' : '#1c1814';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(35 + jab, -7);
+          ctx.lineTo(50 + jab, -4);
+          ctx.lineTo(35 + jab, 1);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          if (u.skin === 'undead') {
+            ctx.fillStyle = '#6ef2ff';
+            ctx.beginPath();
+            ctx.arc(38 + jab, -3.5, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
       }
     } else {
       // Curved Kopis short sword after spear throw!
-      ctx.fillStyle = isGoldUnit ? '#ffd54f' : '#d6dde6';
+      ctx.fillStyle = isGoldUnit ? '#ffd54f' : u.skin === 'vamp' ? '#35f3ff' : u.skin === 'voltaic' ? '#4de6ff' : '#d6dde6';
       ctx.strokeStyle = '#1c1a18';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -1211,31 +2134,47 @@ function drawWeaponsAndArms(
     }
     ctx.restore();
 
-    // HUGE ICONIC CIRCULAR HOPLITE SHIELD!
+    // HUGE ICONIC HOPLITE SHIELD (Official Extracted PNGs for Classic, Gold, Leaf, Ice, Savage, Vamp, Pyroblaze!)
     const shieldX = sx + (u.isBlocking ? 13 : 3);
     const shieldY = sy + (u.isBlocking ? 7 : 10);
 
+    const skinShieldUrl = u.skin !== 'classic' && u.type !== 'stone_giant' ? ASSETS.skinSpShields[u.skin] : undefined;
     const shieldImg =
       u.type === 'golden_spearton'
         ? getLoadedImage(ASSETS.equip.goldSpeartonShield)
+        : skinShieldUrl
+        ? getLoadedImage(skinShieldUrl)
         : u.skin === 'classic' && u.armorTier >= 1 && u.type !== 'stone_giant'
         ? getLoadedImage(ASSETS.equip.speartonShield)
         : null;
 
     if (shieldImg) {
-      const sw = u.isBlocking ? 28 : 30;
-      const sh = u.isBlocking ? 34 : 36;
-      ctx.drawImage(shieldImg, shieldX - sw * 0.5, shieldY - sh * 0.5, sw, sh);
+      if (skinShieldUrl) {
+        const aspect = shieldImg.naturalWidth / shieldImg.naturalHeight;
+        const sh =
+          u.skin === 'leaf' || u.skin === 'vamp'
+            ? u.isBlocking
+              ? 36
+              : 38
+            : u.isBlocking
+            ? 34
+            : 36;
+        const sw = Math.min(34, sh * aspect);
+        ctx.drawImage(shieldImg, shieldX - sw * 0.5, shieldY - sh * 0.5, sw, sh);
+      } else {
+        const sw = u.isBlocking ? 28 : 30;
+        const sh = u.isBlocking ? 34 : 36;
+        ctx.drawImage(shieldImg, shieldX - sw * 0.5, shieldY - sh * 0.5, sw, sh);
+      }
     } else {
       drawCustomSkinShield(ctx, u, shieldX, shieldY, gearColor, accentColor, isGoldUnit);
     }
     return;
   }
 
-  // 4. MAGIKILL / MERIC / DEADKAI: Exact MagikillLegacy.png Two-Handed Tall Vertical Staff!
+  // 4. MAGIKILL / MERIC / DEADKAI: Official Staff + 1:1 Skin Staffs Matching All 10 Official Skin Cards!
   if (u.type === 'magikill' || u.type === 'meric' || u.type === 'deadkai') {
     const raise = u.state === 'attack' ? Math.sin(u.attackAnimProgress * Math.PI) * 14 : 0;
-    // Both hands gripping vertical staff (upper & lower grip!)
     drawLimb(ctx, sx, sy + 2, sx + 7, sy + 1 - raise * 0.5, sx + 15, sy - 4 - raise);
     drawLimb(ctx, sx - 1, sy + 4, sx + 6, sy + 10 - raise * 0.3, sx + 15, sy + 7 - raise * 0.6);
 
@@ -1247,6 +2186,9 @@ function drawWeaponsAndArms(
       }
     }
 
+    const staffTopX = sx + 16;
+    const staffTopY = sy - 19 - raise;
+
     ctx.strokeStyle =
       u.type === 'meric'
         ? '#e8c448'
@@ -1256,15 +2198,156 @@ function drawWeaponsAndArms(
         ? u.weaponTier >= 1
           ? '#c91a1a'
           : '#0e0e0e'
+        : u.skin === 'voltaic'
+        ? '#bda06d'
+        : u.skin === 'vamp'
+        ? '#6e114c'
+        : u.skin === 'pyroblaze'
+        ? '#1a1715'
+        : u.skin === 'lava'
+        ? '#591008'
+        : u.skin === 'undead'
+        ? '#dcd4bc'
+        : u.skin === 'salvage'
+        ? '#7d4e21'
+        : u.skin === 'ice'
+        ? '#4c58d4'
+        : u.skin === 'leaf'
+        ? '#5c3c18'
         : gearColor;
     ctx.lineWidth = 3.8;
     ctx.beginPath();
     ctx.moveTo(sx + 15, 1 - raise * 0.4);
-    ctx.lineTo(sx + 16, sy - 19 - raise);
+    ctx.lineTo(staffTopX, staffTopY);
     ctx.stroke();
 
-    // Base staff chalice crown / magical orb
-    if (u.type === 'magikill' && u.skin === 'classic' && u.weaponTier === 0) {
+    if (u.type === 'magikill' && u.skin === 'voltaic') {
+      // Official voltaic.png card: 4 stacked glowing sky-blue horizontal Tesla coil rings!
+      ctx.fillStyle = '#4de6ff';
+      ctx.strokeStyle = '#155c82';
+      ctx.lineWidth = 1.1;
+      for (let i = 0; i < 4; i++) {
+        const ry = staffTopY - 12 + i * 4.2;
+        const rw = 11 - Math.abs(i - 1.5) * 1.4;
+        ctx.beginPath();
+        ctx.roundRect(staffTopX - rw * 0.5, ry, rw, 3.2, 1.5);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#d9fcff';
+      ctx.beginPath();
+      ctx.arc(staffTopX, staffTopY - 14.5, 2.4 + Math.sin(time * 12) * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.type === 'magikill' && u.skin === 'vamp') {
+      // Official vamp.png card: spiked deep chaos-purple star mace with blazing electric cyan core!
+      ctx.fillStyle = '#6e114c';
+      ctx.strokeStyle = '#35f3ff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 + Math.sin(time * 2) * 0.08;
+        const r = i % 2 === 0 ? 10 : 5.5;
+        const px = staffTopX + Math.cos(a) * r;
+        const py = staffTopY - 5 + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#35f3ff';
+      ctx.beginPath();
+      ctx.arc(staffTopX, staffTopY - 5, 3.8 + Math.sin(time * 9) * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.type === 'magikill' && u.skin === 'ice') {
+      // Official ice.png card: sparkling faceted icy-white snowflake crystal cluster!
+      ctx.fillStyle = '#d4f7ff';
+      ctx.strokeStyle = '#4c58d4';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const r = i % 2 === 0 ? 9 : 5;
+        const px = staffTopX + Math.cos(a) * r;
+        const py = staffTopY - 5 + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (u.type === 'magikill' && (u.skin === 'pyroblaze' || u.skin === 'lava')) {
+      // Official pyroblaze.png / lava.png card: spiky roaring yellow-orange fireball crown!
+      ctx.fillStyle = '#ff6b0a';
+      ctx.beginPath();
+      ctx.moveTo(staffTopX - 7, staffTopY - 1);
+      ctx.lineTo(staffTopX - 9, staffTopY - 11);
+      ctx.lineTo(staffTopX - 3, staffTopY - 7);
+      ctx.lineTo(staffTopX, staffTopY - 16);
+      ctx.lineTo(staffTopX + 4, staffTopY - 8);
+      ctx.lineTo(staffTopX + 9, staffTopY - 11);
+      ctx.lineTo(staffTopX + 6, staffTopY - 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff04d';
+      ctx.beginPath();
+      ctx.arc(staffTopX, staffTopY - 6, 4.2 + Math.sin(time * 11) * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.type === 'magikill' && u.skin === 'salvage') {
+      // Official salvage.png card: riveted scrap-iron spiked club-staff head!
+      ctx.fillStyle = '#545a64';
+      ctx.strokeStyle = '#1b1d22';
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(staffTopX - 4.5, staffTopY - 12, 9, 13);
+      ctx.strokeRect(staffTopX - 4.5, staffTopY - 12, 9, 13);
+      ctx.fillStyle = '#9aa4b2';
+      for (const dy of [-10, -5, 0]) {
+        ctx.beginPath();
+        ctx.moveTo(staffTopX - 4.5, staffTopY + dy);
+        ctx.lineTo(staffTopX - 10, staffTopY + dy - 1.5);
+        ctx.lineTo(staffTopX - 4.5, staffTopY + dy - 3);
+        ctx.moveTo(staffTopX + 4.5, staffTopY + dy);
+        ctx.lineTo(staffTopX + 10, staffTopY + dy - 1.5);
+        ctx.lineTo(staffTopX + 4.5, staffTopY + dy - 3);
+        ctx.fill();
+      }
+    } else if (u.type === 'magikill' && u.skin === 'savage') {
+      // Horned ivory skull + emerald gem
+      ctx.fillStyle = '#e8dfc8';
+      ctx.strokeStyle = '#362a1d';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(staffTopX, staffTopY - 4, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#36f254';
+      ctx.beginPath();
+      ctx.arc(staffTopX + 1.5, staffTopY - 4, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.type === 'magikill' && u.skin === 'undead') {
+      // Bleached bone cage + glowing cyan soul gem
+      ctx.fillStyle = '#dcd4bc';
+      ctx.strokeStyle = '#332b20';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(staffTopX, staffTopY - 4, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#6ef2ff';
+      ctx.beginPath();
+      ctx.arc(staffTopX, staffTopY - 4, 3.6 + Math.sin(time * 9) * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.type === 'magikill' && u.skin === 'leaf') {
+      // Leafy green bloom + vibrant orange blossom
+      ctx.fillStyle = '#1f8a2c';
+      ctx.beginPath();
+      ctx.arc(staffTopX, staffTopY - 4, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff571a';
+      ctx.beginPath();
+      ctx.arc(staffTopX, staffTopY - 4, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.type === 'magikill' && u.skin === 'classic' && u.weaponTier === 0) {
       ctx.fillStyle = '#0e0e0e';
       ctx.fillRect(sx + 12.5, sy - 22 - raise, 7, 4.5);
     } else {
@@ -1278,13 +2361,13 @@ function drawWeaponsAndArms(
           : '#ff9514';
       ctx.fillStyle = orbColor;
       ctx.beginPath();
-      ctx.arc(sx + 16, sy - 21 - raise, 5.2 + Math.sin(time * 9) * 0.8, 0, Math.PI * 2);
+      ctx.arc(staffTopX, staffTopY - 2, 5.2 + Math.sin(time * 9) * 0.8, 0, Math.PI * 2);
       ctx.fill();
     }
     return;
   }
 
-  // 5. GIANT / GIANT DEAD: Huge Spiked Skull War-Club over shoulder!
+  // 5. GIANT / GIANT DEAD: Official Classic Skull Club + 1:1 Skin War-Clubs (for lava, salvage, vamp, pyroblaze!)
   if (u.type === 'giant' || u.type === 'giant_dead') {
     ctx.save();
     ctx.translate(sx + 4, sy + 2);
@@ -1304,27 +2387,96 @@ function drawWeaponsAndArms(
       }
     }
 
-    // Skinned / Giant Dead colossal club
-    ctx.fillStyle = u.skin === 'lava' ? '#7a1c0c' : u.skin === 'ice' ? '#5cbce8' : u.skin !== 'classic' ? gearColor : '#4f4f54';
-    ctx.strokeStyle = '#141212';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(14, 6);
-    ctx.lineTo(18, -32);
-    ctx.lineTo(35, -28);
-    ctx.lineTo(22, 6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Spikes
-    ctx.fillStyle = accentColor;
-    for (let k = 0; k < 3; k++) {
+    if (u.skin === 'vamp') {
+      // Deep chaos purple spiked war-mace with electric cyan spikes & veins!
+      ctx.fillStyle = '#6e114c';
+      ctx.strokeStyle = '#35f3ff';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(31, -24 + k * 8);
-      ctx.lineTo(40, -21 + k * 8);
-      ctx.lineTo(29, -18 + k * 8);
+      ctx.moveTo(14, 6);
+      ctx.lineTo(17, -33);
+      ctx.lineTo(36, -29);
+      ctx.lineTo(22, 6);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#35f3ff';
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath();
+        ctx.moveTo(31, -25 + k * 8);
+        ctx.lineTo(42, -22 + k * 8);
+        ctx.lineTo(29, -19 + k * 8);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (u.skin === 'pyroblaze') {
+      // Charred black club crowned with roaring yellow-orange fireball mace!
+      ctx.fillStyle = '#1a1715';
+      ctx.strokeStyle = '#ff7b14';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(14, 6);
+      ctx.lineTo(18, -28);
+      ctx.lineTo(31, -25);
+      ctx.lineTo(21, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ff6b0a';
+      ctx.beginPath();
+      ctx.arc(25, -28, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff04d';
+      ctx.beginPath();
+      ctx.arc(25, -28, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (u.skin === 'salvage') {
+      // Bolted wooden-plank club wrapped in riveted scrap iron bands & spikes!
+      ctx.fillStyle = '#7d4e21';
+      ctx.strokeStyle = '#261708';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(14, 6);
+      ctx.lineTo(18, -32);
+      ctx.lineTo(34, -28);
+      ctx.lineTo(22, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#545a64';
+      ctx.fillRect(16, -24, 17, 5);
+      ctx.fillRect(16, -12, 14, 5);
+      ctx.fillStyle = '#b4bdc9';
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath();
+        ctx.moveTo(31, -24 + k * 8);
+        ctx.lineTo(40, -21 + k * 8);
+        ctx.lineTo(29, -18 + k * 8);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else {
+      // Lava / Giant Dead colossal club
+      ctx.fillStyle = u.skin === 'lava' ? '#591008' : u.skin !== 'classic' ? gearColor : '#4f4f54';
+      ctx.strokeStyle = u.skin === 'lava' ? '#ffaa1d' : '#141212';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(14, 6);
+      ctx.lineTo(18, -32);
+      ctx.lineTo(35, -28);
+      ctx.lineTo(22, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = u.skin === 'lava' ? '#ffaa1d' : accentColor;
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath();
+        ctx.moveTo(31, -24 + k * 8);
+        ctx.lineTo(40, -21 + k * 8);
+        ctx.lineTo(29, -18 + k * 8);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
     ctx.restore();
     return;
@@ -1339,35 +2491,64 @@ function drawWeaponsAndArms(
   }
 
   // 7. SWORDWRATH / CLUBMAN / NATIVE SPEARMAN / MINION!
+  const isSwordwrath = u.type === 'swordwrath' || u.type === 'elite_swordwrath';
+  const skinSwordUrl = isSwordwrath ? ASSETS.skinSwords[u.skin] : undefined;
+  const skinSwordImg = skinSwordUrl ? getLoadedImage(skinSwordUrl) : null;
+
   ctx.save();
   ctx.translate(sx + 1, sy + 2);
   if (u.isBlocking) {
     // Exact Swordwrath_Block.png: two-handed vertical defensive blade raised straight before face!
     drawLimb(ctx, 0, 0, 8, 5, 13, -1);
     drawLimb(ctx, -2, 1, 6, 7, 13, 3);
-    const guardCol = u.skin === 'classic' ? '#c99b18' : accentColor;
-    const bladeCol =
-      u.skin !== 'classic'
-        ? accentColor
-        : u.weaponTier >= 3
-        ? '#e8c426'
-        : u.weaponTier >= 2
-        ? '#e0e6ed'
-        : '#141414';
-    ctx.strokeStyle = '#140f08';
-    ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.moveTo(14, 9);
-    ctx.lineTo(14, -24);
-    ctx.stroke();
-    ctx.strokeStyle = bladeCol;
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.moveTo(14, 8);
-    ctx.lineTo(14, -23);
-    ctx.stroke();
-    ctx.fillStyle = guardCol;
-    ctx.fillRect(9, 2, 10, 3.6);
+    if (skinSwordImg) {
+      ctx.save();
+      ctx.translate(14, 3);
+      ctx.rotate(-Math.PI * 0.25);
+      const sh = 35 + u.weaponTier * 2;
+      const sw = sh * (skinSwordImg.naturalWidth / skinSwordImg.naturalHeight);
+      ctx.drawImage(skinSwordImg, -sw * 0.22, -sh * 0.78, sw, sh);
+      ctx.restore();
+    } else {
+      const guardCol =
+        u.skin === 'classic'
+          ? '#c99b18'
+          : u.skin === 'voltaic'
+          ? '#bda06d'
+          : u.skin === 'salvage'
+          ? '#545a64'
+          : u.skin === 'pyroblaze'
+          ? '#1a1715'
+          : accentColor;
+      const bladeCol =
+        u.skin === 'voltaic'
+          ? '#4de6ff'
+          : u.skin === 'pyroblaze'
+          ? '#ff941a'
+          : u.skin === 'salvage'
+          ? '#8e98a6'
+          : u.skin !== 'classic'
+          ? accentColor
+          : u.weaponTier >= 3
+          ? '#e8c426'
+          : u.weaponTier >= 2
+          ? '#e0e6ed'
+          : '#141414';
+      ctx.strokeStyle = '#140f08';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(14, 9);
+      ctx.lineTo(14, -24);
+      ctx.stroke();
+      ctx.strokeStyle = bladeCol;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(14, 8);
+      ctx.lineTo(14, -23);
+      ctx.stroke();
+      ctx.fillStyle = guardCol;
+      ctx.fillRect(9, 2, 10, 3.6);
+    }
     ctx.strokeStyle = 'rgba(255, 248, 200, 0.72)';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1399,7 +2580,6 @@ function drawWeaponsAndArms(
       ctx.fill();
       ctx.stroke();
     } else if (u.type === 'minion') {
-      // Exact Minion2.png: brown wrapped handle + jagged barbed lightning-forked silver blade!
       ctx.strokeStyle = '#8a6220';
       ctx.lineWidth = 3.6;
       ctx.beginPath();
@@ -1439,82 +2619,157 @@ function drawWeaponsAndArms(
       ctx.fill();
     } else {
       const bladeLen = 23 + u.weaponTier * 2.8;
-      const isBaseSword = u.skin === 'classic' && u.weaponTier <= 1;
-      const bladeCol =
-        u.skin === 'lava'
-          ? '#ff5a14'
-          : u.skin === 'ice'
-          ? '#7ce8ff'
-          : u.skin === 'voltaic'
-          ? '#5ecbff'
-          : u.skin === 'vamp'
-          ? '#d61c3c'
-          : u.skin === 'leaf'
-          ? '#30bd42'
-          : u.skin === 'pyroblaze'
-          ? '#ffaa1d'
-          : u.weaponTier >= 3
-          ? '#e5be24'
-          : u.weaponTier >= 2
-          ? '#d9e0e8'
-          : '#0e0e0e';
 
-      if (isBaseSword) {
-        // Exact Swordwrath_SWS.png: straight tapered black-steel blade + flared trapezoidal golden crossguard + oval pommel!
-        ctx.fillStyle = '#a87608';
+      if (skinSwordImg) {
+        // OFFICIAL EXTRACTED SWORD PNGs (leaf, ice, savage, lava, undead, vamp — all oriented 45° up-right!)
+        const sh = 34 + u.weaponTier * 2.2;
+        const sw = sh * (skinSwordImg.naturalWidth / skinSwordImg.naturalHeight);
+        ctx.drawImage(skinSwordImg, 15 - sw * 0.22, 4 - sh * 0.78, sw, sh);
+      } else if (u.skin === 'voltaic') {
+        // Official voltaic.png card: riveted brass hilt + jagged crackling SKY-BLUE LIGHTNING BLADE!
+        ctx.strokeStyle = '#bda06d';
+        ctx.lineWidth = 3.4;
         ctx.beginPath();
-        ctx.ellipse(9, 8.5, 4.4, 2.2, -0.68, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(12, 1);
-        ctx.lineTo(16, -3);
-        ctx.lineTo(17.5, 2.5);
-        ctx.lineTo(22, 6);
-        ctx.lineTo(18.5, 9.2);
-        ctx.lineTo(14.5, 4.5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = bladeCol;
-        ctx.beginPath();
-        ctx.moveTo(15.5, 2.5);
-        ctx.lineTo(16 + bladeLen * 0.92, -bladeLen * 0.85);
-        ctx.lineTo(18, 5.2);
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        // Lv2 Broadsword / Lv3 Jeweled Curved Scimitar (exact User_Control_in_SWL.png!) / Skinned Blade
-        ctx.strokeStyle = u.skin === 'classic' ? '#c99b18' : accentColor;
-        ctx.lineWidth = 3.2;
-        ctx.beginPath();
-        ctx.moveTo(12, 1);
-        ctx.lineTo(19, 6);
+        ctx.moveTo(10, 8);
+        ctx.lineTo(17, 1);
+        ctx.moveTo(12, 0);
+        ctx.lineTo(19, 7);
         ctx.stroke();
-
-        ctx.fillStyle = bladeCol;
-        ctx.strokeStyle = '#332506';
-        ctx.lineWidth = 1.3;
+        ctx.fillStyle = '#4de6ff';
+        ctx.strokeStyle = '#156082';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(15, 2);
-        ctx.quadraticCurveTo(18 + bladeLen * 0.55, -bladeLen * 0.35, 16 + bladeLen * 0.88, -bladeLen * 0.9);
-        ctx.quadraticCurveTo(14 + bladeLen * 0.72, -bladeLen * 0.18, 17, 5);
+        ctx.lineTo(24, -6);
+        ctx.lineTo(22, -9);
+        ctx.lineTo(33, -15);
+        ctx.lineTo(31, -18);
+        ctx.lineTo(42, -26);
+        ctx.lineTo(35, -13);
+        ctx.lineTo(37, -11);
+        ctx.lineTo(26, -3);
+        ctx.lineTo(18, 5);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+      } else if (u.skin === 'pyroblaze') {
+        // Official pyroblaze.png card: charred black hilt + fiery crossguard erupting into ROARING FLAME BLADE!
+        ctx.strokeStyle = '#1a1715';
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.moveTo(10, 8);
+        ctx.lineTo(17, 1);
+        ctx.stroke();
+        ctx.strokeStyle = '#ff941a';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(11, 0);
+        ctx.lineTo(20, 7);
+        ctx.stroke();
+        ctx.fillStyle = '#ff6b0a';
+        ctx.beginPath();
+        ctx.moveTo(15, 2);
+        ctx.quadraticCurveTo(24, -14, 41, -25);
+        ctx.quadraticCurveTo(34, -8, 19, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fff04d';
+        ctx.beginPath();
+        ctx.moveTo(17, 1);
+        ctx.quadraticCurveTo(25, -9, 36, -20);
+        ctx.quadraticCurveTo(28, -5, 19, 3);
+        ctx.closePath();
+        ctx.fill();
+      } else if (u.skin === 'salvage') {
+        // Official salvage.png card: bolted scrap-iron winged hilt & chipped iron broadsword!
+        ctx.strokeStyle = '#545a64';
+        ctx.lineWidth = 3.6;
+        ctx.beginPath();
+        ctx.moveTo(10, 8);
+        ctx.lineTo(17, 1);
+        ctx.moveTo(11, -1);
+        ctx.lineTo(20, 7);
+        ctx.stroke();
+        ctx.fillStyle = '#7c8592';
+        ctx.strokeStyle = '#1e2024';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(15, 2);
+        ctx.lineTo(37, -21);
+        ctx.lineTo(41, -22);
+        ctx.lineTo(38, -16);
+        ctx.lineTo(29, -8);
+        ctx.lineTo(30, -5);
+        ctx.lineTo(19, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Bolted wooden patch on blade
+        ctx.fillStyle = '#7d4e21';
+        ctx.fillRect(20, -6, 6, 4);
+      } else {
+        const isBaseSword = u.skin === 'classic' && u.weaponTier <= 1;
+        const bladeCol =
+          u.weaponTier >= 3
+            ? '#e5be24'
+            : u.weaponTier >= 2
+            ? '#d9e0e8'
+            : '#0e0e0e';
 
-        // Iconic jewels on Lv3 classic Swordwrath scimitar (ruby, sapphire, amethyst!)
-        if (u.skin === 'classic' && u.weaponTier >= 3) {
-          ctx.fillStyle = '#e82a2a';
+        if (isBaseSword) {
+          ctx.fillStyle = '#a87608';
           ctx.beginPath();
-          ctx.arc(23.5, -5.5, 1.8, 0, Math.PI * 2);
+          ctx.ellipse(9, 8.5, 4.4, 2.2, -0.68, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = '#26b7ff';
           ctx.beginPath();
-          ctx.arc(27, -9.5, 1.6, 0, Math.PI * 2);
+          ctx.moveTo(12, 1);
+          ctx.lineTo(16, -3);
+          ctx.lineTo(17.5, 2.5);
+          ctx.lineTo(22, 6);
+          ctx.lineTo(18.5, 9.2);
+          ctx.lineTo(14.5, 4.5);
+          ctx.closePath();
           ctx.fill();
-          ctx.fillStyle = '#9932ff';
+          ctx.fillStyle = bladeCol;
           ctx.beginPath();
-          ctx.arc(31, -14, 1.8, 0, Math.PI * 2);
+          ctx.moveTo(15.5, 2.5);
+          ctx.lineTo(16 + bladeLen * 0.92, -bladeLen * 0.85);
+          ctx.lineTo(18, 5.2);
+          ctx.closePath();
           ctx.fill();
+        } else {
+          ctx.strokeStyle = u.skin === 'classic' ? '#c99b18' : accentColor;
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(12, 1);
+          ctx.lineTo(19, 6);
+          ctx.stroke();
+
+          ctx.fillStyle = bladeCol;
+          ctx.strokeStyle = '#332506';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(15, 2);
+          ctx.quadraticCurveTo(18 + bladeLen * 0.55, -bladeLen * 0.35, 16 + bladeLen * 0.88, -bladeLen * 0.9);
+          ctx.quadraticCurveTo(14 + bladeLen * 0.72, -bladeLen * 0.18, 17, 5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          if (u.skin === 'classic' && u.weaponTier >= 3) {
+            ctx.fillStyle = '#e82a2a';
+            ctx.beginPath();
+            ctx.arc(23.5, -5.5, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#26b7ff';
+            ctx.beginPath();
+            ctx.arc(27, -9.5, 1.6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#9932ff';
+            ctx.beginPath();
+            ctx.arc(31, -14, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
 
@@ -1525,6 +2780,10 @@ function drawWeaponsAndArms(
         ctx.strokeStyle =
           u.state === 'leap'
             ? 'rgba(255, 234, 72, 0.95)'
+            : u.skin === 'vamp'
+            ? 'rgba(53, 243, 255, 0.85)'
+            : u.skin === 'voltaic'
+            ? 'rgba(77, 230, 255, 0.88)'
             : u.rageTimer > 0
             ? 'rgba(255, 58, 32, 0.82)'
             : 'rgba(255, 248, 210, 0.68)';
@@ -1552,7 +2811,7 @@ function drawCustomSkinShield(
   ctx.save();
   ctx.translate(sx, sy);
 
-  // Exact Spearton_SwL.png Lv0 Base Wooden Plank Shield with 2 horizontal bolted bars!
+  // 1. Exact Spearton_SwL.png Lv0 Base Wooden Plank Shield with 2 horizontal bolted bars!
   if (u.skin === 'classic' && u.type !== 'stone_giant' && !isGoldUnit && u.armorTier <= 0) {
     ctx.fillStyle = '#733e06';
     ctx.strokeStyle = '#381c02';
@@ -1565,7 +2824,6 @@ function drawCustomSkinShield(
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     ctx.clip();
-    // Vertical plank seams
     ctx.strokeStyle = 'rgba(40, 18, 2, 0.55)';
     ctx.lineWidth = 1.4;
     for (let px = -9; px <= 9; px += 4.5) {
@@ -1574,7 +2832,6 @@ function drawCustomSkinShield(
       ctx.lineTo(px, ry);
       ctx.stroke();
     }
-    // 2 Horizontal wooden cross-braces with dark bolt rivets
     ctx.fillStyle = '#9e5c12';
     ctx.strokeStyle = '#472504';
     ctx.lineWidth = 1.2;
@@ -1593,33 +2850,223 @@ function drawCustomSkinShield(
     return;
   }
 
-  // Outer shield ring & dome
+  // 2. VOLTAIC — Exact voltaic.png card: notched antique brass plate revealing spoked bronze gear wheel + cyan Tesla core & sparks!
+  if (u.skin === 'voltaic') {
+    // Open gear wheel quadrant on right side
+    ctx.strokeStyle = '#9c6e2c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(2, 0, rx + 1, ry - 1, 0, -Math.PI * 0.55, Math.PI * 0.55);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(2, 0, rx * 0.72, ry * 0.72, 0, -Math.PI * 0.55, Math.PI * 0.55);
+    ctx.stroke();
+    for (let a = -0.9; a <= 0.9; a += 0.45) {
+      ctx.beginPath();
+      ctx.moveTo(2, 0);
+      ctx.lineTo(2 + Math.cos(a) * (rx + 1), Math.sin(a) * (ry - 1));
+      ctx.stroke();
+    }
+    // Main solid brass 3/4 plate on left/bottom
+    ctx.fillStyle = '#bda06d';
+    ctx.strokeStyle = '#6b532c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, Math.PI * 0.35, Math.PI * 1.65);
+    ctx.lineTo(4, -ry * 0.4);
+    ctx.lineTo(4, ry * 0.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Cyan circuit trace & bolts
+    ctx.strokeStyle = '#4de6ff';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(-1, 0, rx * 0.65, Math.PI * 0.55, Math.PI * 1.45);
+    ctx.stroke();
+    // Central amber-gold hub + glowing sky-blue Tesla core
+    ctx.fillStyle = '#b8761c';
+    ctx.beginPath();
+    ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4de6ff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    // Glowing cyan lightning shards sticking out of gear notch
+    ctx.fillStyle = '#73f0ff';
+    for (const [lx, ly] of [
+      [11, -11],
+      [14, 0],
+      [10, 11],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(lx, ly, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // 3. SALVAGE — Exact salvage.png card: SQUARE bolted wooden planks framed by bone braces & 4 riveted scrap-iron corners + center bar!
+  if (u.skin === 'salvage') {
+    const sw = rx * 1.95;
+    const sh = ry * 1.9;
+    // Wooden plank square body
+    ctx.fillStyle = '#7d4e21';
+    ctx.strokeStyle = '#2e1a08';
+    ctx.lineWidth = 2;
+    ctx.fillRect(-sw * 0.5, -sh * 0.5, sw, sh);
+    ctx.strokeRect(-sw * 0.5, -sh * 0.5, sw, sh);
+    // Plank seams
+    ctx.strokeStyle = 'rgba(35, 16, 4, 0.55)';
+    ctx.lineWidth = 1.3;
+    for (let px = -sw * 0.25; px <= sw * 0.25; px += sw * 0.25) {
+      ctx.beginPath();
+      ctx.moveTo(px, -sh * 0.5);
+      ctx.lineTo(px, sh * 0.5);
+      ctx.stroke();
+    }
+    // Pale bone frame cross-braces
+    ctx.strokeStyle = '#e8dec5';
+    ctx.lineWidth = 2.4;
+    ctx.strokeRect(-sw * 0.36, -sh * 0.36, sw * 0.72, sh * 0.72);
+    // 4 heavy riveted dark scrap-iron corner plates
+    ctx.fillStyle = '#545a64';
+    ctx.strokeStyle = '#1b1d22';
+    ctx.lineWidth = 1.3;
+    for (const [cx, cy] of [
+      [-sw * 0.52, -sh * 0.52],
+      [sw * 0.14, -sh * 0.52],
+      [-sw * 0.52, sh * 0.16],
+      [sw * 0.14, sh * 0.16],
+    ]) {
+      ctx.fillRect(cx, cy, sw * 0.38, sh * 0.36);
+      ctx.strokeRect(cx, cy, sw * 0.38, sh * 0.36);
+    }
+    // Thick horizontal bolted iron bar across center
+    ctx.fillRect(-sw * 0.44, -4, sw * 0.88, 8);
+    ctx.strokeRect(-sw * 0.44, -4, sw * 0.88, 8);
+    ctx.fillStyle = '#b4bdc9';
+    ctx.beginPath();
+    ctx.arc(-sw * 0.3, 0, 1.4, 0, Math.PI * 2);
+    ctx.arc(sw * 0.3, 0, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  // 4. LAVA — Exact lava.png card: jagged obsidian-crimson volcanic shield crowned with blazing flame spikes & glowing magma web!
+  if (u.skin === 'lava') {
+    // Blazing flame crest spikes along top rim
+    ctx.fillStyle = '#ff9d14';
+    ctx.beginPath();
+    ctx.moveTo(-rx - 2, -2);
+    ctx.lineTo(-rx - 1, -ry - 4);
+    ctx.lineTo(-5, -ry + 1);
+    ctx.lineTo(0, -ry - 6);
+    ctx.lineTo(6, -ry);
+    ctx.lineTo(rx + 2, -ry - 3);
+    ctx.lineTo(rx + 1, 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Obsidian-crimson shield body
+    ctx.fillStyle = '#591008';
+    ctx.strokeStyle = '#ffaa1d';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, rx, ry - 1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Dense glowing magma crack veins
+    ctx.strokeStyle = '#ffbb29';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-9, -10);
+    ctx.lineTo(-1, -2);
+    ctx.lineTo(8, -8);
+    ctx.moveTo(-1, -2);
+    ctx.lineTo(3, 7);
+    ctx.lineTo(-8, 11);
+    ctx.moveTo(3, 7);
+    ctx.lineTo(10, 4);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // 5. UNDEAD — Exact undead.png card: circular curved spine-vertebrae ring + fanning rib-bones + jawless skull & glowing cyan soul gems!
+  if (u.skin === 'undead') {
+    // Fanning top rib bones
+    ctx.fillStyle = '#dcd4bc';
+    ctx.strokeStyle = '#362e22';
+    ctx.lineWidth = 1.3;
+    for (let i = -3; i <= 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * 3.5, -ry + 4);
+      ctx.lineTo(i * 4.8, -ry - 6 + Math.abs(i) * 1.4);
+      ctx.lineTo(i * 3.5 + 2.4, -ry + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    // Curved spinal ring
+    ctx.fillStyle = '#332c24';
+    ctx.strokeStyle = '#dcd4bc';
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, rx - 1, ry - 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Central skull plate
+    ctx.fillStyle = '#e8e0cc';
+    ctx.strokeStyle = '#362e22';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx * 0.65, ry * 0.52, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Dark skull eye sockets
+    ctx.fillStyle = '#14100c';
+    ctx.beginPath();
+    ctx.ellipse(-4, 1, 2.8, 3.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(4, 1, 2.8, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Glowing pale cyan soul gem on skull forehead
+    ctx.fillStyle = '#6ef2ff';
+    ctx.beginPath();
+    ctx.arc(0, -4.5, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  // 6. FALLBACK (Classic / Stone Giant / Loading Fallback)
   ctx.fillStyle =
     u.type === 'stone_giant'
       ? '#8a9199'
       : u.skin === 'leaf'
-      ? '#1d8c2f'
+      ? '#1f8a2c'
       : u.skin === 'ice'
-      ? '#4b6ce0'
-      : u.skin === 'lava'
-      ? '#4f120b'
+      ? '#4c58d4'
       : u.skin === 'savage'
-      ? '#b3621c'
-      : u.skin === 'salvage'
-      ? '#735334'
-      : u.skin === 'undead'
-      ? '#d4ccb8'
+      ? '#c95d12'
+      : u.skin === 'vamp'
+      ? '#6e114c'
+      : u.skin === 'pyroblaze'
+      ? '#1a1715'
       : isGoldUnit
       ? '#f5c22e'
       : '#858a91';
-  ctx.strokeStyle = u.skin === 'classic' ? '#c21b17' : u.skin === 'ice' ? '#9beeff' : accentColor;
+  ctx.strokeStyle = u.skin === 'classic' ? '#c21b17' : u.skin === 'ice' ? '#c9f6ff' : accentColor;
   ctx.lineWidth = 3.2;
   ctx.beginPath();
   ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Skin-specific emblem (from skin_menu.png!)
   if (u.skin === 'classic' || isGoldUnit) {
     ctx.strokeStyle = '#e0b828';
     ctx.lineWidth = 3.5;
@@ -1628,35 +3075,8 @@ function drawCustomSkinShield(
     ctx.lineTo(0, -6);
     ctx.lineTo(rx * 0.75, 5);
     ctx.stroke();
-  } else if (u.skin === 'ice') {
-    ctx.fillStyle = '#c4f5ff';
-    for (let i = -2; i <= 2; i++) {
-      ctx.beginPath();
-      ctx.moveTo(i * 4 - 2, ry - 2);
-      ctx.lineTo(i * 4, ry + 7);
-      ctx.lineTo(i * 4 + 2, ry - 2);
-      ctx.closePath();
-      ctx.fill();
-    }
-  } else if (u.skin === 'lava' || u.skin === 'pyroblaze') {
-    ctx.strokeStyle = '#ff9814';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(-7, -8);
-    ctx.lineTo(2, 0);
-    ctx.lineTo(-4, 9);
-    ctx.moveTo(2, 0);
-    ctx.lineTo(8, -5);
-    ctx.stroke();
-  } else if (u.skin === 'leaf') {
-    ctx.fillStyle = '#ff4d14';
-    ctx.beginPath();
-    ctx.arc(-4, -5, 2.5, 0, Math.PI * 2);
-    ctx.arc(5, 3, 2.5, 0, Math.PI * 2);
-    ctx.arc(-3, 7, 2.2, 0, Math.PI * 2);
-    ctx.fill();
   } else {
-    ctx.fillStyle = gearColor;
+    ctx.fillStyle = accentColor;
     ctx.beginPath();
     ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
     ctx.fill();
@@ -1726,6 +3146,41 @@ function drawUnitOverlays(
   }
 }
 
+function getPreviewAssetUrls(unitType: BattleUnit['type'], skin: SkinId): string[] {
+  const urls: string[] = [];
+  if (unitType === 'giant') {
+    const sg = ASSETS.skinnedGiants[skin];
+    if (sg) urls.push(sg);
+    else if (skin === 'classic') urls.push(ASSETS.equip.giantClub);
+  } else if (unitType === 'archidon' || unitType === 'golden_archidon' || unitType === 'elite_archidon') {
+    if (ASSETS.skinQuivers[skin]) urls.push(ASSETS.skinQuivers[skin]);
+    const h = ASSETS.skinSwHelms[skin];
+    if (h) urls.push(h);
+  } else if (unitType === 'swordwrath' || unitType === 'elite_swordwrath') {
+    const h = skin === 'pyroblaze' ? ASSETS.skinSpHelms.pyroblaze : ASSETS.skinSwHelms[skin];
+    const s = ASSETS.skinSwords[skin];
+    if (h) urls.push(h);
+    if (s) urls.push(s);
+  } else if (unitType === 'spearton' || unitType === 'elite_spearton') {
+    if (skin === 'classic') {
+      urls.push(ASSETS.equip.speartonHelm, ASSETS.equip.speartonShield, ASSETS.equip.speartonSpear);
+    } else {
+      if (ASSETS.skinSpHelms[skin]) urls.push(ASSETS.skinSpHelms[skin]!);
+      if (ASSETS.skinSpShields[skin]) urls.push(ASSETS.skinSpShields[skin]!);
+      if (ASSETS.skinSpSpears[skin]) urls.push(ASSETS.skinSpSpears[skin]!);
+    }
+  } else if (unitType === 'golden_spearton') {
+    urls.push(ASSETS.equip.goldSpeartonHelm, ASSETS.equip.goldSpeartonShield, ASSETS.equip.goldSpeartonSpear);
+  } else if (unitType === 'magikill' && skin === 'classic') {
+    urls.push(ASSETS.equip.magikillHat, ASSETS.equip.magikillStaff);
+  } else if (unitType === 'miner' && skin === 'salvage') {
+    urls.push(ASSETS.equip.salvagePick);
+  } else if (ASSETS.unitSprites[unitType]) {
+    urls.push(ASSETS.unitSprites[unitType]);
+  }
+  return urls;
+}
+
 export function drawSkinPreviewStickman(
   canvas: HTMLCanvasElement,
   unitType: BattleUnit['type'],
@@ -1739,8 +3194,19 @@ export function drawSkinPreviewStickman(
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
+  // Ensure preview automatically redraws crisply the instant any official equipment/Giant PNG loads!
+  const redraw = () => {
+    if (canvas.isConnected) {
+      drawSkinPreviewStickman(canvas, unitType, skin, tier, selected);
+    }
+  };
+  for (const url of getPreviewAssetUrls(unitType, skin)) {
+    getLoadedImage(url, redraw);
+  }
+
+  const usesOfficialGiantPng = unitType === 'giant' && Boolean(ASSETS.skinnedGiants[skin]);
   const scaleByUnit: Partial<Record<BattleUnit['type'], number>> = {
-    giant: 0.72,
+    giant: usesOfficialGiantPng ? 0.63 : 0.72,
     magikill: 0.84,
     spearton: 0.9,
     swordwrath: 0.94,

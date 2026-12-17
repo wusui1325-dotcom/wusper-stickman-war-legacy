@@ -7,6 +7,7 @@ import {
   SpellId,
   StatueEntity,
   Team,
+  TournamentAvatarId,
   UnitType,
 } from '../types/game';
 import { UNIT_STATS } from '../data/units';
@@ -20,6 +21,7 @@ export interface CombatContext {
   playerStatue: StatueEntity;
   enemyStatue: StatueEntity;
   bloodEnabled: boolean;
+  tournamentAvatar?: TournamentAvatarId;
   shakeCamera: (amount: number) => void;
   spawnUnit: (
     type: UnitType,
@@ -112,16 +114,50 @@ export function applyDamageToUnit(
   // Official Stick War: Legacy User Control: directly controlled units deal 2x damage!
   if (attacker && attacker.isUserControlled && !opts.fromSkinProc) {
     dmg *= 2.0;
+    // Official Tournament Archidon Avatar: User-Controlled Archidon deals +180% more damage!
+    if (
+      attacker.team === 'player' &&
+      ctx.tournamentAvatar === 'archidon' &&
+      (attacker.type === 'archidon' || attacker.type === 'golden_archidon' || attacker.type === 'elite_archidon')
+    ) {
+      dmg *= 2.8;
+    }
   }
 
-  // Savage skin: 2x damage vs Deads!
+  // Official SW:L Giant deals 2.5x damage vs other Giants!
+  if (
+    attacker &&
+    (attacker.type === 'giant' || attacker.type === 'griffon' || attacker.type === 'stone_giant') &&
+    (targetStats.role === 'giant' || targetStats.role === 'boss') &&
+    !opts.fromSkinProc
+  ) {
+    dmg *= 2.5;
+  }
+
+  // Official SW:L Savage skin: 1.3x damage vs Deads!
   if (attacker && attacker.skin === 'savage' && targetStats.isDead) {
-    dmg *= 2.0;
+    dmg *= 1.3;
   }
 
-  // Headshot bonus (exact SW:L 2x headshot multiplier; stacks with UC 2x!)
+  // Official SW:L Headshot bonus (~3x base arrow damage: 10 -> 32)!
   if (opts.isHeadshot) {
-    dmg *= 2.2;
+    dmg *= 3.0;
+  }
+
+  // Official Tournament Giant Avatar: Giants unconditionally block every 3rd hit!
+  if (
+    target.team === 'player' &&
+    ctx.tournamentAvatar === 'giant' &&
+    (target.type === 'giant' || target.type === 'griffon' || target.type === 'stone_giant') &&
+    !opts.fromSkinProc
+  ) {
+    target.hitsTakenCount = (target.hitsTakenCount || 0) + 1;
+    if (target.hitsTakenCount % 3 === 0) {
+      soundEngine.playShieldBlock();
+      addFloatingText(ctx, target.x, target.y, 70 * target.sizeScale, 'BLOCK!', '#ffe866', 1.0, 0.65);
+      spawnParticles(ctx, target.x + target.facing * 20, target.y, 44, 5, 'spark', '#ffe680', 95, 3.5, 0.35);
+      return 0;
+    }
   }
 
   // Blocking & Spearton shield mechanics
@@ -132,15 +168,16 @@ export function applyDamageToUnit(
         dmg *= 0.3; // 70% damage reduction in Shield Wall!
         soundEngine.playShieldBlock();
         spawnParticles(ctx, target.x + target.facing * 12, target.y, 26, 4, 'spark', '#ffe680', 90, 3, 0.3);
-      } else if (target.type === 'swordwrath' || target.type === 'elite_swordwrath' || target.type === 'minion') {
-        dmg *= 0.6; // 40% damage reduction!
+      } else if (target.type === 'swordwrath' || target.type === 'clubman' || target.type === 'elite_swordwrath' || target.type === 'minion') {
+        dmg *= 0.6; // Official SW:L 40% damage reduction!
         soundEngine.playShieldBlock();
       }
     } else if (target.blockChance > 0 && Math.random() < target.blockChance && facingAttacker) {
-      // Upgraded Spearton passive shield block chance!
-      dmg *= 0.25;
+      // Upgraded Spearton passive shield block chance (10%/20%/30% complete block!)
+      dmg = 0;
       soundEngine.playShieldBlock();
-      spawnParticles(ctx, target.x + target.facing * 12, target.y, 26, 3, 'spark', '#e8eef5', 70, 3, 0.25);
+      spawnParticles(ctx, target.x + target.facing * 12, target.y, 26, 4, 'spark', '#e8eef5', 75, 3, 0.25);
+      return 0;
     }
   }
 
@@ -186,47 +223,52 @@ export function applyDamageToUnit(
 
   // Skin procs on attacker & defender (authentic 1:1 SW:L skins!)
   if (attacker && !opts.fromSkinProc) {
-    // Ice skin: slow; UC short freeze
+    // Ice skin: slow; UC short freeze (~1s, does not freeze living Giants)
     if (attacker.skin === 'ice') {
-      target.slowTimer = Math.max(target.slowTimer, 3.0);
-      if (attacker.isUserControlled && !targetStats.stunImmune) {
-        target.freezeTimer = Math.max(target.freezeTimer, 1.25);
-        spawnParticles(ctx, target.x, target.y, 24, 6, 'ice', '#b8f2ff', 80, 4, 0.45);
+      const livingGiant = target.type === 'giant' || target.type === 'griffon' || target.type === 'final_boss';
+      if (!livingGiant) {
+        target.slowTimer = Math.max(target.slowTimer, 3.5);
+        if (attacker.isUserControlled && !targetStats.stunImmune) {
+          target.freezeTimer = Math.max(target.freezeTimer, 1.0);
+          spawnParticles(ctx, target.x, target.y, 24, 6, 'ice', '#b8f2ff', 80, 4, 0.45);
+        }
       }
     }
 
-    // Lava skin on attacker: UC inflicts Burn DoT
+    // Lava skin on attacker: UC inflicts Burn DoT (13 seconds!)
     if (attacker.skin === 'lava' && attacker.isUserControlled) {
-      target.burnTimer = Math.max(target.burnTimer, 4.0);
+      target.burnTimer = Math.max(target.burnTimer, 13.0);
     }
 
-    // Lava skin on defender: reflects 25% melee damage back!
-    if (target.skin === 'lava' && !opts.isRanged && !opts.isMagic && attacker.state !== 'dead') {
-      const refl = Math.max(2, Math.round(dmg * 0.25));
+    // Official SW:L Lava skin on defender: reflects 25% of ALL damage taken (including ranged arrows, excluding Magic Blast!)
+    if (target.skin === 'lava' && !opts.isMagic && attacker.state !== 'dead') {
+      const refl = Math.max(1, Math.round(dmg * 0.25));
       attacker.hp -= refl;
       attacker.hitFlashTimer = 0.1;
       spawnParticles(ctx, attacker.x, attacker.y, 22, 4, 'spark', '#ff7b24', 75, 3, 0.35);
       if (attacker.hp <= 0) handleUnitDeath(ctx, attacker, target, false);
     }
 
-    // Vamp skin: 35% Life Drain + melee cleave handled in melee hit
+    // Official SW:L Vamp skin: 20% Life Drain on damage dealt
     if (attacker.skin === 'vamp' && attacker.hp > 0) {
-      const heal = Math.round(dmg * 0.35);
+      const heal = Math.round(dmg * 0.2);
       if (heal > 0) {
         attacker.hp = Math.min(attacker.maxHp, attacker.hp + heal);
         spawnParticles(ctx, attacker.x, attacker.y, 24, 3, 'circle', '#e0244a', 45, 3, 0.4);
       }
     }
 
-    // Voltaic skin: charge lightning / UC strikes with bolt every attack!
+    // Official SW:L Voltaic skin: UC lightning deals 60 base up to 90 w/ charge (+10% splash); AI auto-releases at 100 charge!
     if (attacker.skin === 'voltaic') {
       if (attacker.isUserControlled) {
-        triggerVoltaicBolt(ctx, attacker, target.x, target.y, Math.round(attacker.damage * 0.85));
+        const chargeBonus = Math.round((Math.min(100, attacker.voltaicCharge) / 100) * 30);
+        attacker.voltaicCharge = 0;
+        triggerVoltaicBolt(ctx, attacker, target, 60 + chargeBonus);
       } else {
         attacker.voltaicCharge += 34;
         if (attacker.voltaicCharge >= 100) {
           attacker.voltaicCharge = 0;
-          triggerVoltaicBolt(ctx, attacker, target.x, target.y, Math.round(attacker.damage * 0.75));
+          triggerVoltaicBolt(ctx, attacker, target, 65);
         }
       }
     }
@@ -248,11 +290,12 @@ export function applyDamageToUnit(
 export function triggerVoltaicBolt(
   ctx: CombatContext,
   attacker: BattleUnit,
-  x: number,
-  y: number,
+  primaryTarget: BattleUnit,
   damage: number
 ): void {
   soundEngine.playLightning();
+  const x = primaryTarget.x;
+  const y = primaryTarget.y;
   ctx.particles.push({
     x,
     y,
@@ -269,10 +312,13 @@ export function triggerVoltaicBolt(
     kind: 'lightning',
   });
   spawnParticles(ctx, x, y, 22, 10, 'spark', '#8ee6ff', 150, 3.5, 0.4);
+  // Official SW:L Voltaic: full lightning damage to primary target, 10% splash to nearby foes!
+  applyDamageToUnit(ctx, attacker, primaryTarget, damage, { isMagic: true, fromSkinProc: true });
+  const splashDmg = Math.max(4, Math.round(damage * 0.1));
   for (const u of ctx.units) {
-    if (u.team !== attacker.team && u.state !== 'dead' && u.state !== 'garrisoned') {
+    if (u.id !== primaryTarget.id && u.team !== attacker.team && u.state !== 'dead' && u.state !== 'garrisoned') {
       if (Math.abs(u.x - x) < 95) {
-        applyDamageToUnit(ctx, attacker, u, damage, { isMagic: true, fromSkinProc: true });
+        applyDamageToUnit(ctx, attacker, u, splashDmg, { isMagic: true, fromSkinProc: true });
       }
     }
   }
@@ -409,6 +455,14 @@ export function applyDamageToStatue(
     statue.pyroExploded = true;
     triggerPyroExplosion(ctx, statue.team, statue.x, 0.5, 280, 220);
   }
+  // Full-set Salvage Statue drops 20 collectible scrap gold pickups at 50% HP!
+  if (statue.skinOverride === 'salvage' && !statue.salvageDropped && statue.hp <= statue.maxHp * 0.5) {
+    statue.salvageDropped = true;
+    for (let i = 0; i < 20; i++) {
+      ctx.spawnScrap(statue.x + (statue.team === 'player' ? 1 : -1) * (40 + Math.random() * 140), 0.25 + Math.random() * 0.5, 20);
+    }
+    ctx.onBanner('SALVAGE STATUE SCRAP DROP!', '#d99e45');
+  }
 
   return dmg;
 }
@@ -471,7 +525,8 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
       break;
     }
     case 'swordwrath_rage': {
-      const dur = model === 'swordwrath' ? 40 : 20;
+      // Official SW:L: 10s base duration (20s with Swordwrath Statue!)
+      const dur = model === 'swordwrath' ? 20 : 10;
       for (const u of ctx.units) {
         if (u.team === team && (u.type === 'swordwrath' || u.type === 'clubman' || u.type === 'elite_swordwrath') && u.state !== 'dead') {
           u.rageTimer = Math.max(u.rageTimer, dur);
@@ -485,7 +540,8 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
       break;
     }
     case 'archidon_rain': {
-      const dur = model === 'archidon' ? 10 : 5;
+      // Official SW:L: 10s base duration (20s with Archidon Statue!)
+      const dur = model === 'archidon' ? 20 : 10;
       ctx.setGlobalBuff(team, 'archidonRain', dur);
       if (model === 'archidon') {
         ctx.spawnUnit('archidon', team, spawnX, 0.5, { isSummonedSpell: true });
@@ -584,7 +640,8 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
     }
     case 'statue_turret': {
       const dur = model === 'magikill' ? 40 : 20;
-      statue.hp = Math.min(statue.maxHp, statue.hp + Math.round(statue.maxHp * 0.25));
+      // Official SW:L: Restores 50% of Statue max HP and activates defensive turret laser!
+      statue.hp = Math.min(statue.maxHp, statue.hp + Math.round(statue.maxHp * 0.5));
       statue.turretTimer = Math.max(statue.turretTimer, dur);
       ctx.onBanner('STATUE TURRET ONLINE!', '#ff5268');
       break;

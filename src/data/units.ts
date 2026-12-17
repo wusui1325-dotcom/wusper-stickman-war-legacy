@@ -20,10 +20,10 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 5,
     baseHp: 100,
-    baseDamage: 5,
+    baseDamage: 10,
     attackRange: 42,
-    attackCooldown: 1.0,
-    moveSpeed: 96,
+    attackCooldown: 0.8,
+    moveSpeed: 98,
     sizeScale: 0.96,
     canUserControl: true,
     isOrderUnit: true,
@@ -36,12 +36,12 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     role: 'melee',
     cost: 125,
     population: 1,
-    trainTime: 4.5,
-    baseHp: 68,
-    baseDamage: 9,
+    trainTime: 5,
+    baseHp: 56,
+    baseDamage: 10,
     attackRange: 46,
-    attackCooldown: 0.85,
-    moveSpeed: 125,
+    attackCooldown: 1.0,
+    moveSpeed: 126,
     sizeScale: 0.98,
     canUserControl: true,
     headshotVulnerable: true,
@@ -57,8 +57,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 80,
     baseDamage: 12,
     attackRange: 50,
-    attackCooldown: 0.72,
-    moveSpeed: 142,
+    attackCooldown: 1.0,
+    moveSpeed: 145,
     sizeScale: 1.0,
     canUserControl: true,
     isOrderUnit: true,
@@ -75,8 +75,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 70,
     baseDamage: 10,
     attackRange: 560,
-    attackCooldown: 1.45,
-    moveSpeed: 112,
+    attackCooldown: 2.0,
+    moveSpeed: 118,
     sizeScale: 0.98,
     isRanged: true,
     canUserControl: true,
@@ -94,7 +94,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 400,
     baseDamage: 15,
     attackRange: 64,
-    attackCooldown: 1.25,
+    attackCooldown: 2.0,
     moveSpeed: 98,
     sizeScale: 1.08,
     isArmored: true,
@@ -111,14 +111,14 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 1200,
     population: 5,
     trainTime: 20,
-    baseHp: 144,
+    baseHp: 150,
     baseDamage: 50,
     attackRange: 300,
-    attackCooldown: 2.8,
-    moveSpeed: 76,
+    attackCooldown: 5.5,
+    moveSpeed: 72,
     sizeScale: 1.05,
     isSplash: true,
-    maxSplashTargets: 6,
+    maxSplashTargets: 3,
     canUserControl: true,
     isOrderUnit: true,
     headshotVulnerable: true,
@@ -134,7 +134,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 1000,
     baseDamage: 25,
     attackRange: 96,
-    attackCooldown: 2.35,
+    attackCooldown: 2.5,
     moveSpeed: 64,
     sizeScale: 1.85,
     isSplash: true,
@@ -157,7 +157,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 110,
     baseDamage: 12,
     attackRange: 56,
-    attackCooldown: 1.05,
+    attackCooldown: 1.1,
     moveSpeed: 120,
     sizeScale: 1.0,
     headshotVulnerable: true,
@@ -170,11 +170,11 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 0,
     trainTime: 0,
-    baseHp: 46,
+    baseHp: 50,
     baseDamage: 14,
     attackRange: 44,
-    attackCooldown: 0.78,
-    moveSpeed: 138,
+    attackCooldown: 1.0,
+    moveSpeed: 124,
     sizeScale: 0.78,
     headshotVulnerable: true,
   },
@@ -186,10 +186,10 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 2,
     trainTime: 0,
-    baseHp: 220,
+    baseHp: 165,
     baseDamage: 0,
     attackRange: 260,
-    attackCooldown: 1.5,
+    attackCooldown: 1.6,
     moveSpeed: 98,
     sizeScale: 1.0,
     canUserControl: true,
@@ -204,9 +204,9 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 0,
     baseHp: 240,
-    baseDamage: 24,
+    baseDamage: 17,
     attackRange: 640,
-    attackCooldown: 0.85,
+    attackCooldown: 1.15,
     moveSpeed: 125,
     sizeScale: 1.06,
     isRanged: true,
@@ -221,11 +221,11 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 2,
     trainTime: 0,
-    baseHp: 1100,
-    baseDamage: 38,
+    baseHp: 1870,
+    baseDamage: 56,
     attackRange: 72,
-    attackCooldown: 0.95,
-    moveSpeed: 112,
+    attackCooldown: 1.35,
+    moveSpeed: 94,
     sizeScale: 1.2,
     isArmored: true,
     knockbackResist: 0.85,
@@ -363,10 +363,10 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 2,
     trainTime: 0,
-    baseHp: 460,
+    baseHp: 476,
     baseDamage: 16,
     attackRange: 58,
-    attackCooldown: 1.2,
+    attackCooldown: 1.3,
     moveSpeed: 78,
     sizeScale: 1.08,
     isArmored: true,
@@ -385,7 +385,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 1350,
     baseDamage: 42,
     attackRange: 92,
-    attackCooldown: 2.1,
+    attackCooldown: 2.2,
     moveSpeed: 74,
     sizeScale: 1.78,
     isSplash: true,
@@ -407,7 +407,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 1900,
     baseDamage: 48,
     attackRange: 98,
-    attackCooldown: 2.0,
+    attackCooldown: 2.1,
     moveSpeed: 68,
     sizeScale: 1.88,
     isSplash: true,
@@ -446,7 +446,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 2100,
     baseDamage: 42,
     attackRange: 96,
-    attackCooldown: 2.15,
+    attackCooldown: 2.2,
     moveSpeed: 66,
     sizeScale: 1.9,
     isSplash: true,
@@ -469,7 +469,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 2800,
     baseDamage: 56,
     attackRange: 112,
-    attackCooldown: 2.1,
+    attackCooldown: 2.2,
     moveSpeed: 72,
     sizeScale: 2.05,
     isSplash: true,
@@ -484,16 +484,16 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
   griffon: {
     id: 'griffon',
     name: { 'zh-TW': '獅鷲大帝', en: 'Griffon the Great' },
-    tagline: { 'zh-TW': '無人之地巨人之王！', en: 'Leader of all Giants from No Man\'s Land!' },
+    tagline: { 'zh-TW': '無人之地巨人之王！', en: "Leader of all Giants from No Man's Land!" },
     role: 'boss',
     cost: 0,
-    population: 5,
+    population: 4,
     trainTime: 0,
     baseHp: 4976,
-    baseDamage: 72,
+    baseDamage: 50,
     attackRange: 122,
-    attackCooldown: 2.25,
-    moveSpeed: 66,
+    attackCooldown: 2.5,
+    moveSpeed: 64,
     sizeScale: 2.35,
     isSplash: true,
     maxSplashTargets: 5,
@@ -511,14 +511,14 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 0,
     trainTime: 0,
-    baseHp: 4500,
-    baseDamage: 75,
+    baseHp: 5798,
+    baseDamage: 90,
     attackRange: 132,
-    attackCooldown: 2.3,
+    attackCooldown: 2.4,
     moveSpeed: 58,
     sizeScale: 2.55,
     isSplash: true,
-    maxSplashTargets: 6,
+    maxSplashTargets: 5,
     isArmored: true,
     stunImmune: true,
     knockbackResist: 1.0,
@@ -584,7 +584,7 @@ export function computeUnitEffectiveStats(
   let attackCooldown = base.attackCooldown;
   let sizeScale = base.sizeScale;
   let blockChance = 0;
-  let goldCapacity = 40;
+  let goldCapacity = 100;
   let mineSpeedMult = 1;
   let weaponTier = 0;
   let armorTier = 0;
@@ -592,59 +592,60 @@ export function computeUnitEffectiveStats(
 
   switch (type) {
     case 'miner': {
-      mineSpeedMult = 1 + upgrades.minerPickaxe * 0.3;
-      goldCapacity = [40, 55, 75, 100][upgrades.minerBag] ?? 40;
+      // Official SW:L Armory: Pickaxe +20% mining speed/lv (0.5 -> 0.6 -> 0.7 -> 0.8/s), Bag +20%/lv (100/120/140/160)
+      mineSpeedMult = 1 + upgrades.minerPickaxe * 0.2;
+      goldCapacity = [100, 120, 140, 160][upgrades.minerBag] ?? 100;
       weaponTier = upgrades.minerPickaxe;
       armorTier = upgrades.minerBag;
       if (skin !== 'classic' && skin !== 'vamp') hp += 30;
       break;
     }
     case 'clubman': {
-      damage = base.baseDamage * (1 + upgrades.swordwrathSword * 0.15);
-      hp = base.baseHp + upgrades.swordwrathHelmet * 12;
+      // Official SW:L Clubman: HP 56 / 67 / 78 / 90
+      hp = [56, 67, 78, 90][upgrades.swordwrathHelmet] ?? 56;
+      damage = base.baseDamage * (1 + upgrades.swordwrathSword * 0.2);
+      speed *= 1 + upgrades.swordwrathHelmet * 0.1;
       break;
     }
     case 'swordwrath': {
-      // Exact SW:L progression: 12 / 14.4 / 16.8 / 19.2
+      // Official SW:L: Sword +20% dmg/lv (12 / 14.4 / 16.8 / 19.2), Helmet +20% HP (80/96/112/128) & +10% speed/lv
       damage = [12, 14.4, 16.8, 19.2][upgrades.swordwrathSword] ?? 12;
-      // Exact SW:L progression: 80 / 96 / 112 / 128
       hp = [80, 96, 112, 128][upgrades.swordwrathHelmet] ?? 80;
-      speed *= 1 + upgrades.swordwrathHelmet * 0.08;
+      speed *= 1 + upgrades.swordwrathHelmet * 0.1;
       weaponTier = upgrades.swordwrathSword;
       armorTier = upgrades.swordwrathHelmet;
       break;
     }
     case 'archidon': {
-      damage = [10, 12.5, 15, 18][upgrades.archidonBow] ?? 10;
-      hp = [70, 84, 98, 115][upgrades.archidonHelmet] ?? 70;
-      attackCooldown = base.attackCooldown * (1 - upgrades.archidonHelmet * 0.08);
+      // Official SW:L: Quiver +20% dmg/lv (10 / 12 / 15 / 17), Lv3 Fire Arrows!
+      damage = [10, 12, 15, 17][upgrades.archidonBow] ?? 10;
+      hp = [70, 84, 98, 112][upgrades.archidonHelmet] ?? 70;
       weaponTier = upgrades.archidonBow;
       armorTier = upgrades.archidonHelmet;
       break;
     }
     case 'spearton': {
-      // Exact SW:L progression: 15 / 18.75 / 22.5 / 26.25
+      // Official SW:L: Spear +25% dmg/lv (15 / 18.75 / 22.5 / 26.25), Helmet +20% HP/lv, Shield +10% HP & +10% block/lv
       damage = [15, 18.75, 22.5, 26.25][upgrades.speartonSpear] ?? 15;
-      // Exact SW:L progression: 400 base, +20% per helmet level, +10% per shield level
-      hp = 400 * (1 + upgrades.speartonHelmet * 0.2) * (1 + upgrades.speartonShield * 0.1);
-      blockChance = [0.05, 0.16, 0.28, 0.42][upgrades.speartonShield] ?? 0.05;
+      hp = 400 * (1 + upgrades.speartonHelmet * 0.2 + upgrades.speartonShield * 0.1);
+      blockChance = upgrades.speartonShield * 0.1;
       weaponTier = upgrades.speartonSpear;
       armorTier = Math.max(upgrades.speartonHelmet, upgrades.speartonShield);
       break;
     }
     case 'magikill': {
-      // Exact SW:L progression: 50 / 57.5 / 65 / 72.5
+      // Official SW:L: Staff +15% stun dmg/lv (50 / 57.5 / 65 / 72.5) & +5% speed/lv, Hat +1 max Minions/lv (2..5)
       damage = [50, 57.5, 65, 72.5][upgrades.magikillStaff] ?? 50;
-      hp = 144 + upgrades.magikillStaff * 20;
-      speed *= 1 + upgrades.magikillStaff * 0.07;
+      hp = 150;
+      speed *= 1 + upgrades.magikillStaff * 0.05;
       maxMinions = 2 + upgrades.magikillMinions; // 2..5
       weaponTier = upgrades.magikillStaff;
       armorTier = upgrades.magikillMinions;
       break;
     }
     case 'giant': {
-      damage = [25, 31, 38, 46][upgrades.giantClub] ?? 25;
-      // Exact SW:L progression: 1000 / 1300 / 1600 / 1900
+      // Official SW:L: Growth +30% HP/lv (1000 / 1300 / 1600 / 1900), base damage 25 (2.5x vs Giants, 2x vs Statues)
+      damage = [25, 30, 35, 42][upgrades.giantClub] ?? 25;
       hp = [1000, 1300, 1600, 1900][upgrades.giantGrowth] ?? 1000;
       sizeScale = base.sizeScale * (1 + upgrades.giantGrowth * 0.08);
       weaponTier = upgrades.giantClub;
@@ -657,6 +658,7 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'griffon': {
+      // Official SW:L Wiki: Griffon gains +10% / +20% / +30% HP from Giant Growth!
       hp = base.baseHp * (1 + upgrades.giantGrowth * 0.1);
       if (statueGiantBonus) {
         hp *= 1.2;
@@ -665,12 +667,17 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'golden_spearton': {
-      blockChance = 0.45;
+      // Official SW:L Wiki: Golden Spearton scales with Spearton Armory upgrades!
+      hp = base.baseHp * (1 + upgrades.speartonHelmet * 0.12 + upgrades.speartonShield * 0.06);
+      damage = base.baseDamage * (1 + upgrades.speartonSpear * 0.15);
+      blockChance = 0.25 + upgrades.speartonShield * 0.1;
       weaponTier = 3;
       armorTier = 3;
       break;
     }
     case 'golden_archidon': {
+      // Official SW:L Wiki: Golden Archidon scales with Archidon upgrades!
+      damage = [10, 12, 15, 17][upgrades.archidonBow] ?? 17;
       weaponTier = 3;
       armorTier = 3;
       break;
@@ -680,12 +687,13 @@ export function computeUnitEffectiveStats(
     case 'elite_archidon': {
       weaponTier = 3;
       armorTier = 3;
-      if (type === 'elite_spearton') blockChance = 0.35;
+      if (type === 'elite_spearton') blockChance = 0.3;
       break;
     }
     case 'minion': {
-      hp = 46 + upgrades.magikillMinions * 12;
-      damage = 14 + upgrades.magikillMinions * 2;
+      // Official SW:L: Minion stats fixed at 50 HP, 14 damage regardless of Magikill Hat/Staff!
+      hp = 50;
+      damage = 14;
       break;
     }
     default:
@@ -697,7 +705,7 @@ export function computeUnitEffectiveStats(
   speed = speed * (1 + skinCfg.speedBonusPct);
 
   const cost = Math.max(25, Math.round(base.cost * skinCfg.costMultiplier));
-  const trainTime = Math.max(1.2, +(base.trainTime * skinCfg.trainTimeMultiplier).toFixed(2));
+  const trainTime = Math.max(0.8, +(base.trainTime * skinCfg.trainTimeMultiplier).toFixed(2));
 
   return {
     hp,
@@ -721,13 +729,14 @@ export function computeStatueMaxHp(
   texture: 'classic' | 'glacial' | 'burning' | 'golden',
   baseHp = 1600
 ): number {
-  const mult = [1, 1.5, 2.25, 3.125][healthLevel] ?? 1;
+  // Official SW:L Armory: Statue Size gives +100% hitpoints per level (1x / 2x / 3x / 4x), Classic Stone +25%!
+  const mult = 1 + Math.max(0, Math.min(3, healthLevel));
   const texMult = texture === 'classic' ? 1.25 : 1.0;
   return Math.round(baseHp * mult * texMult);
 }
 
 export function computePassiveGoldPerSec(crownLevel: number, fullSkinSet: boolean): number {
-  // Base passive gold + crown upgrades + full matching skin set (+0.5/s = +4 per 8s)
-  const base = [1.5, 3.2, 5.2, 7.8][crownLevel] ?? 1.5;
-  return base + (fullSkinSet ? 1.0 : 0);
+  // Official SW:L Armory: Statue Crown gives +2 gold/second per level; Full Skin Set gives +0.5 gold/s (+4 per 8s)!
+  const base = 0.5 + Math.max(0, Math.min(3, crownLevel)) * 2.0;
+  return base + (fullSkinSet ? 0.5 : 0);
 }

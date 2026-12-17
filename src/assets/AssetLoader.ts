@@ -1,4 +1,10 @@
-import { SkinId, SpellId, StatueModelId, StatueTextureId } from '../types/game';
+import {
+  SkinId,
+  SpellId,
+  StatueModelId,
+  StatueTextureId,
+  TournamentAvatarId,
+} from '../types/game';
 
 export const ASSETS = {
   ui: {
@@ -32,6 +38,14 @@ export const ASSETS = {
     endless: '/assets/modes/endless.png',
     weekly: '/assets/modes/weekly.png',
   },
+  avatars: {
+    miner: '/assets/avatars/miner.jpg',
+    swordwrath: '/assets/avatars/swordwrath.jpg',
+    archidon: '/assets/avatars/archidon.jpg',
+    spearton: '/assets/avatars/spearton.jpg',
+    magikill: '/assets/avatars/magikill.jpg',
+    giant: '/assets/avatars/giant.jpg',
+  } as Record<TournamentAvatarId, string>,
   battle: {
     goldMine: '/assets/battle/gold_mine.png',
     castleStakes: '/assets/battle/castle_stakes.png',
@@ -39,6 +53,30 @@ export const ASSETS = {
     griffon: '/assets/units/griffon.png',
     kaiRider: '/assets/units/kai_rider.png',
   },
+  // Verified 100% transparent official Max Games unit renders!
+  unitSprites: {
+    final_boss: '/assets/battle/final_boss.png',
+    griffon: '/assets/units/griffon.png',
+    kai_rider: '/assets/units/kai_rider.png',
+    stone_giant: '/assets/units/stone_giant.png',
+    meric: '/assets/units/meric.png',
+    deadkai: '/assets/units/deadkai.png',
+    spearton_dead: '/assets/units/spearton_dead.png',
+    giant_spearton_dead: '/assets/units/spearton_dead.png',
+    toxic_dead: '/assets/units/toxic_dead.png',
+    dead: '/assets/units/dead.png',
+    riser_dead: '/assets/units/dead.png',
+    native_spearman: '/assets/units/native_spearman.png',
+    minion: '/assets/units/minion.png',
+    clubman: '/assets/units/clubman.png',
+  } as Record<string, string>,
+  skinnedGiants: {
+    leaf: '/assets/units/giant_leaf.png',
+    ice: '/assets/units/giant_ice.png',
+    savage: '/assets/units/giant_savage.png',
+    undead: '/assets/units/giant_undead.png',
+    voltaic: '/assets/units/giant_voltaic.png',
+  } as Partial<Record<SkinId, string>>,
   equip: {
     speartonHelm: '/assets/units/eq_spearton_helm.png',
     speartonShield: '/assets/units/eq_spearton_shield.png',
@@ -49,7 +87,57 @@ export const ASSETS = {
     magikillHat: '/assets/units/eq_magikill_hat.png',
     magikillStaff: '/assets/units/eq_magikill_staff.png',
     giantClub: '/assets/units/eq_giant_club.png',
+    salvagePick: '/assets/equip/salvage_pick.png',
   },
+  // Official extracted transparent equipment pieces per skin!
+  skinQuivers: {
+    classic: '/assets/equip/classic_quiver.png',
+    leaf: '/assets/equip/leaf_quiver.png',
+    ice: '/assets/equip/ice_quiver.png',
+    savage: '/assets/equip/savage_quiver.png',
+    lava: '/assets/equip/lava_quiver.png',
+    salvage: '/assets/equip/salvage_quiver.png',
+    undead: '/assets/equip/undead_quiver.png',
+    voltaic: '/assets/equip/voltaic_quiver.png',
+    vamp: '/assets/equip/vamp_quiver.png',
+    pyroblaze: '/assets/equip/pyroblaze_quiver.png',
+  } as Record<SkinId, string>,
+  skinSwHelms: {
+    leaf: '/assets/equip/leaf_sw_helm.png',
+    ice: '/assets/equip/ice_sw_helm.png',
+    savage: '/assets/equip/savage_sw_helm.png',
+    lava: '/assets/equip/lava_sw_helm.png',
+    undead: '/assets/equip/undead_sw_helm.png',
+    vamp: '/assets/equip/vamp_sw_helm.png',
+  } as Partial<Record<SkinId, string>>,
+  skinSwords: {
+    leaf: '/assets/equip/leaf_sword.png',
+    ice: '/assets/equip/ice_sword.png',
+    savage: '/assets/equip/savage_sword.png',
+    lava: '/assets/equip/lava_sword.png',
+    undead: '/assets/equip/undead_sword.png',
+    vamp: '/assets/equip/vamp_sword.png',
+  } as Partial<Record<SkinId, string>>,
+  skinSpHelms: {
+    leaf: '/assets/equip/leaf_sp_helm.png',
+    ice: '/assets/equip/ice_sp_helm.png',
+    savage: '/assets/equip/savage_sp_helm.png',
+    vamp: '/assets/equip/vamp_sp_helm.png',
+    pyroblaze: '/assets/equip/pyroblaze_sp_helm.png',
+  } as Partial<Record<SkinId, string>>,
+  skinSpShields: {
+    leaf: '/assets/equip/leaf_sp_shield.png',
+    ice: '/assets/equip/ice_sp_shield.png',
+    savage: '/assets/equip/savage_sp_shield.png',
+    vamp: '/assets/equip/vamp_sp_shield.png',
+    pyroblaze: '/assets/equip/pyroblaze_sp_shield.png',
+  } as Partial<Record<SkinId, string>>,
+  skinSpSpears: {
+    leaf: '/assets/equip/leaf_sp_spear.png',
+    ice: '/assets/equip/ice_sp_spear.png',
+    savage: '/assets/equip/savage_sp_spear.png',
+    vamp: '/assets/equip/vamp_sp_spear.png',
+  } as Partial<Record<SkinId, string>>,
   statues: {
     classic: '/assets/statues/classic.png',
     swordwrath: '/assets/statues/swordwrath.png',
@@ -145,16 +233,32 @@ export function getPortraitUrl(contestantId: string): string | null {
 }
 
 const imageCache = new Map<string, HTMLImageElement>();
+const loadCallbacks = new Map<string, Set<() => void>>();
 
-export function getLoadedImage(url: string): HTMLImageElement | null {
+export function getLoadedImage(url: string, onLoad?: () => void): HTMLImageElement | null {
   let img = imageCache.get(url);
   if (!img) {
     img = new Image();
     img.decoding = 'async';
+    img.onload = () => {
+      const cbs = loadCallbacks.get(url);
+      if (cbs) {
+        cbs.forEach((fn) => fn());
+        loadCallbacks.delete(url);
+      }
+    };
     img.src = url;
     imageCache.set(url, img);
   }
   if (img.complete && img.naturalWidth > 0) return img;
+  if (onLoad) {
+    let set = loadCallbacks.get(url);
+    if (!set) {
+      set = new Set();
+      loadCallbacks.set(url, set);
+    }
+    set.add(onLoad);
+  }
   return null;
 }
 
@@ -167,12 +271,15 @@ export function preloadCoreAssets(): void {
     ASSETS.battle.goldMine,
     ASSETS.battle.castleStakes,
     ASSETS.statues.classic,
-    ASSETS.equip.speartonHelm,
-    ASSETS.equip.speartonShield,
-    ASSETS.equip.speartonSpear,
-    ASSETS.equip.magikillHat,
-    ASSETS.equip.magikillStaff,
-    ASSETS.equip.giantClub,
+    ...Object.values(ASSETS.equip),
+    ...Object.values(ASSETS.unitSprites),
+    ...(Object.values(ASSETS.skinnedGiants).filter(Boolean) as string[]),
+    ...Object.values(ASSETS.skinQuivers),
+    ...(Object.values(ASSETS.skinSwHelms).filter(Boolean) as string[]),
+    ...(Object.values(ASSETS.skinSwords).filter(Boolean) as string[]),
+    ...(Object.values(ASSETS.skinSpHelms).filter(Boolean) as string[]),
+    ...(Object.values(ASSETS.skinSpShields).filter(Boolean) as string[]),
+    ...(Object.values(ASSETS.skinSpSpears).filter(Boolean) as string[]),
     ASSETS.modes.campaign,
     ASSETS.modes.tournament,
     ASSETS.modes.endless,
@@ -184,6 +291,6 @@ export function preloadCoreAssets(): void {
     ASSETS.ui.controlIcon,
   ];
   essential.forEach((u, idx) => {
-    window.setTimeout(() => getLoadedImage(u), idx * 45);
+    window.setTimeout(() => getLoadedImage(u), idx * 18);
   });
 }

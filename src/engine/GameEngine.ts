@@ -154,6 +154,7 @@ export class GameEngine {
   public spellCooldowns: Partial<Record<SpellId, number>> = {};
   public castleFireTimer: Record<Team, number> = { player: 0, enemy: 0 };
   public superDeathmatchTimer = 60;
+  public superDeathmatchDropsDone = 0;
   public fullSetSkin: SkinId | null = null;
   public statueRegenTimer = 0;
 
@@ -202,7 +203,8 @@ export class GameEngine {
   private setupBattle(): void {
     const cfg = this.config;
     const diff = cfg.difficulty;
-    const diffHpMult = diff === 'insane' ? 1.35 : diff === 'hard' ? 1.15 : 1.0;
+    // Official SW:L Difficulty scaling: Hard +10% HP/DMG, Insane +30% HP/DMG (and stronger Enemy Statue!)
+    const diffStatueMult = diff === 'insane' ? 1.3 : diff === 'hard' ? 1.1 : 1.0;
 
     // Determine full matching skin set bonus
     const firstSkin = cfg.playerEquippedSkins.miner;
@@ -214,11 +216,13 @@ export class GameEngine {
     }
 
     // Mode configuration
-    let enemyStatueHp = 1800;
+    let enemyStatueHp = 1600;
     let enemyStatueModel = cfg.stage?.enemyStatueModel || 'classic';
     let enemyStatueTex: 'classic' | 'glacial' | 'burning' | 'golden' = 'classic';
     let goldRush = false;
     let hasBarricades = false;
+    let isTournamentCenterRock = false;
+    let isSuperDeathmatch = false;
 
     if (cfg.mode === 'campaign' && cfg.stage) {
       const st = cfg.stage;
@@ -226,12 +230,12 @@ export class GameEngine {
       this.objective = st.objective;
       this.surviveDuration = st.surviveDuration || 0;
       this.playerGold = st.playerStartingGold;
-      this.enemyGold = Math.round(st.enemyStartingGold * (diff === 'insane' ? 1.4 : diff === 'hard' ? 1.2 : 1));
+      this.enemyGold = Math.round(st.enemyStartingGold * (diff === 'insane' ? 1.3 : diff === 'hard' ? 1.1 : 1));
       this.enemyColor = st.enemyColor;
       this.enemySkin = st.enemySkin;
       this.enemyUpgrades = createUpgradesAtTier(st.enemyUpgradeTier + (diff === 'insane' ? 1 : 0));
       this.enemyAllowedUnits = [...st.enemyAllowedUnits];
-      enemyStatueHp = st.enemyStatueHp > 0 ? Math.round(st.enemyStatueHp * diffHpMult) : 0;
+      enemyStatueHp = st.enemyStatueHp > 0 ? Math.round(st.enemyStatueHp * diffStatueMult) : 0;
       enemyStatueModel = st.enemyStatueModel;
       this.hasFinalBoss = !!st.hasFinalBoss;
       goldRush = !!st.goldRushCenter;
@@ -249,7 +253,7 @@ export class GameEngine {
       this.enemySkin = wm.enemySkin;
       this.enemyUpgrades = createUpgradesAtTier(wm.enemyUpgradeTier);
       this.enemyAllowedUnits = [...wm.enemyAllowedUnits];
-      enemyStatueHp = wm.enemyStatueHp > 0 ? Math.round(wm.enemyStatueHp * diffHpMult) : 0;
+      enemyStatueHp = wm.enemyStatueHp > 0 ? Math.round(wm.enemyStatueHp * diffStatueMult) : 0;
       this.hasFinalBoss = !!wm.hasFinalBoss;
       goldRush = !!wm.goldRushCenter;
       hasBarricades = !!wm.hasBarricades;
@@ -279,17 +283,26 @@ export class GameEngine {
       enemyStatueTex = opp.statueTexture;
       this.enemyUpgrades = createUpgradesAtTier(diff === 'insane' ? 3 : diff === 'hard' ? 2 : 1);
       this.enemyAllowedUnits = ['miner', ...opp.favoriteUnits];
-      enemyStatueHp = Math.round(computeStatueMaxHp(diff === 'insane' ? 2 : 1, enemyStatueTex, 1800) * diffHpMult);
+      enemyStatueHp = Math.round(computeStatueMaxHp(diff === 'insane' ? 2 : 1, enemyStatueTex, 1600) * diffStatueMult);
       this.hasFinalBoss = opp.id === 'hacker_exe';
 
       goldRush = mType === 'gold_rush';
-      hasBarricades = mType === 'barricades';
-      if (mType === 'deathmatch' || mType === 'super_deathmatch') {
-        this.playerGold = 4000;
-        this.enemyGold = 4000;
+      isTournamentCenterRock = mType === 'barricades';
+      isSuperDeathmatch = mType === 'super_deathmatch';
+
+      // Exact official Stick War: Legacy Crown of Inamorta starting Gold budgets!
+      if (mType === 'deathmatch') {
+        this.playerGold = 10000;
+        this.enemyGold = 10000;
+      } else if (mType === 'super_deathmatch') {
+        this.playerGold = 4500;
+        this.enemyGold = 4500;
+        this.superDeathmatchTimer = 60;
+        this.superDeathmatchDropsDone = 0;
       } else {
-        this.playerGold = 600;
-        this.enemyGold = 650;
+        // Classic, Barricades, Gold Rush: 500 starting Gold!
+        this.playerGold = 500;
+        this.enemyGold = diff === 'insane' ? 650 : 500;
       }
       this.pushBanner(`${opp.name}: "${opp.quotes.intro}"`, opp.accentColor);
     }
@@ -313,6 +326,7 @@ export class GameEngine {
       turretFireCooldown: 0,
       auraTimer: 0,
       pyroExploded: false,
+      salvageDropped: false,
       crumbleProgress: 0,
       hitShake: 0,
     };
@@ -333,55 +347,105 @@ export class GameEngine {
       turretFireCooldown: 0,
       auraTimer: 0,
       pyroExploded: false,
+      salvageDropped: false,
       crumbleProgress: 0,
       hitShake: 0,
     };
 
-    // Gold Mines (4 per side, or Gold Rush massive center veins!)
+    // Gold Mines (4 per side, OR exact official Gold Rush 28 gold piles scattered in center!)
     const mineGold = cfg.mode === 'endless_deads' ? 99999 : 2200;
     const isHacker = cfg.tournamentOpponent?.id === 'hacker_exe';
-    for (let i = 0; i < 4; i++) {
-      this.mines.push({
-        id: this.nextMineIdVal++,
-        teamSide: 'player',
-        x: 425 + i * 105,
-        y: i % 2 === 0 ? 0.25 : 0.72,
-        gold: mineGold,
-        maxGold: mineGold,
-        infinite: cfg.mode === 'endless_deads',
-        minerIds: [],
-      });
-    }
-    if (enemyStatueHp > 0) {
-      for (let i = 0; i < 4; i++) {
+    if (goldRush && cfg.mode === 'tournament') {
+      // Official SW:L Gold Rush: 28 gold piles scattered across the center + 2 fallback base deposits per side!
+      for (let i = 0; i < 2; i++) {
+        this.mines.push({
+          id: this.nextMineIdVal++,
+          teamSide: 'player',
+          x: 440 + i * 110,
+          y: i === 0 ? 0.32 : 0.68,
+          gold: 1600,
+          maxGold: 1600,
+          minerIds: [],
+        });
         this.mines.push({
           id: this.nextMineIdVal++,
           teamSide: 'enemy',
-          x: WORLD_WIDTH - 425 - i * 105,
-          y: i % 2 === 0 ? 0.25 : 0.72,
-          gold: mineGold,
-          maxGold: mineGold,
+          x: WORLD_WIDTH - 440 - i * 110,
+          y: i === 0 ? 0.32 : 0.68,
+          gold: 1600,
+          maxGold: 1600,
           infinite: isHacker,
           minerIds: [],
         });
       }
-    }
-    if (goldRush) {
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 28; i++) {
+        const col = i % 7;
+        const row = Math.floor(i / 7);
+        const cx = WORLD_WIDTH * 0.5 - 420 + col * 140 + ((row % 2) * 42 - 21);
+        const cy = 0.2 + row * 0.2 + ((col % 2) * 0.04);
         this.mines.push({
           id: this.nextMineIdVal++,
           teamSide: 'neutral',
-          x: WORLD_WIDTH * 0.5 - 180 + i * 120,
-          y: i % 2 === 0 ? 0.3 : 0.7,
-          gold: 4000,
-          maxGold: 4000,
+          x: cx,
+          y: Math.max(0.16, Math.min(0.84, cy)),
+          gold: 900,
+          maxGold: 900,
           minerIds: [],
         });
+      }
+    } else {
+      for (let i = 0; i < 4; i++) {
+        this.mines.push({
+          id: this.nextMineIdVal++,
+          teamSide: 'player',
+          x: 425 + i * 105,
+          y: i % 2 === 0 ? 0.25 : 0.72,
+          gold: mineGold,
+          maxGold: mineGold,
+          infinite: cfg.mode === 'endless_deads',
+          minerIds: [],
+        });
+      }
+      if (enemyStatueHp > 0) {
+        for (let i = 0; i < 4; i++) {
+          this.mines.push({
+            id: this.nextMineIdVal++,
+            teamSide: 'enemy',
+            x: WORLD_WIDTH - 425 - i * 105,
+            y: i % 2 === 0 ? 0.25 : 0.72,
+            gold: mineGold,
+            maxGold: mineGold,
+            infinite: isHacker,
+            minerIds: [],
+          });
+        }
+      }
+      if (goldRush) {
+        for (let i = 0; i < 6; i++) {
+          this.mines.push({
+            id: this.nextMineIdVal++,
+            teamSide: 'neutral',
+            x: WORLD_WIDTH * 0.5 - 250 + i * 100,
+            y: i % 2 === 0 ? 0.3 : 0.7,
+            gold: 3000,
+            maxGold: 3000,
+            minerIds: [],
+          });
+        }
       }
     }
 
     // Barricades
-    if (hasBarricades) {
+    if (isTournamentCenterRock) {
+      // Official SW:L Tournament Barricades: single massive neutral Rock Barrier at exact battlefield center!
+      this.barricades.push({
+        team: 'neutral',
+        x: WORLD_WIDTH * 0.5,
+        hp: 2600,
+        maxHp: 2600,
+        level: 3,
+      });
+    } else if (hasBarricades) {
       this.barricades.push(
         { team: 'player', x: 960, hp: 1400, maxHp: 1400, level: 2 },
         { team: 'enemy', x: WORLD_WIDTH - 960, hp: 1400, maxHp: 1400, level: 2 }
@@ -404,10 +468,11 @@ export class GameEngine {
         const u = this.spawnUnit(entry.type, 'player', 380 + (idx % 6) * 45, 0.25 + (idx % 4) * 0.16);
         u.hp = Math.max(10, Math.round(u.maxHp * entry.hpRatio));
       });
-    } else {
-      const startMiners = goldRush ? 6 : 2;
+    } else if (!isSuperDeathmatch) {
+      // Official SW:L: Super Deathmatch starts with 0 Miners; Gold Rush starts with 14 Miners; Classic/Barricades/Deathmatch start with 2 Miners!
+      const startMiners = goldRush && cfg.mode === 'tournament' ? 14 : goldRush ? 6 : 2;
       for (let i = 0; i < startMiners; i++) {
-        this.spawnUnit('miner', 'player', 360 + i * 32, 0.3 + (i % 3) * 0.2);
+        this.spawnUnit('miner', 'player', 350 + (i % 7) * 34, 0.22 + (i % 4) * 0.18);
       }
     }
 
@@ -415,11 +480,17 @@ export class GameEngine {
     const initialEnemies =
       cfg.stage?.enemyInitialUnits ||
       cfg.weeklyMission?.enemyInitialUnits ||
-      (cfg.mode === 'tournament' ? { miner: goldRush ? 6 : 3, swordwrath: 2, archidon: 1 } : {});
+      (cfg.mode === 'tournament'
+        ? isSuperDeathmatch
+          ? {}
+          : goldRush
+          ? { miner: 14 }
+          : { miner: 2 }
+        : {});
     for (const [uType, count] of Object.entries(initialEnemies)) {
       const n = count || 0;
       for (let i = 0; i < n; i++) {
-        this.spawnUnit(uType as UnitType, 'enemy', WORLD_WIDTH - 380 - i * 36, 0.25 + (i % 4) * 0.16);
+        this.spawnUnit(uType as UnitType, 'enemy', WORLD_WIDTH - 350 - (i % 7) * 34, 0.22 + (i % 4) * 0.18);
       }
     }
 
@@ -465,7 +536,17 @@ export class GameEngine {
       team === 'player' && this.config.useClubmen && type === 'swordwrath' ? 'clubman' : type;
     const upgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
     const skin = team === 'player' ? this.config.playerEquippedSkins[type] : this.enemySkin;
-    return computeUnitEffectiveStats(actualType, upgrades, skin).cost;
+    let cost = computeUnitEffectiveStats(actualType, upgrades, skin).cost;
+    // Official Tournament Giant Avatar: Giants cost 25% less Gold!
+    if (team === 'player' && this.config.tournamentAvatar === 'giant' && type === 'giant') {
+      cost = Math.round(cost * 0.75);
+    }
+    // Official SW:L Difficulty: Hard enemies -5% cost, Insane enemies -25% cost!
+    if (team === 'enemy') {
+      if (this.config.difficulty === 'hard') cost = Math.round(cost * 0.95);
+      else if (this.config.difficulty === 'insane') cost = Math.round(cost * 0.75);
+    }
+    return cost;
   }
 
   public queueUnit(team: Team, type: OrderUnitType): boolean {
@@ -481,25 +562,36 @@ export class GameEngine {
     const upgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
     const skin = team === 'player' ? this.config.playerEquippedSkins[type] : this.enemySkin;
     const eff = computeUnitEffectiveStats(actualType, upgrades, skin);
+    const cost = this.getTrainCost(team, type);
 
     const gold = team === 'player' ? this.playerGold : this.enemyGold;
-    if (gold < eff.cost) return false;
+    if (gold < cost) return false;
 
     if (team === 'player') {
-      this.playerGold -= eff.cost;
+      this.playerGold -= cost;
       soundEngine.playClick();
     } else {
-      this.enemyGold -= eff.cost;
+      this.enemyGold -= cost;
     }
 
+    let time = eff.trainTime;
+    // Official Tournament Avatars: Swordwrath trains 20% faster; Giant trains 50% faster!
+    if (team === 'player') {
+      if (this.config.tournamentAvatar === 'swordwrath' && type === 'swordwrath') time *= 0.8;
+      if (this.config.tournamentAvatar === 'giant' && type === 'giant') time *= 0.5;
+    } else {
+      // Official SW:L Difficulty: Hard -5% train time, Insane -25% train time!
+      if (this.config.difficulty === 'hard') time *= 0.95;
+      else if (this.config.difficulty === 'insane') time *= 0.75;
+    }
     const isSuperDM = this.config.tournamentMatchType === 'super_deathmatch';
-    const time = isSuperDM ? Math.max(0.8, eff.trainTime * 0.25) : eff.trainTime;
+    if (isSuperDM) time = Math.max(0.45, time * 0.2);
 
     queue.push({
       type,
       totalTime: time,
       remaining: time,
-      cost: eff.cost,
+      cost,
     });
     return true;
   }
@@ -562,23 +654,27 @@ export class GameEngine {
 
     // Hacker.exe chaotic mixed skins!
     if (team === 'enemy' && this.config.tournamentOpponent?.id === 'hacker_exe' && !options.skin) {
-      const hackerSkins: SkinId[] = ['lava', 'ice', 'voltaic', 'vamp', 'undead'];
+      const hackerSkins: SkinId[] = ['lava', 'ice', 'voltaic', 'vamp', 'undead', 'pyroblaze'];
       skin = hackerSkins[Math.floor(Math.random() * hackerSkins.length)];
     }
 
     const statueModel = team === 'player' ? this.playerStatue.model : this.enemyStatue.model;
     const eff = computeUnitEffectiveStats(type, upgrades, skin, statueModel === 'giant');
 
-    // Difficulty & Endless Night scaling for enemy units
+    // Official SW:L Difficulty & Tournament Avatar HP/DMG scaling
     let hpMult = 1;
     let dmgMult = 1;
+    // Official Tournament Magikill Avatar: Magikill has 2x HP!
+    if (team === 'player' && this.config.tournamentAvatar === 'magikill' && type === 'magikill') {
+      hpMult *= 2.0;
+    }
     if (team === 'enemy') {
       if (this.config.difficulty === 'hard') {
-        hpMult *= 1.15;
-        dmgMult *= 1.12;
+        hpMult *= 1.1;
+        dmgMult *= 1.1;
       } else if (this.config.difficulty === 'insane') {
-        hpMult *= 1.35;
-        dmgMult *= 1.28;
+        hpMult *= 1.3;
+        dmgMult *= 1.3;
       }
       if (this.config.mode === 'endless_deads') {
         const n = this.config.endlessNight || 1;
@@ -661,6 +757,21 @@ export class GameEngine {
     return unit;
   }
 
+  public clearManualInput(): void {
+    this.bowCharge = 0;
+    this.pendingBowShot = false;
+    this.manualInput.left = false;
+    this.manualInput.right = false;
+    this.manualInput.up = false;
+    this.manualInput.down = false;
+    this.manualInput.attack = false;
+    this.manualInput.block = false;
+    this.manualInput.special = false;
+    this.manualInput.headbutt = false;
+    this.manualInput.isAimingBow = false;
+    this.manualInput.aimMode = 'none';
+  }
+
   public selectUnitForControl(unitId: number | null): void {
     if (this.controlledUnitId !== null) {
       const prev = this.units.find((u) => u.id === this.controlledUnitId);
@@ -671,10 +782,7 @@ export class GameEngine {
       }
     }
     this.controlledUnitId = null;
-    this.bowCharge = 0;
-    this.pendingBowShot = false;
-    this.manualInput.isAimingBow = false;
-    this.manualInput.aimMode = 'none';
+    this.clearManualInput();
     if (unitId === null) return;
 
     const u = this.units.find((x) => x.id === unitId && x.team === 'player' && x.state !== 'dead');
@@ -849,13 +957,14 @@ export class GameEngine {
         player: this.playerStatue.texture === 'golden',
         enemy: this.enemyStatue.texture === 'golden',
       },
-      playerUpgradesMinerSpeed: 1 + this.config.playerUpgrades.minerPickaxe * 0.3,
-      enemyUpgradesMinerSpeed: 1 + this.enemyUpgrades.minerPickaxe * 0.3,
+      playerUpgradesMinerSpeed: 1 + this.config.playerUpgrades.minerPickaxe * 0.2,
+      enemyUpgradesMinerSpeed: 1 + this.enemyUpgrades.minerPickaxe * 0.2,
       maxMinionsPerMagikill: {
         player: 2 + this.config.playerUpgrades.magikillMinions,
         enemy: 2 + this.enemyUpgrades.magikillMinions,
       },
       bloodEnabled: this.bloodEnabled,
+      tournamentAvatar: this.config.tournamentAvatar,
       shakeCamera: (amt: number) => {
         this.shakeAmount = Math.max(this.shakeAmount, amt);
       },
@@ -995,18 +1104,20 @@ export class GameEngine {
       }
     }
 
-    // Super Deathmatch periodic gold drops
-    if (this.config.tournamentMatchType === 'super_deathmatch') {
+    // Official SW:L Super Deathmatch: +3,000 Gold gifted TWICE (at 60s and 120s)!
+    if (this.config.tournamentMatchType === 'super_deathmatch' && this.superDeathmatchDropsDone < 2) {
       this.superDeathmatchTimer -= clampedDt;
       if (this.superDeathmatchTimer <= 0) {
+        this.superDeathmatchDropsDone += 1;
         this.superDeathmatchTimer = 60;
-        this.playerGold += 2500;
-        this.enemyGold += 2500;
-        this.pushBanner('SUPER DEATHMATCH: +2500 GOLD!', '#ffd84d');
+        this.playerGold += 3000;
+        this.enemyGold += 3000;
+        soundEngine.playGoldClink();
+        this.pushBanner(`SUPER DEATHMATCH (${this.superDeathmatchDropsDone}/2): +3,000 GOLD!`, '#ffd84d');
       }
     }
 
-    // Passive Statue Gold & Full Skin Set Statue Regeneration
+    // Passive Statue Gold & Full Skin Set Statue Regeneration (+5 HP periodically)
     const pRate = computePassiveGoldPerSec(this.playerStatue.crownLevel, !!this.fullSetSkin);
     this.passiveGoldAcc.player += pRate * clampedDt;
     if (this.passiveGoldAcc.player >= 1) {
@@ -1015,7 +1126,7 @@ export class GameEngine {
       this.passiveGoldAcc.player -= whole;
     }
     if (this.enemyStatue.hp > 0) {
-      const eRate = computePassiveGoldPerSec(this.enemyStatue.crownLevel, false) * (this.config.difficulty === 'insane' ? 1.4 : 1.0);
+      const eRate = computePassiveGoldPerSec(this.enemyStatue.crownLevel, false) * (this.config.difficulty === 'insane' ? 1.3 : 1.0);
       this.passiveGoldAcc.enemy += eRate * clampedDt;
       if (this.passiveGoldAcc.enemy >= 1) {
         const whole = Math.floor(this.passiveGoldAcc.enemy);
@@ -1025,9 +1136,9 @@ export class GameEngine {
     }
     if (this.fullSetSkin && this.playerStatue.hp > 0 && this.playerStatue.hp < this.playerStatue.maxHp) {
       this.statueRegenTimer += clampedDt;
-      if (this.statueRegenTimer >= 3.0) {
+      if (this.statueRegenTimer >= 2.5) {
         this.statueRegenTimer = 0;
-        this.playerStatue.hp = Math.min(this.playerStatue.maxHp, this.playerStatue.hp + 10);
+        this.playerStatue.hp = Math.min(this.playerStatue.maxHp, this.playerStatue.hp + 5);
       }
     }
 
@@ -1086,6 +1197,10 @@ export class GameEngine {
 
     // Scrap Pickups (Salvage skin)
     const controlled = this.getControlledUnit();
+    if (this.controlledUnitId !== null && !controlled) {
+      this.controlledUnitId = null;
+      this.clearManualInput();
+    }
     for (let i = this.scraps.length - 1; i >= 0; i--) {
       const sc = this.scraps[i];
       sc.life -= clampedDt;
@@ -1116,6 +1231,7 @@ export class GameEngine {
     }
 
     // Camera follow controlled unit (or track airborne Archidon arrow while holding Block/Track!)
+    const maxCamX = Math.max(0, WORLD_WIDTH - this.viewportWidth);
     if (controlled && !this.manualCameraControl) {
       const isArch =
         controlled.type === 'archidon' ||
@@ -1127,14 +1243,16 @@ export class GameEngine {
           : null;
       if (trackedArrow) {
         const desired = trackedArrow.x - this.viewportWidth * 0.46;
-        this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, desired));
+        this.targetCameraX = Math.max(0, Math.min(maxCamX, desired));
       } else {
         const anchorFrac = isArch ? (controlled.facing >= 0 ? 0.24 : 0.76) : 0.42;
         const desired = controlled.x - this.viewportWidth * anchorFrac;
-        this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, desired));
+        this.targetCameraX = Math.max(0, Math.min(maxCamX, desired));
       }
     }
+    this.targetCameraX = Math.max(0, Math.min(maxCamX, this.targetCameraX));
     this.cameraX += (this.targetCameraX - this.cameraX) * Math.min(1, clampedDt * 8);
+    this.cameraX = Math.max(0, Math.min(maxCamX, this.cameraX));
 
     // Check Final Boss trigger & Win / Loss Conditions
     this.checkBattleOutcome(ctx);
@@ -1293,6 +1411,10 @@ export class GameEngine {
     const enemies = this.units.filter((u) => u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned');
     const dir = team === 'player' ? 1 : -1;
     const count = this.getStatueModel(team) === 'archidon' ? 6 : 4;
+    // Official SW:L: Archidon Rain arrows deal 2.5x the team's Archidon arrow damage!
+    const archUpgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
+    const archSkin = team === 'player' ? this.config.playerEquippedSkins.archidon : this.enemySkin;
+    const rainDmg = Math.round(computeUnitEffectiveStats('archidon', archUpgrades, archSkin).damage * 2.5);
 
     for (let i = 0; i < count; i++) {
       const target = enemies.length > 0 ? enemies[Math.floor(Math.random() * enemies.length)] : null;
@@ -1304,7 +1426,7 @@ export class GameEngine {
         team,
         shooterId: -1,
         shooterType: 'archidon',
-        skin: team === 'player' ? this.config.playerEquippedSkins.archidon : this.enemySkin,
+        skin: archSkin,
         kind: 'fire_arrow',
         x: dropX - dir * 240,
         y: 0.2 + Math.random() * 0.6,
@@ -1312,7 +1434,7 @@ export class GameEngine {
         vx: dir * 320,
         vy: 0,
         vz: -380,
-        damage: 16,
+        damage: rainDmg,
         userControlled: false,
         active: true,
         trail: [],
@@ -1416,6 +1538,21 @@ export class GameEngine {
     if (u.stunTimer > 0) {
       u.stunTimer = Math.max(0, u.stunTimer - dt);
       if (u.stunTimer <= 0 && u.state === 'stunned') u.state = 'idle';
+    }
+    // Official Tournament Spearton Avatar: thrown spear regenerates automatically after 10 seconds!
+    if (
+      !u.hasSpear &&
+      u.team === 'player' &&
+      this.config.tournamentAvatar === 'spearton' &&
+      (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton')
+    ) {
+      if ((u.spearRegenTimer || 0) <= 0) u.spearRegenTimer = 10.0;
+      u.spearRegenTimer = Math.max(0, (u.spearRegenTimer || 0) - dt);
+      if (u.spearRegenTimer <= 0) {
+        u.hasSpear = true;
+        spawnParticles(ctx, u.x, u.y, 34, 8, 'spark', '#ffe866', 90, 3.5, 0.45);
+        addFloatingText(ctx, u.x, u.y, 58, 'SPEAR READY!', '#ffe866', 0.9, 0.8);
+      }
     }
 
     // Burn DoT (Lava skin)
@@ -1524,7 +1661,8 @@ export class GameEngine {
       launchVx = 235;
     }
 
-    u.leapCooldown = 3.0;
+    // Official SW:L Swordwrath Jump Slash cooldown: 5.0 seconds!
+    u.leapCooldown = 5.0;
     u.state = 'leap';
     u.isBlocking = false;
     u.attackAnimProgress = 0;
@@ -1543,8 +1681,9 @@ export class GameEngine {
     enemyStatue: StatueEntity,
     enemyBarricade: BarricadeEntity | null
   ): void {
-    const rageMult = u.rageTimer > 0 ? 1.25 : 1.0;
-    const leapDmg = u.damage * 2.0 * rageMult; // Heavy 2x base damage (4x under UC!)
+    // Official SW:L Swordwrath Jump Slash deals 2.5x damage (with Rage +20%)!
+    const rageMult = u.rageTimer > 0 ? 1.2 : 1.0;
+    const leapDmg = u.damage * 2.5 * rageMult;
     const maxTargets = u.skin === 'vamp' ? 3 : 2;
     let hits = 0;
 
@@ -1648,9 +1787,11 @@ export class GameEngine {
       u.state = 'idle';
     }
 
-    // Miner auto-deposit when returning to Statue manually!
+    // Miner auto-deposit when returning to Statue manually (includes Miner Avatar +10% full-bag bonus!)
     if (u.type === 'miner' && u.goldCarried > 0 && Math.abs(u.x - this.playerStatue.x) < 75) {
-      const bonus = this.playerStatue.texture === 'golden' ? 1.1 : 1.0;
+      const cap = u.goldCapacity * (this.minerHustleTimer.player > 0 ? 2 : 1);
+      const avatarBonus = this.config.tournamentAvatar === 'miner' && u.goldCarried >= cap ? 1.1 : 1.0;
+      const bonus = (this.playerStatue.texture === 'golden' ? 1.1 : 1.0) * avatarBonus;
       const dep = Math.round(u.goldCarried * bonus);
       this.playerGold += dep;
       this.goldMined += dep;
@@ -1753,7 +1894,7 @@ export class GameEngine {
           u.state = 'mine';
           u.facing = nearMine.x >= u.x ? 1 : -1;
           const cap = u.goldCapacity * (this.minerHustleTimer.player > 0 ? 2 : 1);
-          const chunk = Math.min(16, cap - u.goldCarried, nearMine.infinite ? 16 : nearMine.gold);
+          const chunk = Math.min(15, cap - u.goldCarried, nearMine.infinite ? 15 : nearMine.gold);
           if (chunk > 0) {
             u.goldCarried += chunk;
             if (!nearMine.infinite) nearMine.gold = Math.max(0, nearMine.gold - chunk);
@@ -1761,7 +1902,7 @@ export class GameEngine {
             spawnParticles(ctx, nearMine.x, nearMine.y, 18, 5, 'gold', '#ffe14d', 95, 3.5, 0.45);
             addFloatingText(ctx, u.x, u.y, 44, `${u.goldCarried}/${cap}`, '#ffd84d', 0.85, 0.55);
           }
-          u.attackTimer = 0.36;
+          u.attackTimer = 0.45;
           return;
         }
       }
@@ -1798,20 +1939,23 @@ export class GameEngine {
     // Special Abilities (`F` / Special button)
     if (inp.special) {
       inp.special = false;
-      // Swordwrath LEAP SLASH (exact 3.0s snappy cooldown, smart target-calibrated jump slam!)
+      // Swordwrath LEAP SLASH (exact 5.0s official SW:L cooldown, smart target-calibrated jump slam!)
       if ((u.type === 'swordwrath' || u.type === 'elite_swordwrath') && u.leapCooldown <= 0) {
         this.triggerSwordwrathLeap(u);
         return;
       }
-      // Spearton SPEAR THROW!
+      // Spearton SPEAR THROW (with Spearton Avatar 10s auto-regen!)
       if ((u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') && u.hasSpear) {
         u.hasSpear = false;
+        if (this.config.tournamentAvatar === 'spearton') {
+          u.spearRegenTimer = 10.0;
+        }
         const target = findNearestEnemy(ctx, u, 600);
         const tx = target ? target.x : u.x + u.facing * 380;
         fireProjectileFromUnit(ctx, u, tx, u.y, 'spear');
         return;
       }
-      // Magikill MANUAL SUMMON MINION (respects official 2..5 cap per Magikill!)
+      // Magikill MANUAL SUMMON MINION (respects official 2..5 cap; Magikill Avatar summons 2 at once!)
       if (u.type === 'magikill' && u.summonCooldown <= 0) {
         const activeMinions = this.units.filter(
           (m) => m.team === 'player' && m.type === 'minion' && m.summonerId === u.id && m.state !== 'dead'
@@ -1819,7 +1963,10 @@ export class GameEngine {
         const maxCap = ctx.maxMinionsPerMagikill.player;
         if (activeMinions < maxCap) {
           u.summonCooldown = 5.0;
-          this.spawnUnit('minion', 'player', u.x + u.facing * 32, u.y, { skin: u.skin, summonerId: u.id });
+          const summonCount = this.config.tournamentAvatar === 'magikill' ? Math.min(2, maxCap - activeMinions) : 1;
+          for (let s = 0; s < summonCount; s++) {
+            this.spawnUnit('minion', 'player', u.x + u.facing * (30 + s * 16), u.y, { skin: u.skin, summonerId: u.id });
+          }
           spawnParticles(ctx, u.x + u.facing * 32, u.y, 18, 10, 'smoke', '#9f6bff', 90, 5, 0.5);
           soundEngine.playSpellCast();
         } else {
@@ -1945,9 +2092,9 @@ export class GameEngine {
       }
       if (!p.active) continue;
 
-      // Hit Barricade
+      // Hit Barricade (enemy OR neutral center Tournament Rock Barrier!)
       for (const b of this.barricades) {
-        if (b.team === enemyTeam && b.hp > 0 && Math.abs(p.x - b.x) < 28 && p.z < 90) {
+        if ((b.team === 'neutral' || b.team === enemyTeam) && b.hp > 0 && Math.abs(p.x - b.x) < 34 && p.z < 105) {
           b.hp = Math.max(0, b.hp - Math.round(p.damage * 0.6));
           p.active = false;
           break;

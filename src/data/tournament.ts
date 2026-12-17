@@ -1,101 +1,256 @@
-import { LocalizedText, TournamentContestant, TournamentMatchType } from '../types/game';
+import {
+  LocalizedText,
+  OrderUnitType,
+  TournamentAvatarId,
+  TournamentContestant,
+  TournamentMatchType,
+} from '../types/game';
 
+export interface TournamentAvatarConfig {
+  id: TournamentAvatarId;
+  unitType: OrderUnitType;
+  name: LocalizedText;
+  perkTitle: LocalizedText;
+  perkDesc: LocalizedText;
+  unlockCrowns: number;
+  unlockGemCost: number;
+}
+
+// Exact 6 Official Stick War: Legacy Crown of Inamorta Avatars & Passive Perks!
+export const TOURNAMENT_AVATARS: TournamentAvatarConfig[] = [
+  {
+    id: 'miner',
+    unitType: 'miner',
+    name: { 'zh-TW': '礦工化身', en: 'Miner Avatar' },
+    perkTitle: { 'zh-TW': '滿袋黃金 +10%', en: '+10% Full Bag Gold' },
+    perkDesc: {
+      'zh-TW': '礦工裝滿金袋送回雕像時，額外獲得 +10% 黃金收益。',
+      en: 'Full gold bags deposited by Miners grant +10% bonus Gold.',
+    },
+    unlockCrowns: 0,
+    unlockGemCost: 0,
+  },
+  {
+    id: 'swordwrath',
+    unitType: 'swordwrath',
+    name: { 'zh-TW': '劍士化身', en: 'Swordwrath Avatar' },
+    perkTitle: { 'zh-TW': '訓練加速 20%', en: '20% Faster Training' },
+    perkDesc: {
+      'zh-TW': '劍士訓練時間縮短 20%，更快形成前線人海壓制。',
+      en: 'Swordwrath train 20% faster for relentless early pressure.',
+    },
+    unlockCrowns: 0,
+    unlockGemCost: 0,
+  },
+  {
+    id: 'archidon',
+    unitType: 'archidon',
+    name: { 'zh-TW': '弓箭手化身', en: 'Archidon Avatar' },
+    perkTitle: { 'zh-TW': '手控傷害 +180%', en: '+180% UC Damage' },
+    perkDesc: {
+      'zh-TW': '玩家親自操控弓箭手射擊時，傷害額外提升 +180%（2.8倍）！',
+      en: 'User-Controlled Archidons deal +180% bonus damage (2.8x)!',
+    },
+    unlockCrowns: 1,
+    unlockGemCost: 500,
+  },
+  {
+    id: 'spearton',
+    unitType: 'spearton',
+    name: { 'zh-TW': '矛士化身', en: 'Spearton Avatar' },
+    perkTitle: { 'zh-TW': '10秒長矛再生', en: '10s Spear Regen' },
+    perkDesc: {
+      'zh-TW': '矛士投擲長矛後，僅需 10 秒即可自動重新獲得新長矛！',
+      en: 'After throwing a spear, Speartons receive a fresh spear in 10 seconds!',
+    },
+    unlockCrowns: 2,
+    unlockGemCost: 750,
+  },
+  {
+    id: 'magikill',
+    unitType: 'magikill',
+    name: { 'zh-TW': '巫師化身', en: 'Magikill Avatar' },
+    perkTitle: { 'zh-TW': '雙倍血量＆雙召喚', en: '2x HP & Dual Summon' },
+    perkDesc: {
+      'zh-TW': '巫師擁有 200% 雙倍生命值，且每次召喚同時喚出 2 名僕從！',
+      en: 'Magikill gain 2x Max HP and summon 2 Minions at once!',
+    },
+    unlockCrowns: 3,
+    unlockGemCost: 1000,
+  },
+  {
+    id: 'giant',
+    unitType: 'giant',
+    name: { 'zh-TW': '巨人化身', en: 'Giant Avatar' },
+    perkTitle: { 'zh-TW': '每3擊格擋＆減費提速', en: 'Block 3rd Hit / -25% Cost' },
+    perkDesc: {
+      'zh-TW': '巨人每受到第 3 次攻擊必定完全格擋，且造價 -25%、訓練時間 -50%！',
+      en: 'Giants block every 3rd hit, cost 25% less Gold, and train 50% faster!',
+    },
+    unlockCrowns: 4,
+    unlockGemCost: 1500,
+  },
+];
+
+export function getTournamentAvatar(id: TournamentAvatarId): TournamentAvatarConfig {
+  return TOURNAMENT_AVATARS.find((a) => a.id === id) || TOURNAMENT_AVATARS[0];
+}
+
+// Exact 5 Official Stick War: Legacy Crown of Inamorta Match Rule Sets!
 export const TOURNAMENT_MATCH_TYPES: Record<
   TournamentMatchType,
-  { name: LocalizedText; desc: LocalizedText; upgradePoints: number }
+  {
+    name: LocalizedText;
+    desc: LocalizedText;
+    rulesSummary: LocalizedText;
+    startingGold: number;
+    startingMiners: number;
+    upgradePoints: number;
+  }
 > = {
   classic: {
     name: { 'zh-TW': '經典對決', en: 'Classic' },
-    desc: { 'zh-TW': '標準資源與軍隊對戰，摧毀對手雕像獲勝。', en: 'Standard Stick War rules. Destroy the enemy Statue!' },
+    desc: {
+      'zh-TW': '標準 500 黃金、2 名礦工與每側 4 座金礦，摧毀敵方雕像即獲勝。',
+      en: '500 starting Gold, 2 Miners, 4 mines/side. Destroy the enemy Statue!',
+    },
+    rulesSummary: { 'zh-TW': '500金 · 2礦工 · 15升級點', en: '500g · 2 Miners · 15 Pts' },
+    startingGold: 500,
+    startingMiners: 2,
     upgradePoints: 15,
   },
   barricades: {
-    name: { 'zh-TW': '堡壘路障', en: 'Barricades' },
-    desc: { 'zh-TW': '雙方前線築起堅固路障，攻防拉鋸更激烈！', en: 'Both sides begin with defensive Barricades!' },
+    name: { 'zh-TW': '中央巨岩路障', en: 'Barricades' },
+    desc: {
+      'zh-TW': '戰場正中央矗立巨大岩壁阻擋雙方進軍！打破巨岩搶占先機，500 初始黃金。',
+      en: 'A massive Rock Barrier blocks the center of the battlefield! Break through to strike.',
+    },
+    rulesSummary: { 'zh-TW': '500金 · 中央巨岩 · 15升級點', en: '500g · Center Rock · 15 Pts' },
+    startingGold: 500,
+    startingMiners: 2,
     upgradePoints: 15,
   },
   gold_rush: {
     name: { 'zh-TW': '淘金熱潮', en: 'Gold Rush' },
-    desc: { 'zh-TW': '中央出現大量金礦且雙方開場6名礦工！', en: 'Huge Gold veins in the center & 6 starting Miners!' },
+    desc: {
+      'zh-TW': '雙方開場即擁有 14 名礦工，中央散落 28 堆金礦等你爭奪！',
+      en: 'Both sides start with 14 Miners and 28 Gold piles scattered across the center!',
+    },
+    rulesSummary: { 'zh-TW': '500金 · 14礦工 · 28中心金堆 · 15點', en: '500g · 14 Miners · 28 Piles · 15 Pts' },
+    startingGold: 500,
+    startingMiners: 14,
     upgradePoints: 15,
   },
   deathmatch: {
     name: { 'zh-TW': '死鬥模式', en: 'Deathmatch' },
-    desc: { 'zh-TW': '超高初始黃金(4000)與25點升級，開局即大戰！', en: '4000 starting Gold and 25 Upgrade Points!' },
+    desc: {
+      'zh-TW': '開場坐擁 10,000 黃金與 25 點軍械庫升級點，瞬間組建滿編精銳大軍！',
+      en: '10,000 starting Gold and 25 Upgrade Points — build an elite army immediately!',
+    },
+    rulesSummary: { 'zh-TW': '10,000金 · 2礦工 · 25升級點', en: '10,000g · 2 Miners · 25 Pts' },
+    startingGold: 10000,
+    startingMiners: 2,
     upgradePoints: 25,
   },
   super_deathmatch: {
     name: { 'zh-TW': '超級死鬥', en: 'Super Deathmatch' },
-    desc: { 'zh-TW': '極速訓練、每分鐘額外補給巨額黃金與25升級點！', en: 'Ultra-fast training, massive gold drops every 60s & 25 points!' },
+    desc: {
+      'zh-TW': '0 名初始礦工、4,500 初始黃金，第 1 與第 2 分鐘各空投 +3,000 黃金，訓練極速化！',
+      en: '0 Miners, 4,500 starting Gold, +3,000 Gold gifted twice (1m & 2m), near-instant training!',
+    },
+    rulesSummary: { 'zh-TW': '4,500金+2×3,000 · 極速訓練 · 25點', en: '4,500g + 2x3k · Hyper Train · 25 Pts' },
+    startingGold: 4500,
+    startingMiners: 0,
     upgradePoints: 25,
   },
 };
 
+// EXACT 24 Official Stick War: Legacy Crown of Inamorta AI Contestants (1★ -> 10★)!
 export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'ruth',
-    name: 'Ruth / Ruthless',
-    title: { 'zh-TW': '冷酷戰姬', en: 'The Ruthless' },
-    avatarColor: '#9e1c2b',
-    accentColor: '#ff5268',
-    preferredSkin: 'lava',
-    statueModel: 'swordwrath',
-    statueTexture: 'burning',
-    aiStyle: 'rush',
-    favoriteUnits: ['swordwrath', 'archidon', 'giant'],
-    spells: ['swordwrath_rage', 'griffon'],
+    name: 'Ruth',
+    stars: 1,
+    title: { 'zh-TW': '慈祥老奶奶', en: 'Sweet Grandma' },
+    bio: {
+      'zh-TW': '剛學會平板電腦的老奶奶，喜歡慢慢採礦並用箭雨嚇跑對手。',
+      en: 'A sweet grandma playing on her tablet who prefers classic armies and Archidon Rain.',
+    },
+    avatarColor: '#7a5c8a',
+    accentColor: '#d9b8ff',
+    preferredSkin: 'classic',
+    statueModel: 'classic',
+    statueTexture: 'classic',
+    aiStyle: 'balanced',
+    favoriteUnits: ['archidon', 'swordwrath'],
+    spells: ['archidon_rain', 'heal_all'],
     quotes: {
-      intro: 'No mercy in the arena!',
-      spell: 'Burn them all!',
-      halfHp: 'Calling in the heavy artillery!',
-      win: 'Too easy.',
-      lose: 'You got lucky this time!',
+      intro: 'Oh dear, let us have a nice polite match!',
+      spell: 'Watch out for the rain, sweetie!',
+      halfHp: 'My knitted sweater is getting dusty!',
+      win: 'Have some cookies, dear!',
+      lose: 'Oh my, you young folks are so fast!',
     },
   },
   {
     id: 'cydnee',
     name: 'Cydnee',
-    title: { 'zh-TW': '神射女王', en: 'Bowmistress' },
-    avatarColor: '#2b6cb0',
-    accentColor: '#63b3ed',
-    preferredSkin: 'ice',
-    statueModel: 'archidon',
-    statueTexture: 'glacial',
-    aiStyle: 'archer_spam',
-    favoriteUnits: ['archidon', 'spearton'],
-    spells: ['archidon_rain', 'golden_archidon'],
+    stars: 1,
+    title: { 'zh-TW': '活力啦啦隊', en: 'Team Cheerleader' },
+    bio: {
+      'zh-TW': '啦啦隊隊長，擅長鼓舞礦工瘋狂採金並派出靈活劍士群。',
+      en: 'Energetic cheerleader who inspires Miners with Hustle and upbeat Swordwrath rushes.',
+    },
+    avatarColor: '#c73e79',
+    accentColor: '#ff9ec8',
+    preferredSkin: 'classic',
+    statueModel: 'swords',
+    statueTexture: 'classic',
+    aiStyle: 'rush',
+    favoriteUnits: ['swordwrath', 'archidon'],
+    spells: ['miner_hustle', 'training_haste'],
     quotes: {
-      intro: 'My arrows never miss.',
-      spell: 'Block out the sun!',
-      halfHp: 'Hold the line, Archidons!',
-      win: 'Bullseye.',
-      lose: 'My quiver... empty.',
+      intro: 'Go! Fight! Win!',
+      spell: 'Give me a G-O-L-D!',
+      halfHp: 'Keep the spirit up, team!',
+      win: 'Yay! First place!',
+      lose: 'Good game! Let us rematch!',
     },
   },
   {
     id: 'cruise',
     name: 'Cruise',
-    title: { 'zh-TW': '疾風劍豪', en: 'Blade Runner' },
-    avatarColor: '#2f855a',
-    accentColor: '#68d391',
-    preferredSkin: 'leaf',
-    statueModel: 'swords',
+    stars: 1,
+    title: { 'zh-TW': '動作影星', en: 'Action Star' },
+    bio: {
+      'zh-TW': '好萊塢動作明星，熱愛酷炫的雕像雷射砲塔與戲劇性大場面。',
+      en: 'Hollywood action movie star obsessed with Statue Turrets and dramatic comebacks.',
+    },
+    avatarColor: '#2c5282',
+    accentColor: '#63b3ed',
+    preferredSkin: 'classic',
+    statueModel: 'magikill',
     statueTexture: 'classic',
-    aiStyle: 'rush',
-    favoriteUnits: ['swordwrath', 'miner'],
-    spells: ['swordwrath_rage', 'miner_hustle'],
+    aiStyle: 'balanced',
+    favoriteUnits: ['swordwrath', 'spearton', 'archidon'],
+    spells: ['statue_turret', 'swordwrath_rage'],
     quotes: {
-      intro: 'Speed wins wars!',
-      spell: 'Full throttle!',
-      halfHp: 'Time to double down!',
-      win: 'Left you in the dust!',
-      lose: 'Too slow...',
+      intro: 'Lights, camera, battle!',
+      spell: ' Cue the special effects!',
+      halfHp: 'I do my own stunts!',
+      win: 'That is a wrap!',
+      lose: 'Cut! Cut! Take two!',
     },
   },
   {
     id: 'jeb',
     name: 'Jeb',
-    title: { 'zh-TW': '礦區大亨', en: 'Gold Baron' },
+    stars: 2,
+    title: { 'zh-TW': '勤奮農夫', en: 'Hardworking Farmer' },
+    bio: {
+      'zh-TW': '來自田野的老實農夫，靠著礦工狂奔與快速訓練穩健致富。',
+      en: 'Steady country farmer who relies on Miner Hustle and Training Haste to out-produce foes.',
+    },
     avatarColor: '#b7791f',
     accentColor: '#f6e05e',
     preferredSkin: 'salvage',
@@ -103,19 +258,24 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
     statueTexture: 'golden',
     aiStyle: 'balanced',
     favoriteUnits: ['miner', 'spearton', 'archidon'],
-    spells: ['miner_hustle', 'raise_gold'],
+    spells: ['miner_hustle', 'training_haste'],
     quotes: {
-      intro: 'Gold buys victory!',
-      spell: 'Dig faster, boys!',
-      halfHp: 'Spend every coin!',
-      win: 'Money talks.',
-      lose: 'Bankrupt!',
+      intro: 'Honest work beats fancy tricks!',
+      spell: 'Harvest time, boys!',
+      halfHp: 'Protect the homestead!',
+      win: 'A bumper crop of victory!',
+      lose: 'Well shucks, fair play.',
     },
   },
   {
     id: 'blake',
     name: 'Blake',
+    stars: 2,
     title: { 'zh-TW': '鋼鐵矛牆', en: 'Iron Phalanx' },
+    bio: {
+      'zh-TW': '崇尚紀律的防禦型指揮官，用矛士盾牆與弓箭手穩步推進。',
+      en: 'Disciplined defensive commander who builds steady Spearton shield walls.',
+    },
     avatarColor: '#4a5568',
     accentColor: '#cbd5e0',
     preferredSkin: 'classic',
@@ -135,7 +295,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'willow',
     name: 'Willow',
+    stars: 3,
     title: { 'zh-TW': '林地遊俠', en: 'Woodland Ranger' },
+    bio: {
+      'zh-TW': '森林遊俠，使用廉價快速的葉片部隊發動密集齊射。',
+      en: 'Forest ranger fielding rapid Leaf-skin Archidons and nimble Swordwrath.',
+    },
     avatarColor: '#276749',
     accentColor: '#9ae6b4',
     preferredSkin: 'leaf',
@@ -155,7 +320,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'maverick',
     name: 'Maverick',
+    stars: 3,
     title: { 'zh-TW': '狂野先鋒', en: 'Wild Vanguard' },
+    bio: {
+      'zh-TW': '莽撞無畏的先鋒猛將，身穿野蠻皮膚無懼暈眩正面硬衝！',
+      en: 'Fearless brawler clad in Savage armor who charges headfirst without flinching.',
+    },
     avatarColor: '#9c4221',
     accentColor: '#fbd38d',
     preferredSkin: 'savage',
@@ -175,7 +345,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'zane',
     name: 'Zane',
+    stars: 4,
     title: { 'zh-TW': '雷電法王', en: 'Storm Caller' },
+    bio: {
+      'zh-TW': '狂熱的雷霆巫師，操控電能皮膚與閃電風暴撕裂敵陣。',
+      en: 'Obsessive storm mage who pairs Voltaic shock troops with Lightning Storms.',
+    },
     avatarColor: '#2c5282',
     accentColor: '#63b3ed',
     preferredSkin: 'voltaic',
@@ -195,7 +370,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'grug',
     name: 'Grug',
-    title: { 'zh-TW': '巨棒領主', en: 'Club Lord' },
+    stars: 4,
+    title: { 'zh-TW': '洞穴巨棒王', en: 'Caveman Club Lord' },
+    bio: {
+      'zh-TW': '遠古洞穴巨人愛好者，最喜歡用巨棒與石巨人把雕像砸得粉碎！',
+      en: 'Prehistoric caveman tactician who solves every problem with Giants and bigger clubs.',
+    },
     avatarColor: '#744210',
     accentColor: '#d69e2e',
     preferredSkin: 'savage',
@@ -215,7 +395,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'vin',
     name: 'Vin',
+    stars: 5,
     title: { 'zh-TW': '血月刺客', en: 'Crimson Fang' },
+    bio: {
+      'zh-TW': '冷酷的吸血鬼戰術家，靠著嗜血劍士與矛士在混戰中越戰越勇。',
+      en: 'Ruthless Vamp commander whose life-draining frontline thrives in prolonged skirmishes.',
+    },
     avatarColor: '#702459',
     accentColor: '#f687b3',
     preferredSkin: 'vamp',
@@ -235,15 +420,20 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'serenity',
     name: 'Serenity',
-    title: { 'zh-TW': '聖光祭司', en: 'Light Weaver' },
+    stars: 5,
+    title: { 'zh-TW': '森林精靈祭司', en: 'Sylvan Healer' },
+    bio: {
+      'zh-TW': '優雅的林地精靈，善用牧師治療與箭雨讓敵軍寸步難行。',
+      en: 'Graceful woodland elf pairing Meric healers with relentless Archidon volleys.',
+    },
     avatarColor: '#285e61',
     accentColor: '#81e6d9',
-    preferredSkin: 'ice',
+    preferredSkin: 'leaf',
     statueModel: 'meric',
     statueTexture: 'glacial',
     aiStyle: 'turtle',
     favoriteUnits: ['spearton', 'archidon', 'magikill'],
-    spells: ['meric', 'heal_all'],
+    spells: ['meric', 'archidon_rain', 'heal_all'],
     quotes: {
       intro: 'Peace through superior defense.',
       spell: 'Mend their wounds!',
@@ -255,7 +445,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'wesley',
     name: 'Wesley',
-    title: { 'zh-TW': '戰術指揮官', en: 'Tactician' },
+    stars: 6,
+    title: { 'zh-TW': '戰術指揮官', en: 'Master Tactician' },
+    bio: {
+      'zh-TW': '多兵種聯合作戰專家，懂得在關鍵時刻召喚黃金矛士扭轉戰局。',
+      en: 'Calculated combined-arms general who drops Golden Speartons at decisive moments.',
+    },
     avatarColor: '#2b4c7e',
     accentColor: '#90cdf4',
     preferredSkin: 'classic',
@@ -275,7 +470,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'z4ck',
     name: 'Z4CK',
-    title: { 'zh-TW': '電能駭客', en: 'Volt Striker' },
+    stars: 6,
+    title: { 'zh-TW': '電能戰術師', en: 'Volt Striker' },
+    bio: {
+      'zh-TW': '戴著護目鏡的科技玩家，專精電能弓箭手與巫師爆發陣容。',
+      en: 'Tech-savvy competitor running Voltaic Archidon and Magikill shock combos.',
+    },
     avatarColor: '#1a365d',
     accentColor: '#4fd1c5',
     preferredSkin: 'voltaic',
@@ -295,14 +495,19 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'richard',
     name: 'Richard',
+    stars: 7,
     title: { 'zh-TW': '黃金騎士', en: 'Golden Knight' },
+    bio: {
+      'zh-TW': '貴族出身的資深選手，黃金雕像與黃金親衛隊令對手望而生畏。',
+      en: 'Aristocratic veteran backed by a Golden Statue and Golden Champions.',
+    },
     avatarColor: '#975a16',
     accentColor: '#ecc94b',
     preferredSkin: 'classic',
     statueModel: 'king',
     statueTexture: 'golden',
     aiStyle: 'turtle',
-    favoriteUnits: ['spearton', 'giant'],
+    favoriteUnits: ['spearton', 'giant', 'archidon'],
     spells: ['golden_spearton', 'golden_archidon'],
     quotes: {
       intro: 'Bow before the Golden Guard!',
@@ -315,7 +520,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'emily',
     name: 'Emily',
+    stars: 7,
     title: { 'zh-TW': '爆焰魔女', en: 'Pyro Tactician' },
+    bio: {
+      'zh-TW': '熱衷煙火與連環爆破的烈焰專家，全軍裝備炎爆皮膚威力驚人。',
+      en: 'Explosive specialist deploying full Pyroblaze squads for chain detonations.',
+    },
     avatarColor: '#c05621',
     accentColor: '#fbd38d',
     preferredSkin: 'pyroblaze',
@@ -335,7 +545,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'guy',
     name: 'Guy',
-    title: { 'zh-TW': '熱血新手', en: 'Just A Guy' },
+    stars: 7,
+    title: { 'zh-TW': '深藏不露的路人', en: 'Just A Guy' },
+    bio: {
+      'zh-TW': '外表看似普通路人，卻擁有 7 星頂尖基本功與無懈可擊的微操。',
+      en: 'Looks like an ordinary guy, yet commands razor-sharp fundamentals and timing.',
+    },
     avatarColor: '#4a5568',
     accentColor: '#a0aec0',
     preferredSkin: 'classic',
@@ -343,7 +558,7 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
     statueTexture: 'classic',
     aiStyle: 'balanced',
     favoriteUnits: ['swordwrath', 'archidon', 'spearton'],
-    spells: ['miner_hustle', 'swordwrath_rage'],
+    spells: ['miner_hustle', 'swordwrath_rage', 'archidon_rain'],
     quotes: {
       intro: 'Hey, good luck have fun!',
       spell: 'Whoa, cool spell!',
@@ -355,7 +570,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'vlad',
     name: 'Vlad',
+    stars: 8,
     title: { 'zh-TW': '血族伯爵', en: 'Lord of Night' },
+    bio: {
+      'zh-TW': '暗夜吸血鬼領主，率領不死血族矛士與巨人軍團橫掃四強。',
+      en: 'Vampiric warlord leading life-stealing Speartons, Giants, and Pouncer Deads.',
+    },
     avatarColor: '#63171b',
     accentColor: '#fc8181',
     preferredSkin: 'vamp',
@@ -375,7 +595,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'deathfang',
     name: 'Deathfang',
+    stars: 8,
     title: { 'zh-TW': '亡靈領主', en: 'Undead Scourge' },
+    bio: {
+      'zh-TW': '駕馭亡靈大軍的死靈將軍，陣亡士兵化作殭屍並能召喚凱伊騎士！',
+      en: 'Necromantic warlord whose fallen troops reanimate alongside Toxic Deads & Kai Riders.',
+    },
     avatarColor: '#22543d',
     accentColor: '#9ae6b4',
     preferredSkin: 'undead',
@@ -395,7 +620,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'shaun',
     name: 'Shaun',
+    stars: 8,
     title: { 'zh-TW': '寒霜將軍', en: 'Frost Commander' },
+    bio: {
+      'zh-TW': '冰霜戰線大師，用冰霜矛士與暴雪箭雨將進攻徹底凍結。',
+      en: 'Master of Glacial defense who freezes pushes cold with Ice Speartons & Archidons.',
+    },
     avatarColor: '#2a4365',
     accentColor: '#90cdf4',
     preferredSkin: 'ice',
@@ -415,14 +645,19 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'iggy',
     name: 'Iggy',
+    stars: 9,
     title: { 'zh-TW': '烈火狂人', en: 'Flame Fanatic' },
+    bio: {
+      'zh-TW': '9 星爆焰狂戰士，嗜好高爆劍士與熔岩巨人正面碾壓。',
+      en: '9-Star Pyroblaze berserker who engulfs battlefields in chain explosions.',
+    },
     avatarColor: '#9b2c2c',
     accentColor: '#f6ad55',
     preferredSkin: 'pyroblaze',
     statueModel: 'giant',
     statueTexture: 'burning',
     aiStyle: 'rush',
-    favoriteUnits: ['swordwrath', 'giant'],
+    favoriteUnits: ['swordwrath', 'giant', 'spearton'],
     spells: ['swordwrath_rage', 'lightning_storm'],
     quotes: {
       intro: 'Everything burns!',
@@ -435,7 +670,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'crazyjay',
     name: 'CrazyJay',
+    stars: 9,
     title: { 'zh-TW': '傳奇創世神', en: 'Creator of Inamorta' },
+    bio: {
+      'zh-TW': '《火柴人戰爭》創作者本人！手握菁英召喚與閃電風暴的傳奇強敵。',
+      en: 'The legendary creator of Stick War himself — armed with Summon the Elite & Voltaic fury!',
+    },
     avatarColor: '#742a2a',
     accentColor: '#f6e05e',
     preferredSkin: 'voltaic',
@@ -455,7 +695,12 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
   {
     id: 'cyrus',
     name: 'Cyrus',
-    title: { 'zh-TW': '冠軍衛冕者', en: 'Grand Champion' },
+    stars: 10,
+    title: { 'zh-TW': '電競衛冕冠軍', en: 'Reigning Pro Champion' },
+    bio: {
+      'zh-TW': '裝有機械義肢的 10 星職業電競冠軍，操控熔岩大軍與巨魔格里芬衛冕皇冠！',
+      en: '10-Star cybernetic pro gamer defending the Crown with Lava legions and Griffon the Great.',
+    },
     avatarColor: '#7b341e',
     accentColor: '#fbd38d',
     preferredSkin: 'lava',
@@ -465,17 +710,47 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
     favoriteUnits: ['spearton', 'archidon', 'magikill', 'giant'],
     spells: ['griffon', 'golden_spearton', 'archidon_rain'],
     quotes: {
-      intro: 'Think you can take my Crown?',
+      intro: 'Think you can take my Crown? GLHF.',
       spell: 'Unleash Griffon the Great!',
-      halfHp: 'The Champion never yields!',
-      win: 'The Crown stays mine!',
-      lose: 'A new Champion rises...',
+      halfHp: 'Entering tournament focus mode!',
+      win: 'GG. The Crown stays mine!',
+      lose: 'GG... A new Champion rises.',
+    },
+  },
+  {
+    id: 'ruthless',
+    name: 'Ruthless',
+    stars: 10,
+    title: { 'zh-TW': '冷酷暗黑奶奶', en: 'The Ruthless' },
+    bio: {
+      'zh-TW': '慈祥老奶奶 Ruth 覺醒後的 10 星恐怖真身！同時駕馭亡靈、血族、巨魔與凱伊騎士！',
+      en: 'Ruth’s terrifying 10-Star true form! Commands Vamp & Undead legions plus Griffon & Kai Rider.',
+    },
+    avatarColor: '#8c1020',
+    accentColor: '#ff425e',
+    preferredSkin: 'vamp',
+    statueModel: 'kai',
+    statueTexture: 'burning',
+    aiStyle: 'rush',
+    favoriteUnits: ['swordwrath', 'spearton', 'archidon', 'giant'],
+    spells: ['griffon', 'kai_rider', 'swordwrath_rage'],
+    quotes: {
+      intro: 'No more cookies. Only CARNAGE!',
+      spell: 'Bow before your elders!',
+      halfHp: 'Unleash the nightmares!',
+      win: 'Mercy is for the weak.',
+      lose: 'Impossible... beaten by a youngster!',
     },
   },
   {
     id: 'hacker_exe',
     name: 'Hacker.exe',
+    stars: 10,
     title: { 'zh-TW': '違規作弊程序', en: 'BANNED USER ACCOUNT: RESTORED' },
+    bio: {
+      'zh-TW': '僅在瘋狂難度現身的 10 星終極違規外掛！混搭全皮膚、無限黃金，半血時召喚終極 Boss！',
+      en: 'Insane-only 10-Star rogue cheater! Infinite gold, mixed skins, and spawns the Final Boss at 50% HP!',
+    },
     avatarColor: '#091f0e',
     accentColor: '#39ff14',
     preferredSkin: 'voltaic',
@@ -491,26 +766,6 @@ export const TOURNAMENT_CONTESTANTS: TournamentContestant[] = [
       halfHp: 'Run finalboss.exe',
       win: 'Who needs a challenge when you can just win by cheating.',
       lose: '404 e,rror, ai lost response not found.',
-    },
-  },
-  {
-    id: 'atreyos_ai',
-    name: 'General Atreyos',
-    title: { 'zh-TW': '矛士將軍', en: 'General of the Speartons' },
-    avatarColor: '#8c1d18',
-    accentColor: '#f2c94c',
-    preferredSkin: 'classic',
-    statueModel: 'spearton',
-    statueTexture: 'golden',
-    aiStyle: 'turtle',
-    favoriteUnits: ['spearton', 'archidon', 'magikill'],
-    spells: ['spearton_madness', 'golden_spearton'],
-    quotes: {
-      intro: 'For the Order Empire!',
-      spell: 'Speartons! CHARGE!',
-      halfHp: 'I will not fall today!',
-      win: 'Discipline conquers all.',
-      lose: 'You fight with honor!',
     },
   },
 ];

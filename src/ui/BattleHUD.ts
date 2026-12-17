@@ -282,6 +282,9 @@ export class BattleHUDController {
     mmBox?.addEventListener('pointercancel', () => {
       mmDragging = false;
     });
+    mmBox?.addEventListener('lostpointercapture', () => {
+      mmDragging = false;
+    });
   }
 
   private renderSpellDrawer(
@@ -297,7 +300,7 @@ export class BattleHUDController {
         const sp = SPELLS[id];
         const inv = save.spellInventory[id] || 0;
         const cd = Math.ceil(engine.spellCooldowns[id] || 0);
-        const affordable = inv > 0 || save.gems >= sp.cost;
+        const affordable = true;
         const orbUrl = ASSETS.spells[id];
         return `
         <button class="swl-spell-orb-card ${sp.category}" data-cast-spell="${id}" ${affordable && cd <= 0 ? '' : 'disabled'}>
@@ -326,7 +329,7 @@ export class BattleHUDController {
           </button>
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
-          <span class="swl-gem-badge"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ${save.gems}</span>
+          <span class="swl-gem-badge"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ∞</span>
           <button class="swl-red-x-btn" id="btn-close-spells">✕</button>
         </div>
       </div>
@@ -449,7 +452,10 @@ export class BattleHUDController {
       let max = 1;
       if (u.type === 'swordwrath' || u.type === 'elite_swordwrath') {
         rem = u.leapCooldown;
-        max = 3.0;
+        max = 5.0;
+      } else if ((u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') && !u.hasSpear && (u.spearRegenTimer || 0) > 0) {
+        rem = u.spearRegenTimer || 0;
+        max = 10.0;
       } else if (u.type === 'magikill') {
         rem = u.summonCooldown;
         max = 5.0;
@@ -491,6 +497,9 @@ export class BattleHUDController {
     const key = u ? `${u.id}_${u.type}_${u.hasSpear}_${u.skin}` : 'none';
     if (key === this.lastUcKey) return;
     this.lastUcKey = key;
+
+    // Prevent stuck movement/attack/block flags when UC DOM elements unmount mid-touch!
+    engine.clearManualInput();
 
     if (this.ucExitTabEl) {
       this.ucExitTabEl.style.display = u ? 'flex' : 'none';
@@ -654,6 +663,9 @@ export class BattleHUDController {
       });
       joyBase.addEventListener('pointercancel', (e) => {
         if (e.pointerId === activePointerId) resetStick();
+      });
+      joyBase.addEventListener('lostpointercapture', () => {
+        if (activePointerId !== null) resetStick();
       });
     }
 

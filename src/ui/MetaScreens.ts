@@ -7,12 +7,19 @@ import {
   SpellId,
   StatueModelId,
   StatueTextureId,
+  TournamentAvatarId,
 } from '../types/game';
 import { ORDER_UNIT_LIST, UNIT_STATS } from '../data/units';
 import { SKIN_LIST, SKINS, STATUE_MODELS, STATUE_TEXTURES } from '../data/skins';
 import { SPELL_LIST, SPELLS } from '../data/spells';
 import { ACHIEVEMENTS, DAILY_REWARDS, WEEKLY_MISSIONS } from '../data/missions';
-import { getContestantById, TOURNAMENT_CONTESTANTS, TOURNAMENT_MATCH_TYPES } from '../data/tournament';
+import {
+  getContestantById,
+  getTournamentAvatar,
+  TOURNAMENT_AVATARS,
+  TOURNAMENT_CONTESTANTS,
+  TOURNAMENT_MATCH_TYPES,
+} from '../data/tournament';
 import { t, UI_TEXT } from '../data/i18n';
 import { ASSETS, getPortraitUrl } from '../assets/AssetLoader';
 import { saveManager } from '../state/SaveManager';
@@ -745,75 +752,178 @@ export function renderEndlessHubHTML(
   `;
 }
 
-// 1:1 OFFICIAL CROWN OF INAMORTA TOURNAMENT (Crowncontestants.png 4x4 Wooden Roster + Slate-Blue Golden-Shield Bracket!)
+// 1:1 OFFICIAL CROWN OF INAMORTA TOURNAMENT (6 Official Avatars + 24 Contestants 1★-10★ + 5 Official Rule Sets + Crown Ceremony!)
 export function renderTournamentHTML(
   save: GlobalSaveData,
   selectedContestantId?: string,
-  selectedArmoryKey: keyof ArmoryUpgrades = 'minerPickaxe'
+  _selectedArmoryKey: keyof ArmoryUpgrades = 'minerPickaxe',
+  selectedAvatarId: TournamentAvatarId = 'miner'
 ): string {
   const lang = save.language;
   const ts = save.tournamentState;
 
-  if (!ts.active) {
-    const featured = TOURNAMENT_CONTESTANTS.slice(0, 16);
-    const activeCont =
-      featured.find((c) => c.id === selectedContestantId) || featured[0];
-    const activePortrait = getPortraitUrl(activeCont.id) || getPortraitUrl(activeCont.name);
-    const stars = Math.min(10, 5 + Math.floor((featured.indexOf(activeCont) % 6)));
-
-    const gridTiles = featured
-      .map((c) => {
-        const pUrl = getPortraitUrl(c.id) || getPortraitUrl(c.name);
-        const isSel = c.id === activeCont.id;
+  // Crown Victory Ceremony Modal!
+  const ceremonyModal = ts.justWonCrown
+    ? (() => {
+        const crownImg =
+          ts.justWonCrown === 'insane'
+            ? ASSETS.ui.crownInsane
+            : ts.justWonCrown === 'hard'
+            ? ASSETS.ui.crownHard
+            : ASSETS.ui.crownNormal;
+        const crownLabel =
+          ts.justWonCrown === 'insane'
+            ? lang === 'zh-TW'
+              ? '紫寶石瘋狂皇冠'
+              : 'INSANE PURPLE CROWN'
+            : ts.justWonCrown === 'hard'
+            ? lang === 'zh-TW'
+              ? '紅寶石困難皇冠'
+              : 'HARD RED CROWN'
+            : lang === 'zh-TW'
+            ? '藍寶石普通皇冠'
+            : 'NORMAL BLUE CROWN';
         return `
-          <button type="button" class="coi-roster-tile ${isSel ? 'selected' : ''}" data-select-contestant="${c.id}" title="${c.name}">
-            ${pUrl ? `<img src="${pUrl}" alt="${c.name}" class="coi-roster-img" />` : `<span>⚔️</span>`}
-          </button>
+          <div class="modal-backdrop" id="coi-ceremony-backdrop">
+            <div class="coi-ceremony-modal">
+              <div class="coi-ceremony-rays"></div>
+              <img src="${crownImg}" alt="Crown of Inamorta" class="coi-ceremony-crown" />
+              <div class="coi-ceremony-kicker">${lang === 'zh-TW' ? '伊納莫塔新王登基！' : 'HAIL THE CHAMPION OF INAMORTA!'}</div>
+              <h2 class="coi-ceremony-title">${crownLabel}</h2>
+              <p class="coi-ceremony-desc">
+                ${
+                  lang === 'zh-TW'
+                    ? '你已擊敗全部 4 輪對手，贏得伊納莫塔皇冠、1 個戰利品寶箱，並解鎖下一個錦標賽化身！'
+                    : 'You conquered all 4 rounds to claim the Crown of Inamorta, +1 Reward Chest, and unlocked the next Tournament Avatar!'
+                }
+              </p>
+              <button class="swl-btn-gold" id="btn-close-coi-ceremony" style="min-width:190px; font-size:18px;">
+                👑 ${lang === 'zh-TW' ? '領取皇冠' : 'CLAIM CROWN'}
+              </button>
+            </div>
+          </div>
         `;
-      })
-      .join('');
+      })()
+    : '';
+
+  if (!ts.active) {
+    const activeCont =
+      TOURNAMENT_CONTESTANTS.find((c) => c.id === selectedContestantId) || TOURNAMENT_CONTESTANTS[0];
+    const activePortrait = getPortraitUrl(activeCont.id) || getPortraitUrl(activeCont.name);
+    const activeAvatar = getTournamentAvatar(selectedAvatarId);
+    const totalCrowns = save.crownsWon.normal + save.crownsWon.hard + save.crownsWon.insane;
+
+    const avatarCards = TOURNAMENT_AVATARS.map((av) => {
+      const unlocked = saveManager.isAvatarUnlocked(av.id);
+      const isSel = av.id === selectedAvatarId;
+      return `
+        <button type="button"
+          class="coi-avatar-card ${isSel ? 'selected' : ''} ${unlocked ? '' : 'locked'}"
+          data-select-avatar="${av.id}"
+          title="${t(av.perkDesc, lang)}">
+          <div class="coi-avatar-canvas-wrap">
+            <img src="${ASSETS.avatars[av.id]}" alt="${t(av.name, lang)}" class="coi-avatar-art" />
+            ${unlocked ? '' : `<span class="coi-avatar-lock">🔒 ${av.unlockCrowns}👑</span>`}
+          </div>
+          <div class="coi-avatar-name">${t(av.name, lang)}</div>
+          <div class="coi-avatar-perk">${t(av.perkTitle, lang)}</div>
+        </button>
+      `;
+    }).join('');
+
+    const gridTiles = TOURNAMENT_CONTESTANTS.map((c) => {
+      const pUrl = getPortraitUrl(c.id) || getPortraitUrl(c.name);
+      const isSel = c.id === activeCont.id;
+      return `
+        <button type="button" class="coi-roster-tile ${isSel ? 'selected' : ''} ${c.insaneOnly ? 'insane-boss' : ''}"
+          data-select-contestant="${c.id}" title="${c.name} (${c.stars}★)">
+          ${pUrl ? `<img src="${pUrl}" alt="${c.name}" class="coi-roster-img" />` : `<span>⚔️</span>`}
+          <span class="coi-tile-stars">${c.stars}★</span>
+        </button>
+      `;
+    }).join('');
+
+    const eliminatedBanner = ts.eliminated
+      ? `<div class="coi-eliminated-strip">
+           <span>⚔️ ${lang === 'zh-TW' ? '上輪錦標賽止步淘汰！無限鑽石已為你免除冷卻，隨時可立即重開新賽季。' : 'Eliminated in last Tournament! Infinite Gems skip wait time — re-enter immediately!'}</span>
+           <button type="button" class="swl-btn-sm swl-btn-wood" id="btn-close-coi-ceremony">✕</button>
+         </div>`
+      : '';
+
+    const avatarUnlocked = saveManager.isAvatarUnlocked(activeAvatar.id);
 
     return `
-      <div class="meta-wrap" style="max-width:1060px;">
+      <div class="meta-wrap" style="max-width:1100px;">
+        ${eliminatedBanner}
         <div class="coi-lobby-top">
           <img src="${ASSETS.ui.coiBanner}" alt="Crown of Inamorta" class="coi-lobby-banner" />
-          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-            <span class="swl-pill-gold"><img src="${ASSETS.ui.crownNormal}" style="width:20px; height:20px;" /> ${save.crownsWon.normal}</span>
-            <span class="swl-pill-gold"><img src="${ASSETS.ui.crownHard}" style="width:20px; height:20px;" /> ${save.crownsWon.hard}</span>
-            <span class="swl-pill-gold"><img src="${ASSETS.ui.crownInsane}" style="width:20px; height:20px;" /> ${save.crownsWon.insane}</span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="swl-pill-gold" title="${lang === 'zh-TW' ? '普通難度藍寶石皇冠' : 'Normal Blue Crowns'}"><img src="${ASSETS.ui.crownNormal}" style="width:20px; height:20px;" /> ${save.crownsWon.normal}</span>
+            <span class="swl-pill-gold" title="${lang === 'zh-TW' ? '困難難度紅寶石皇冠' : 'Hard Red Crowns'}"><img src="${ASSETS.ui.crownHard}" style="width:20px; height:20px;" /> ${save.crownsWon.hard}</span>
+            <span class="swl-pill-gold" title="${lang === 'zh-TW' ? '瘋狂難度紫寶石皇冠' : 'Insane Purple Crowns'}"><img src="${ASSETS.ui.crownInsane}" style="width:20px; height:20px;" /> ${save.crownsWon.insane}</span>
           </div>
         </div>
 
-        <!-- Exact Official Wooden 4x4 Contestants Showcase (Crowncontestants.png!) -->
+        <!-- 1:1 Official 6 Tournament Avatars Selector Strip -->
+        <div class="coi-avatars-bar">
+          <div class="coi-avatars-head">
+            <span class="coi-avatars-title">🛡️ ${lang === 'zh-TW' ? '選擇參賽化身（戰場專屬被動加成）' : 'SELECT TOURNAMENT AVATAR (PASSIVE PERK)'}</span>
+            <span class="coi-avatars-active-desc">
+              <strong>${t(activeAvatar.name, lang)}：</strong>${t(activeAvatar.perkDesc, lang)}
+              ${
+                !avatarUnlocked
+                  ? `<button type="button" class="swl-btn-purple swl-btn-sm" data-unlock-avatar="${activeAvatar.id}" style="margin-left:8px;">
+                       <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ${lang === 'zh-TW' ? '無限鑽石解鎖' : 'Unlock Free'}
+                     </button>`
+                  : ''
+              }
+            </span>
+          </div>
+          <div class="coi-avatars-grid">${avatarCards}</div>
+        </div>
+
+        <!-- Exact Official Wooden 24-Contestant Showcase Board + Launch Difficulty Deck -->
         <div class="coi-contestants-board">
-          <div class="coi-roster-grid">${gridTiles}</div>
+          <div class="coi-roster-wrap">
+            <div class="coi-roster-caption">
+              <span>${lang === 'zh-TW' ? '24 位官方錦標賽選手 (1★ → 10★)' : '24 Official Contestants (1★ → 10★)'}</span>
+              <span>👑 ${totalCrowns} ${lang === 'zh-TW' ? '頂皇冠' : 'Crowns'}</span>
+            </div>
+            <div class="coi-roster-grid coi-roster-24">${gridTiles}</div>
+          </div>
           <div class="coi-bio-panel">
             <div class="coi-bio-portrait-frame">
               ${activePortrait ? `<img src="${activePortrait}" alt="${activeCont.name}" class="coi-bio-portrait-img" />` : ''}
+              ${activeCont.insaneOnly ? `<span class="coi-insane-tag">INSANE BOSS</span>` : ''}
             </div>
             <div class="coi-bio-head">
               <h3>${activeCont.name}</h3>
-              <span class="coi-bio-stars">${stars} ★</span>
+              <span class="coi-bio-stars">${activeCont.stars} ★</span>
             </div>
-            <div class="coi-bio-subtitle">${t(activeCont.title, lang)}</div>
+            <div class="coi-bio-subtitle">${t(activeCont.title, lang)} · ${t(SKINS[activeCont.preferredSkin].name, lang)}</div>
+            <div class="coi-bio-desc">${t(activeCont.bio, lang)}</div>
             <p class="coi-bio-quote">"${activeCont.quotes.intro}"</p>
             <div class="coi-bio-diffs">
               <button class="swl-diff-card mini-diff" data-start-tournament="normal">
                 <img src="${ASSETS.ui.diffNormal}" alt="Normal" />
                 <span>${t(UI_TEXT.normal, lang)}</span>
+                <small style="color:#63c5ff;">👑 Blue</small>
               </button>
               <button class="swl-diff-card mini-diff" data-start-tournament="hard">
                 <img src="${ASSETS.ui.diffHard}" alt="Hard" />
                 <span>${t(UI_TEXT.hard, lang)}</span>
+                <small style="color:#ff786b;">👑 Red</small>
               </button>
               <button class="swl-diff-card mini-diff" data-start-tournament="insane">
                 <img src="${ASSETS.ui.diffInsane}" alt="Insane" />
                 <span>${t(UI_TEXT.insane, lang)}</span>
+                <small style="color:#d28eff;">👑 Purple</small>
               </button>
             </div>
           </div>
         </div>
       </div>
+      ${ceremonyModal}
     `;
   }
 
@@ -822,10 +932,17 @@ export function renderTournamentHTML(
   const oppPortrait = opp ? getPortraitUrl(opp.id) || getPortraitUrl(opp.name) : null;
   const matchType = ts.matchTypes[ts.round] || 'classic';
   const mtInfo = TOURNAMENT_MATCH_TYPES[matchType];
+  const curAvatar = getTournamentAvatar(ts.avatar || 'miner');
   const roundNames =
     lang === 'zh-TW'
       ? ['16 強初賽', '8 強複賽', '4 強準決賽', '總決賽']
-      : ['Round of 16', 'Quarter-Finals', 'Semi-Finals', 'Grand Finals'];
+      : ['First Round', 'Quarter-Finals', 'Semi-Finals', 'Finals'];
+  const diffCrown =
+    ts.difficulty === 'insane'
+      ? ASSETS.ui.crownInsane
+      : ts.difficulty === 'hard'
+      ? ASSETS.ui.crownHard
+      : ASSETS.ui.crownNormal;
 
   const renderShield = (pid: string | null, isWinner: boolean, isFinal = false) => {
     if (!pid) {
@@ -838,8 +955,8 @@ export function renderTournamentHTML(
     }
     const isPlayer = pid === 'player';
     const c = isPlayer ? null : getContestantById(pid);
-    const name = isPlayer ? '★ You ★' : c!.name;
-    const pUrl = isPlayer ? ASSETS.ui.controlIcon : getPortraitUrl(c!.id) || getPortraitUrl(c!.name);
+    const name = isPlayer ? `★ ${t(curAvatar.name, lang)}` : `${c!.name} ${c!.stars}★`;
+    const pUrl = isPlayer ? ASSETS.avatars[curAvatar.id] : getPortraitUrl(c!.id) || getPortraitUrl(c!.name);
     return `
       <div class="coi-slot ${isWinner ? 'winner' : ''} ${isPlayer ? 'is-player' : ''}">
         <div class="coi-shield ${isFinal ? 'final-shield' : ''}">
@@ -855,6 +972,8 @@ export function renderTournamentHTML(
     .map((rIdx) => {
       const matches = ts.rounds[rIdx] || [];
       const slotCount = expectedSlots[rIdx];
+      const rMode = ts.matchTypes[rIdx];
+      const rModeName = rMode ? t(TOURNAMENT_MATCH_TYPES[rMode].name, lang) : '';
       const cards = Array.from({ length: slotCount }, (_, mIdx) => {
         const m = matches[mIdx];
         if (!m) {
@@ -875,9 +994,10 @@ export function renderTournamentHTML(
       }).join('');
 
       return `
-        <div class="bracket-col">
+        <div class="bracket-col ${rIdx === ts.round ? 'active-round' : ''}">
           <div class="bracket-col-head">
-            ${rIdx === 3 ? `<img src="${ASSETS.ui.crownHard}" style="width:20px; height:20px; vertical-align:middle; margin-right:4px;" />` : ''}${roundNames[rIdx]}
+            ${rIdx === 3 ? `<img src="${diffCrown}" style="width:18px; height:18px; vertical-align:middle; margin-right:4px;" />` : ''}${roundNames[rIdx]}
+            <div class="bracket-col-mode">${rModeName}</div>
           </div>
           <div class="bracket-col-matches">${cards}</div>
         </div>
@@ -889,23 +1009,36 @@ export function renderTournamentHTML(
     <div class="meta-wrap">
       ${
         opp
-          ? `<div class="swl-wood-plank-panel" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px;">
-              <div style="display:flex; align-items:center; gap:14px;">
-                <div class="coi-shield" style="width:62px; height:68px; flex-shrink:0;">
+          ? `<div class="swl-wood-plank-panel coi-match-header">
+              <div style="display:flex; align-items:center; gap:14px; flex:1; min-width:260px;">
+                <div class="coi-shield" style="width:68px; height:74px; flex-shrink:0;">
                   ${oppPortrait ? `<img src="${oppPortrait}" alt="${opp.name}" class="coi-portrait-img" />` : '⚔️'}
                 </div>
                 <div>
-                  <div style="font-size:13px; color:#ffe552; font-weight:800;">${roundNames[ts.round]} · ${t(mtInfo.name, lang)}</div>
-                  <h2 style="font-family:var(--font-display); font-size:24px; color:#fff; text-shadow:0 2px 3px #000;">VS ${opp.name} (${t(opp.title, lang)})</h2>
-                  <div style="font-size:13px; color:#f0deb8;">"${opp.quotes.intro}" — ${t(mtInfo.desc, lang)}</div>
+                  <div class="coi-match-meta-row">
+                    <span class="coi-round-pill">${roundNames[ts.round]} · ${ts.difficulty.toUpperCase()}</span>
+                    <span class="coi-mode-pill">📜 ${t(mtInfo.name, lang)} (${t(mtInfo.rulesSummary, lang)})</span>
+                    <span class="coi-avatar-pill">🛡️ ${t(curAvatar.name, lang)}: ${t(curAvatar.perkTitle, lang)}</span>
+                  </div>
+                  <h2 style="font-family:var(--font-display); font-size:24px; color:#fff; text-shadow:0 2px 3px #000; margin:2px 0;">
+                    VS ${opp.name} <span style="color:#ffe429; font-size:18px;">${opp.stars}★</span> · ${t(opp.title, lang)}
+                  </h2>
+                  <div style="font-size:13px; color:#f4e3be;">"${opp.quotes.intro}" — ${t(mtInfo.desc, lang)}</div>
+                  <div style="font-size:12px; color:#ffd77a; margin-top:2px;">
+                    ${
+                      lang === 'zh-TW'
+                        ? `※ 原版錦標賽規則：每輪開戰前軍械庫重置，本輪規則提供 ${mtInfo.upgradePoints} 點升級點可自由分配！`
+                        : `※ Official Rule: Armory resets each round — allocate your ${mtInfo.upgradePoints} Upgrade Points before battle!`
+                    }
+                  </div>
                 </div>
               </div>
               <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
                 <button class="swl-btn-gold ${ts.upgradePoints > 0 ? 'swl-pulse-cta' : ''}" id="btn-open-tournament-armory" type="button">
                   <img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" />
-                  ${lang === 'zh-TW' ? '軍械庫加點' : 'UPGRADES'} ${ts.upgradePoints > 0 ? `(+${ts.upgradePoints})` : ''}
+                  ${lang === 'zh-TW' ? '軍械庫加點' : 'UPGRADES'} ${ts.upgradePoints > 0 ? `(+${ts.upgradePoints})` : '✓'}
                 </button>
-                <button class="swl-btn-blue" id="btn-play-tournament-match">⚔️ ${lang === 'zh-TW' ? '開始下一輪' : 'PLAY NEXT ROUND'}</button>
+                <button class="swl-btn-blue" id="btn-play-tournament-match">⚔️ ${lang === 'zh-TW' ? '開始本輪對戰' : 'PLAY MATCH'}</button>
                 <button class="swl-btn-sm swl-btn-wood" id="btn-forfeit-tournament">${t(UI_TEXT.surrender, lang)}</button>
               </div>
             </div>`

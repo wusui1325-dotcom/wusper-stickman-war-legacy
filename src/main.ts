@@ -10,6 +10,7 @@ import {
   StageConfig,
   StatueModelId,
   StatueTextureId,
+  TournamentAvatarId,
 } from './types/game';
 import { ASSETS, preloadCoreAssets } from './assets/AssetLoader';
 import { saveManager } from './state/SaveManager';
@@ -87,6 +88,7 @@ class StickWarApp {
   private lastUpgradedKey: keyof ArmoryUpgrades | null = null;
   private lastRenderedScreen: ScreenId | null = null;
   private selectedContestantId: string | undefined = undefined;
+  private selectedTournamentAvatar: TournamentAvatarId = 'miner';
   private selectedWeeklyId: string | undefined = undefined;
   private toastMessage: string | null = null;
   private chestRewardModal: {
@@ -102,6 +104,8 @@ class StickWarApp {
   private dragStartX = 0;
   private dragCamStart = 0;
   private pointerDownTime = 0;
+  private keyPanLeft = false;
+  private keyPanRight = false;
   private lastFrameTime = performance.now();
   private animTime = 0;
 
@@ -191,8 +195,14 @@ class StickWarApp {
           return;
         }
 
-        if (e.code === 'KeyA' || e.code === 'ArrowLeft') eng.manualInput.left = true;
-        if (e.code === 'KeyD' || e.code === 'ArrowRight') eng.manualInput.right = true;
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+          eng.manualInput.left = true;
+          this.keyPanLeft = true;
+        }
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+          eng.manualInput.right = true;
+          this.keyPanRight = true;
+        }
         if (e.code === 'KeyW' || e.code === 'ArrowUp') eng.manualInput.up = true;
         if (e.code === 'KeyS' || e.code === 'ArrowDown') eng.manualInput.down = true;
         if (e.code === 'Space') {
@@ -207,6 +217,8 @@ class StickWarApp {
     );
 
     window.addEventListener('keyup', (e) => {
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.keyPanLeft = false;
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') this.keyPanRight = false;
       if (!this.engine) return;
       const inp = this.engine.manualInput;
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') inp.left = false;
@@ -215,6 +227,18 @@ class StickWarApp {
       if (e.code === 'KeyS' || e.code === 'ArrowDown') inp.down = false;
       if (e.code === 'Space') inp.attack = false;
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') inp.block = false;
+    });
+
+    const clearAllStuckInputs = () => {
+      this.keyPanLeft = false;
+      this.keyPanRight = false;
+      this.isDraggingCanvas = false;
+      this.dragPointerId = null;
+      this.engine?.clearManualInput();
+    };
+    window.addEventListener('blur', clearAllStuckInputs);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearAllStuckInputs();
     });
 
     // Canvas Multi-Touch / Mouse: Swipe to pan camera, Tap unit for User Control, Live Aim Archidon bow!
@@ -252,7 +276,8 @@ class StickWarApp {
       this.isDraggingCanvas = true;
       this.dragPointerId = e.pointerId;
       this.dragStartX = e.clientX;
-      this.dragCamStart = eng.targetCameraX;
+      this.dragCamStart = eng.cameraX;
+      eng.targetCameraX = eng.cameraX;
       this.pointerDownTime = performance.now();
     });
 
@@ -284,7 +309,7 @@ class StickWarApp {
           eng.introPanTimer = 0;
           eng.targetCameraX = Math.max(
             0,
-            Math.min(WORLD_WIDTH - eng.viewportWidth, this.dragCamStart - dx)
+            Math.min(Math.max(0, WORLD_WIDTH - eng.viewportWidth), this.dragCamStart - dx)
           );
         }
       }
@@ -354,14 +379,16 @@ class StickWarApp {
     if (this.screen === 'battle' && this.engine) {
       if (!this.engine.paused && !this.engine.getControlledUnit()) {
         const panSpeed = 720;
-        if (this.engine.manualInput.left) {
+        const maxCamX = Math.max(0, WORLD_WIDTH - w);
+        if (this.keyPanLeft) {
+          this.engine.manualCameraControl = true;
+          this.engine.introPanTimer = 0;
           this.engine.targetCameraX = Math.max(0, this.engine.targetCameraX - panSpeed * dt);
         }
-        if (this.engine.manualInput.right) {
-          this.engine.targetCameraX = Math.min(
-            WORLD_WIDTH - w,
-            this.engine.targetCameraX + panSpeed * dt
-          );
+        if (this.keyPanRight) {
+          this.engine.manualCameraControl = true;
+          this.engine.introPanTimer = 0;
+          this.engine.targetCameraX = Math.min(maxCamX, this.engine.targetCameraX + panSpeed * dt);
         }
       }
       this.engine.update(dt);
@@ -398,6 +425,13 @@ class StickWarApp {
   private togglePause(): void {
     if (!this.engine || this.engine.finished) return;
     this.engine.paused = !this.engine.paused;
+    if (this.engine.paused) {
+      this.keyPanLeft = false;
+      this.keyPanRight = false;
+      this.isDraggingCanvas = false;
+      this.dragPointerId = null;
+      this.engine.clearManualInput();
+    }
     this.showPause = this.engine.paused;
     this.renderBattleOverlay();
   }
@@ -406,9 +440,15 @@ class StickWarApp {
     this.lastBattleConfig = config;
     this.selectedStageModal = null;
     this.showPause = false;
+    this.keyPanLeft = false;
+    this.keyPanRight = false;
+    this.isDraggingCanvas = false;
+    this.dragPointerId = null;
     this.screen = 'battle';
     this.lastRenderedScreen = 'battle';
     this.engine = new GameEngine(config, saveManager.data.bloodEnabled);
+    this.engine.viewportWidth = window.innerWidth;
+    this.engine.viewportHeight = window.innerHeight;
     this.engine.onBattleEnd = (result) => this.handleBattleEnd(result);
 
     this.hud.mount(this.engine, saveManager.data, {
@@ -547,9 +587,9 @@ class StickWarApp {
         <div class="swl-topbar-right">
           ${extraRight}
           <div class="swl-currency-stack">
-            <div class="swl-cur-pill gem-pill">
+            <div class="swl-cur-pill gem-pill" title="${save.language === 'zh-TW' ? '無限鑽石' : 'Infinite Gems'}">
               <img src="${ASSETS.ui.gemIcon}" alt="Gems" class="swl-cur-ico" />
-              <span>${save.gems}</span>
+              <span class="swl-inf-gem-val">∞</span>
             </div>
             <div class="swl-cur-pill chest-pill" data-open-chests="1" style="cursor:pointer;">
               <img src="${ASSETS.ui.chestIcon}" alt="Chests" class="swl-cur-ico" />
@@ -1204,6 +1244,28 @@ class StickWarApp {
         this.renderUI();
       });
     });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-select-avatar]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        const av = el.dataset.selectAvatar as TournamentAvatarId;
+        this.selectedTournamentAvatar = av;
+        this.renderUI();
+      });
+    });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-unlock-avatar]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playGoldClink();
+        const av = el.dataset.unlockAvatar as TournamentAvatarId;
+        saveManager.unlockTournamentAvatar(av);
+        this.selectedTournamentAvatar = av;
+        this.showToast(saveManager.data.language === 'zh-TW' ? '✨ 化身已解鎖！' : '✨ Avatar Unlocked!');
+      });
+    });
+    document.getElementById('btn-close-coi-ceremony')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      saveManager.clearTournamentOutcomeModal();
+      this.renderUI();
+    });
     this.uiRoot.querySelectorAll<HTMLElement>('[data-select-weekly]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
@@ -1214,7 +1276,14 @@ class StickWarApp {
     this.uiRoot.querySelectorAll<HTMLElement>('[data-start-tournament]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
-        saveManager.startNewTournament(el.dataset.startTournament as Difficulty);
+        // Auto-unlock selected avatar via Infinite Gems if player launches with a locked avatar!
+        if (!saveManager.isAvatarUnlocked(this.selectedTournamentAvatar)) {
+          saveManager.unlockTournamentAvatar(this.selectedTournamentAvatar);
+        }
+        saveManager.startNewTournament(
+          el.dataset.startTournament as Difficulty,
+          this.selectedTournamentAvatar
+        );
         this.renderUI();
       });
     });
@@ -1243,6 +1312,7 @@ class StickWarApp {
         difficulty: ts.difficulty,
         tournamentOpponent: getContestantById(oppId),
         tournamentMatchType: ts.matchTypes[ts.round] || 'classic',
+        tournamentAvatar: ts.avatar || 'miner',
         playerUpgrades: { ...ts.upgrades },
         playerUnlockedUnits: [...ORDER_UNIT_LIST],
         playerEquippedSkins: { ...save.equippedSkins },

@@ -103,6 +103,14 @@ export type TournamentMatchType =
   | 'deathmatch'
   | 'super_deathmatch';
 
+export type TournamentAvatarId =
+  | 'miner'
+  | 'swordwrath'
+  | 'archidon'
+  | 'spearton'
+  | 'magikill'
+  | 'giant';
+
 export type StageObjective =
   | 'destroy_statue'
   | 'survive_sunset'
@@ -250,7 +258,9 @@ export interface StageConfig {
 export interface TournamentContestant {
   id: string;
   name: string;
+  stars: number; // 1..10 official SW:L rating
   title: LocalizedText;
+  bio: LocalizedText;
   avatarColor: string;
   accentColor: string;
   preferredSkin: SkinId;
@@ -337,12 +347,15 @@ export interface TournamentBracketMatch {
 export interface TournamentState {
   active: boolean;
   difficulty: Difficulty;
+  avatar: TournamentAvatarId;
   round: number; // 0=R16, 1=QF, 2=SF, 3=Final
   matchTypes: TournamentMatchType[];
   contestants: string[]; // 15 AI ids + 'player'
   rounds: TournamentBracketMatch[][];
   upgrades: ArmoryUpgrades;
   upgradePoints: number;
+  eliminated?: boolean;
+  justWonCrown?: Difficulty | null;
 }
 
 export interface GlobalSaveData {
@@ -365,6 +378,7 @@ export interface GlobalSaveData {
   endlessSave: EndlessDeadsSave;
   endlessBestNight: Record<Difficulty, number>;
   tournamentState: TournamentState;
+  unlockedAvatars: TournamentAvatarId[];
   crownsWon: Record<Difficulty, number>;
   completedWeeklyMissions: string[];
   unlockedAchievements: string[];
@@ -429,6 +443,8 @@ export interface BattleUnit {
   // Abilities & Status
   isUserControlled: boolean;
   hasSpear: boolean; // Spearton spear throw
+  spearRegenTimer?: number; // Spearton Tournament Avatar: auto-regenerates thrown spear in 10s
+  hitsTakenCount?: number; // Giant Tournament Avatar: blocks every 3rd hit
   leapCooldown: number;
   headbuttCooldown: number;
   earthquakeCooldown: number;
@@ -556,12 +572,13 @@ export interface StatueEntity {
   turretFireCooldown: number;
   auraTimer: number;
   pyroExploded: boolean;
+  salvageDropped?: boolean;
   crumbleProgress: number; // 0..1 when destroyed
   hitShake: number;
 }
 
 export interface BarricadeEntity {
-  team: Team;
+  team: Team | 'neutral';
   x: number;
   hp: number;
   maxHp: number;
@@ -593,6 +610,7 @@ export interface BattleConfig {
   weeklyMission?: WeeklyMissionConfig;
   tournamentOpponent?: TournamentContestant;
   tournamentMatchType?: TournamentMatchType;
+  tournamentAvatar?: TournamentAvatarId;
   endlessNight?: number;
   playerUpgrades: ArmoryUpgrades;
   playerUnlockedUnits: OrderUnitType[];

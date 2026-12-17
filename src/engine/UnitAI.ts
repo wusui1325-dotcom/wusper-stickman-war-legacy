@@ -58,12 +58,18 @@ export function findNearestEnemyBarricade(
   ctx: AIUpdateContext,
   unit: BattleUnit
 ): BarricadeEntity | null {
+  let best: BarricadeEntity | null = null;
+  let bestD = Infinity;
   for (const b of ctx.barricades) {
-    if (b.team !== unit.team && b.hp > 0) {
-      return b;
+    if ((b.team === 'neutral' || b.team !== unit.team) && b.hp > 0) {
+      const d = Math.abs(b.x - unit.x);
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
     }
   }
-  return null;
+  return best;
 }
 
 export function assignMineToMiner(ctx: AIUpdateContext, miner: BattleUnit): GoldMine | null {
@@ -134,7 +140,9 @@ export function fireProjectileFromUnit(
 
   let dmg = shooter.damage;
   if (kind === 'spear') {
-    dmg = shooter.damage * 2.5;
+    // Official SW:L: Spearton Spear Throw deals massive 400 flat damage (200 pre-UC -> 400 under UC, or 400 flat for AI Madness)!
+    dmg = shooter.isUserControlled ? 200 : 400;
+    if (shooter.type === 'golden_spearton') dmg *= 1.5;
     if (shooter.madnessTimer > 0) dmg *= 2;
   } else if (kind === 'fire_arrow') {
     dmg *= 1.15;
@@ -166,9 +174,9 @@ export function fireProjectileFromUnit(
 export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, target: BattleUnit | null, enemyStatue: StatueEntity, enemyBarricade: BarricadeEntity | null): void {
   const stats = UNIT_STATS[unit.type];
   const dmgMult =
-    (unit.rageTimer > 0 ? 1.25 : 1) *
+    (unit.rageTimer > 0 ? 1.2 : 1) *
     (unit.madnessTimer > 0 ? 2.0 : 1) *
-    (unit.state === 'leap' ? 1.65 : 1);
+    (unit.state === 'leap' ? 2.5 : 1);
   const dmg = unit.damage * dmgMult;
 
   // Healer (Meric) — Official SW:L doubles healing when User Controlled!
@@ -217,7 +225,7 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
     return;
   }
 
-  // Magikill Blast!
+  // Magikill Blast! (Official SW:L: hits max 3 enemy units per blast, ignores shield guard!)
   if (unit.type === 'magikill') {
     const blastX = target ? target.x : unit.x + unit.facing * 160;
     soundEngine.playMagicBlast();
@@ -239,10 +247,10 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
     });
     spawnParticles(ctx, blastX, unit.y, 20, 14, 'spark', '#ffad33', 165, 4.5, 0.5);
     let hits = 0;
-    const stunDur = 0.9 * (1 + unit.weaponTier * 0.15);
+    const stunDur = 1.0;
     for (const u of ctx.units) {
       if (u.team !== unit.team && u.state !== 'dead' && u.state !== 'garrisoned') {
-        if (Math.abs(u.x - blastX) <= 115 && hits < 6) {
+        if (Math.abs(u.x - blastX) <= 115 && hits < 3) {
           applyDamageToUnit(ctx, unit, u, dmg, { isMagic: true, knockback: 185, stunDuration: stunDur });
           hits++;
         }
@@ -284,10 +292,11 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
       }
     }
     if (enemyBarricade && Math.abs(enemyBarricade.x - smashX) <= 105) {
-      enemyBarricade.hp = Math.max(0, enemyBarricade.hp - Math.round(dmg * 1.4));
+      enemyBarricade.hp = Math.max(0, enemyBarricade.hp - Math.round(dmg * 1.8));
     }
     if (enemyStatue.hp > 0 && Math.abs(enemyStatue.x - smashX) <= 125) {
-      applyDamageToStatue(ctx, enemyStatue, dmg * 1.35, false);
+      // Official SW:L: Giants deal 2.0x damage vs Statues!
+      applyDamageToStatue(ctx, enemyStatue, dmg * 2.0, false);
     }
     return;
   }
@@ -309,12 +318,13 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
     meleeHits++;
   }
 
+  // Official SW:L Vamp UC: single-target melee gains 20% splash damage to nearby enemies!
   if (isVampCleave) {
     for (const u of ctx.units) {
       if (meleeHits >= maxMeleeHits) break;
       if (u.team !== unit.team && u !== target && u.state !== 'dead' && u.state !== 'garrisoned') {
-        if (Math.abs(u.x - unit.x) <= unit.attackRange + 28) {
-          applyDamageToUnit(ctx, unit, u, dmg * 0.85, { knockback: 40 });
+        if (Math.abs(u.x - unit.x) <= unit.attackRange + 32) {
+          applyDamageToUnit(ctx, unit, u, dmg * 0.2, { knockback: 25 });
           meleeHits++;
         }
       }
@@ -374,6 +384,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     if (Math.abs(dx) < 30) {
       unit.state = 'garrisoned';
       unit.hasSpear = true; // Speartons rearm spears in Garrison!
+      unit.spearRegenTimer = 0;
       unit.isBlocking = false;
       return;
     }
@@ -410,7 +421,9 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     if (unit.state === 'return_gold') {
       const dx = ownStatue.x - unit.x;
       if (Math.abs(dx) < 55) {
-        const bonusMult = ctx.goldenStatueBonus[unit.team] ? 1.1 : 1.0;
+        const isFullBag = unit.goldCarried >= cap;
+        const avatarBonus = unit.team === 'player' && ctx.tournamentAvatar === 'miner' && isFullBag ? 1.1 : 1.0;
+        const bonusMult = (ctx.goldenStatueBonus[unit.team] ? 1.1 : 1.0) * avatarBonus;
         const deposited = Math.round(unit.goldCarried * bonusMult);
         ctx.addGold(unit.team, deposited);
         ctx.onGoldMined(unit.team, deposited);
@@ -454,9 +467,10 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       unit.state = 'mine';
       unit.facing = mine.x >= unit.x ? 1 : -1;
       unit.mineProgress += dt * mineSpeed;
-      if (unit.mineProgress >= 1.15) {
+      // Official SW:L: Miner yields 15 gold per pickaxe cycle (~2.0s base, faster with Pickaxe Lv1-3 +20%/lv!)
+      if (unit.mineProgress >= 2.0) {
         unit.mineProgress = 0;
-        const chunk = Math.min(10, cap - unit.goldCarried, mine.infinite ? 10 : mine.gold);
+        const chunk = Math.min(15, cap - unit.goldCarried, mine.infinite ? 15 : mine.gold);
         if (chunk > 0) {
           unit.goldCarried += chunk;
           if (!mine.infinite) mine.gold = Math.max(0, mine.gold - chunk);
@@ -476,12 +490,23 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     const activeMinions = ctx.units.filter(
       (u) => u.team === unit.team && u.type === 'minion' && u.summonerId === unit.id && u.state !== 'dead'
     ).length;
-    if (activeMinions < ctx.maxMinionsPerMagikill[unit.team]) {
+    const cap = ctx.maxMinionsPerMagikill[unit.team];
+    if (activeMinions < cap) {
       unit.summonCooldown = 6.5;
-      ctx.spawnUnit('minion', unit.team, unit.x + unit.facing * 26, Math.max(0.15, Math.min(0.85, unit.y + (Math.random() - 0.5) * 0.2)), {
-        skin: unit.skin,
-        summonerId: unit.id,
-      });
+      // Official Tournament Magikill Avatar: summons 2 Minions at once!
+      const summonCount = unit.team === 'player' && ctx.tournamentAvatar === 'magikill' ? Math.min(2, cap - activeMinions) : 1;
+      for (let s = 0; s < summonCount; s++) {
+        ctx.spawnUnit(
+          'minion',
+          unit.team,
+          unit.x + unit.facing * (24 + s * 14),
+          Math.max(0.15, Math.min(0.85, unit.y + (Math.random() - 0.5) * 0.22)),
+          {
+            skin: unit.skin,
+            summonerId: unit.id,
+          }
+        );
+      }
       spawnParticles(ctx, unit.x + unit.facing * 26, unit.y, 16, 10, 'smoke', '#9d6bff', 80, 5, 0.5);
     }
   }
