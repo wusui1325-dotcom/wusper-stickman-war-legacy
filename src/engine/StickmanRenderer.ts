@@ -117,8 +117,10 @@ export function drawStickmanUnit(
   // OFFICIAL HD TRANSPARENT FULL-BODY SPRITE MODELS:
   // 1) All 12 Official Special / Dead / Boss Units (Final Boss, Griffon, Kai Rider, Stone Giant, Meric, Deadkai, Spearton Dead, Toxic Dead, Dead, Riser Dead, Native Spearman, Minion, Clubman)
   // 2) All 5 Official Transparent Skinned Giants (Leaf, Ice, Savage, Undead, Voltaic)!
+  const isUniqueBossSprite =
+    u.type === 'final_boss' || u.type === 'griffon' || u.type === 'kai_rider';
   const officialFullUrl =
-    u.state !== 'crawling'
+    u.state !== 'crawling' && isUniqueBossSprite
       ? ASSETS.unitSprites[u.type] || null
       : null;
 
@@ -201,82 +203,222 @@ export function drawStickmanUnit(
     return;
   }
 
-  // ---- AUTHENTIC STICK WAR: LEGACY PROPORTIONS & KINEMATICS ----
+  // ---- AUTHENTIC STICK WAR: LEGACY PROPORTIONS & PER-UNIT KINEMATICS ----
   const isGiant = u.type === 'giant' || u.type === 'giant_dead' || u.type === 'giant_spearton_dead' || u.type === 'stone_giant';
+  const isSpeartonClass =
+    u.type === 'spearton' ||
+    u.type === 'golden_spearton' ||
+    u.type === 'elite_spearton' ||
+    u.type === 'spearton_dead' ||
+    u.type === 'giant_spearton_dead' ||
+    u.type === 'stone_giant';
+  const isSwordClass =
+    u.type === 'swordwrath' || u.type === 'elite_swordwrath' || u.type === 'clubman' || u.type === 'minion';
+  const isArchidonClass =
+    u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon';
+  const isMageClass = u.type === 'magikill' || u.type === 'meric' || u.type === 'deadkai';
+  const isZombieClass =
+    u.type === 'dead' || u.type === 'riser_dead' || u.type === 'toxic_dead' || u.type === 'pouncer_dead';
+
   const walking = u.state === 'move' || u.state === 'return_gold';
-  const walkPhase = u.animTime * (u.moveSpeed * (isGiant ? 0.072 : 0.088));
+  const strideFreq = isGiant ? 0.068 : isZombieClass ? 0.078 : isSwordClass ? 0.102 : 0.088;
+  const walkPhase = u.animTime * (u.moveSpeed * strideFreq);
   const walkCycle = walking ? Math.sin(walkPhase) : 0;
   const breathe = Math.sin(u.animTime * 3.2 + u.id) * 1.1;
 
   const isLeaping = u.state === 'leap';
+  const isPouncing = u.state === 'pouncing';
   const leapP = isLeaping ? u.attackAnimProgress : 0;
+  const atkP = u.state === 'attack' || isLeaping ? u.attackAnimProgress : 0;
   const isGiantStomp = isGiant && (u.earthquakeAnimTimer || 0) > 0;
   const giantStompP = isGiantStomp ? 1 - (u.earthquakeAnimTimer || 0) / 0.72 : 0;
+  const isHeadbutt = isSpeartonClass && u.headbuttCooldown > 3.55;
+  const hbP = isHeadbutt ? (4.0 - u.headbuttCooldown) / 0.45 : 0;
+  const isStunned = u.state === 'stunned';
+  const stunWobble = isStunned ? Math.sin(time * 15 + u.id) * 3.2 : 0;
+  const flinchX = u.hitFlashTimer > 0 && u.state !== 'dead' ? -3.4 * Math.min(1, u.hitFlashTimer / 0.12) : 0;
+
+  // Miner 4-phase overhead pickaxe chop cycle
+  const mineCycle = u.state === 'mine' ? (u.animTime * 2.15 + (u.id % 5) * 0.17) % 1 : 0;
+  const minerTorsoLean =
+    u.type === 'miner' && u.state === 'mine'
+      ? mineCycle < 0.38
+        ? -3.5 * (mineCycle / 0.38)
+        : mineCycle < 0.52
+        ? -3.5 + 11.5 * ((mineCycle - 0.38) / 0.14)
+        : mineCycle < 0.66
+        ? 8.0
+        : 8.0 * (1 - (mineCycle - 0.66) / 0.34)
+      : u.type === 'miner' && u.state === 'return_gold'
+      ? 6.5
+      : 0;
+
+  // Giant Club Smash / Corpse Slam / Stomp torso lean
   const giantAtkLean =
     isGiant && u.state === 'attack'
-      ? u.attackAnimProgress < 0.38
-        ? -7 * (u.attackAnimProgress / 0.38)
-        : u.attackAnimProgress < 0.68
-        ? -7 + 16 * ((u.attackAnimProgress - 0.38) / 0.30)
-        : 9 * (1 - (u.attackAnimProgress - 0.68) / 0.32)
+      ? atkP < 0.38
+        ? -7.5 * (atkP / 0.38)
+        : atkP < 0.66
+        ? -7.5 + 17.5 * ((atkP - 0.38) / 0.28)
+        : 10 * (1 - (atkP - 0.66) / 0.34)
       : isGiantStomp
       ? giantStompP < 0.42
-        ? -6 * (giantStompP / 0.42)
+        ? -6.5 * (giantStompP / 0.42)
         : giantStompP < 0.64
-        ? -6 + 11 * ((giantStompP - 0.42) / 0.22)
-        : 5 * (1 - (giantStompP - 0.64) / 0.36)
+        ? -6.5 + 12 * ((giantStompP - 0.42) / 0.22)
+        : 5.5 * (1 - (giantStompP - 0.64) / 0.36)
       : 0;
 
-  const hunch =
-    u.type === 'magikill' || u.type === 'deadkai'
+  // Spearton headbutt & overhand spear thrust torso lunge
+  const speartonLean = isHeadbutt
+    ? hbP < 0.28
+      ? -5 * (hbP / 0.28)
+      : hbP < 0.60
+      ? -5 + 17 * ((hbP - 0.28) / 0.32)
+      : 12 * (1 - (hbP - 0.60) / 0.40)
+    : isSpeartonClass && u.state === 'attack'
+    ? atkP < 0.28
+      ? -3.5 * (atkP / 0.28)
+      : atkP < 0.52
+      ? -3.5 + 10.5 * ((atkP - 0.28) / 0.24)
+      : 7.0 * (1 - (atkP - 0.52) / 0.48)
+    : 0;
+
+  // Swordwrath / Clubman / Minion aggressive sprint lean & strike lunge
+  const swordLean =
+    isSwordClass && u.state === 'attack'
+      ? atkP < 0.30
+        ? -3.0 * (atkP / 0.30)
+        : atkP < 0.58
+        ? -3.0 + 10.5 * ((atkP - 0.30) / 0.28)
+        : 7.5 * (1 - (atkP - 0.58) / 0.42)
+      : isSwordClass && walking
+      ? 6.2
+      : isSwordClass
+      ? 2.2
+      : 0;
+
+  // Magikill / Meric / Deadkai cast lean (straighten on charge -> thrust forward on blast)
+  const mageLean =
+    isMageClass && u.state === 'attack'
+      ? atkP < 0.38
+        ? -4.5 * (atkP / 0.38)
+        : atkP < 0.62
+        ? -4.5 + 10.0 * ((atkP - 0.38) / 0.24)
+        : 5.5 * (1 - (atkP - 0.62) / 0.38)
+      : 0;
+
+  // Toxic Dead spit rear-back -> snap forward; Zombie shamble lurch
+  const zombieLean =
+    u.type === 'toxic_dead' && u.state === 'attack'
+      ? atkP < 0.40
+        ? -9.0 * (atkP / 0.40)
+        : atkP < 0.62
+        ? -9.0 + 19.0 * ((atkP - 0.40) / 0.22)
+        : 10.0 * (1 - (atkP - 0.62) / 0.38)
+      : isZombieClass && u.state === 'attack'
+      ? atkP < 0.30
+        ? -2.5 * (atkP / 0.30)
+        : atkP < 0.58
+        ? -2.5 + 9.0 * ((atkP - 0.30) / 0.28)
+        : 6.5 * (1 - (atkP - 0.58) / 0.42)
+      : isZombieClass && walking
+      ? 4.0 + Math.sin(walkPhase) * 2.4
+      : 0;
+
+  // Archidon draw brace & slight release recoil
+  const archidonLean =
+    isArchidonClass && u.state === 'attack'
+      ? atkP < 0.44
+        ? -2.0 * Math.min(1, atkP / 0.32)
+        : atkP < 0.58
+        ? -2.0 + 3.2 * ((atkP - 0.44) / 0.14)
+        : 1.2 * (1 - (atkP - 0.58) / 0.42)
+      : 0;
+
+  const baseHunch =
+    isMageClass
       ? 9
       : isGiant
-      ? 13 + giantAtkLean
+      ? 13
       : u.type === 'pouncer_dead'
-      ? 10
+      ? isPouncing
+        ? 18
+        : 11
+      : isZombieClass
+      ? 6
       : isLeaping
-      ? leapP < 0.58 ? 8 : 13
+      ? leapP < 0.54
+        ? 8
+        : 14
       : 3;
-  const crouch =
-    u.type === 'pouncer_dead'
-      ? 7
-      : u.isBlocking
-      ? 3
-      : isLeaping && leapP > 0.78
-      ? 5
-      : isGiant && u.state === 'attack' && u.attackAnimProgress >= 0.45 && u.attackAnimProgress <= 0.75
-      ? 4.5
-      : isGiantStomp && giantStompP >= 0.48 && giantStompP <= 0.72
-      ? 5.5
-      : 0;
 
-  const hipX = -1;
-  const hipY = -24 + crouch + (walking ? Math.abs(walkCycle) * 2.2 : 0);
+  const hunch =
+    baseHunch +
+    giantAtkLean +
+    minerTorsoLean +
+    speartonLean +
+    swordLean +
+    mageLean +
+    zombieLean +
+    archidonLean +
+    stunWobble +
+    flinchX;
+
+  const crouch =
+    (u.type === 'pouncer_dead' ? (isPouncing ? 10 : 7) : 0) +
+    (u.isBlocking ? (isSpeartonClass ? 6.0 : 4.5) : 0) +
+    (isSwordClass && walking ? 2.4 : isSwordClass && u.state === 'idle' ? 1.8 : 0) +
+    (u.type === 'miner' && u.state === 'mine' && mineCycle >= 0.44 && mineCycle <= 0.66 ? 3.2 : 0) +
+    (isLeaping && leapP > 0.78 ? 5.5 : 0) +
+    (isGiant && u.state === 'attack' && atkP >= 0.45 && atkP <= 0.75 ? 5.0 : 0) +
+    (isGiantStomp && giantStompP >= 0.48 && giantStompP <= 0.72 ? 6.0 : 0) +
+    (isStunned ? 4.0 : 0);
+
+  const hipX = -1 + flinchX * 0.5;
+  const walkBounceAmp = isGiant ? 4.2 : isSwordClass ? 3.0 : isMageClass ? 1.4 : 2.2;
+  const hipY = -24 + crouch + (walking ? Math.abs(walkCycle) * walkBounceAmp : 0);
   const shoulderX = hunch;
   const shoulderY = -44 + crouch + breathe;
-  const headX = shoulderX + (u.type === 'magikill' ? 4 : isGiant ? 4 : 1);
-  const headY = shoulderY - 9.5;
+  const headX = shoulderX + (isMageClass ? 4 : isGiant ? 4 : isHeadbutt && hbP >= 0.28 && hbP <= 0.65 ? 5.5 : 1);
+  const headY = shoulderY - 9.5 + (isHeadbutt && hbP >= 0.28 && hbP <= 0.65 ? 2.5 : 0);
 
   // Attack & Synced Overhead Leap Slash kinematics
-  const atkP = u.state === 'attack' || isLeaping ? u.attackAnimProgress : 0;
   let swingAngle = 0;
   if (isLeaping) {
     if (atkP < 0.54) {
-      swingAngle = -1.95 * Math.sin((atkP / 0.54) * Math.PI * 0.5);
+      swingAngle = -2.05 * Math.sin((atkP / 0.54) * Math.PI * 0.5);
     } else if (atkP < 0.84) {
       const t = (atkP - 0.54) / 0.30;
-      swingAngle = -1.95 + 3.45 * t;
+      swingAngle = -2.05 + 3.60 * (t * t);
     } else {
       const t = (atkP - 0.84) / 0.16;
-      swingAngle = 1.50 * (1 - t * 0.35);
+      swingAngle = 1.55 * (1 - t * 0.38);
     }
   } else if (u.state === 'attack') {
-    swingAngle =
-      atkP < 0.34
-        ? -1.35 * (atkP / 0.34)
-        : -1.35 + 2.75 * Math.min(1, (atkP - 0.34) / 0.34);
+    if (atkP < 0.32) {
+      const t = atkP / 0.32;
+      swingAngle = -1.65 * (t * t * (3 - 2 * t));
+    } else if (atkP < 0.62) {
+      const t = (atkP - 0.32) / 0.30;
+      swingAngle = -1.65 + 2.85 * Math.min(1, t * 1.15);
+    } else {
+      const t = (atkP - 0.62) / 0.38;
+      swingAngle = 1.20 * (1 - t);
+    }
   } else if (u.state === 'mine') {
-    swingAngle = Math.sin(u.animTime * 11) * 1.1 - 0.35;
+    if (mineCycle < 0.38) {
+      const t = mineCycle / 0.38;
+      swingAngle = -0.35 - 1.25 * (t * t * (3 - 2 * t));
+    } else if (mineCycle < 0.52) {
+      const t = (mineCycle - 0.38) / 0.14;
+      swingAngle = -1.60 + 2.52 * (t * t);
+    } else if (mineCycle < 0.66) {
+      swingAngle = 0.92;
+    } else {
+      const t = (mineCycle - 0.66) / 0.34;
+      swingAngle = 0.92 - 1.27 * t;
+    }
   }
 
   ctx.lineCap = 'round';
@@ -304,11 +446,16 @@ export function drawStickmanUnit(
   // ---- BACK & FRONT CHUNKY ROUNDED LEGS + ICONIC FLAT CAPSULE BOOTS/FEET! ----
   const legW = isGiant ? 10.5 : 7.0;
   const footLen = isGiant ? 9.5 : 6.8;
-  const legSwing = walking ? walkCycle * 11.5 : 5.5;
+  const strideAmp = isSwordClass ? 13.8 : isGiant ? 12.2 : isMageClass ? 8.2 : isZombieClass ? 9.2 : 11.2;
+  const legSwing = walking ? walkCycle * strideAmp : isArchidonClass || isSpeartonClass ? 7.0 : 5.5;
   ctx.strokeStyle = bodyColor;
   ctx.lineWidth = legW;
 
-  if (isLeaping && u.jumpZ > 4) {
+  if (isPouncing && u.jumpZ > 4) {
+    // Authentic SW:L Pouncer Dead mid-air horizontal predatory stretch!
+    drawLegWithFoot(ctx, hipX, hipY, hipX - 12, hipY + 5, hipX - 22, hipY + 11, footLen);
+    drawLegWithFoot(ctx, hipX, hipY, hipX - 7, hipY + 10, hipX - 16, hipY + 16, footLen);
+  } else if (isLeaping && u.jumpZ > 4) {
     drawLegWithFoot(ctx, hipX, hipY, hipX - 8, hipY + 9, hipX - 15, hipY + 18, footLen);
     drawLegWithFoot(ctx, hipX, hipY, hipX + 11, hipY + 3, hipX + 6, hipY + 13, footLen);
   } else if (isGiantStomp) {
@@ -342,14 +489,18 @@ export function drawStickmanUnit(
       ctx.restore();
     }
   } else {
-    const backFootX = hipX - (walking ? legSwing : 5.5);
-    const frontFootX = hipX + (walking ? legSwing : 6.5);
-    const liftAmp = isGiant ? 6.2 : 4;
-    const backLift = walking ? Math.max(0, -walkCycle) * liftAmp : 0;
+    const stanceW = u.isBlocking ? 8.5 : isSwordClass && u.state === 'idle' ? 7.5 : 6.0;
+    // Zombie uneven shambling limp (back leg drags slightly behind)
+    const zombieDrag = isZombieClass && walking ? -3.2 : 0;
+    const backFootX = hipX - (walking ? legSwing : stanceW) + zombieDrag;
+    const frontFootX = hipX + (walking ? legSwing : stanceW + 1.0);
+    const liftAmp = isGiant ? 8.4 : isSwordClass ? 6.4 : isMageClass ? 2.4 : isZombieClass ? 2.8 : 4.4;
+    const backLift = walking ? Math.max(0, -walkCycle) * (isZombieClass ? liftAmp * 0.45 : liftAmp) : 0;
     const frontLift = walking ? Math.max(0, walkCycle) * liftAmp : 0;
+    const kneeDrop = u.isBlocking ? 9.5 : 11.5;
 
-    drawLegWithFoot(ctx, hipX, hipY, (hipX + backFootX) * 0.5 + 2.5, hipY + 12, backFootX, -3 - backLift, footLen);
-    drawLegWithFoot(ctx, hipX, hipY, (hipX + frontFootX) * 0.5 + 4, hipY + 11, frontFootX, -3 - frontLift, footLen);
+    drawLegWithFoot(ctx, hipX, hipY, (hipX + backFootX) * 0.5 + 2.5, hipY + kneeDrop, backFootX, -3 - backLift, footLen);
+    drawLegWithFoot(ctx, hipX, hipY, (hipX + frontFootX) * 0.5 + 4.2, hipY + kneeDrop - 1, frontFootX, -3 - frontLift, footLen);
   }
 
   // ---- FLOWING CAPE / ROBE (Official Vamp deep purple + electric cyan trim, Champion crimson) ----
@@ -534,17 +685,39 @@ function drawOfficialUnitSprite(
     u.type === 'giant_spearton_dead';
 
   const walking = u.state === 'move' || u.state === 'return_gold';
-  const freq = isBig ? 5.2 : 9.4;
-  const stompBob = walking ? Math.abs(Math.sin(u.animTime * freq)) * (isBig ? 7.5 : 4.2) : Math.sin(time * 2.8 + u.id) * 1.4;
-  const walkRock = walking ? Math.sin(u.animTime * freq) * (isBig ? 0.055 : 0.075) : 0;
+  const isBossStomp = (u.earthquakeAnimTimer || 0) > 0;
+  const bossStompP = isBossStomp ? 1 - (u.earthquakeAnimTimer || 0) / 0.72 : 0;
+  const isKai = u.type === 'kai_rider';
+  const freq = isKai ? 7.4 : isBig ? 4.8 : 9.4;
+  const stompBob = isBossStomp
+    ? bossStompP < 0.45
+      ? Math.sin((bossStompP / 0.45) * Math.PI * 0.5) * 18 * s
+      : bossStompP < 0.60
+      ? 18 * s * (1 - (bossStompP - 0.45) / 0.15)
+      : 0
+    : walking
+    ? Math.abs(Math.sin(u.animTime * freq)) * (isKai ? 9.0 : isBig ? 8.2 : 4.2)
+    : Math.sin(time * 2.8 + u.id) * 1.6;
+  const walkRock = walking ? Math.sin(u.animTime * freq) * (isKai ? 0.08 : isBig ? 0.065 : 0.075) : 0;
   const atkP = u.state === 'attack' ? u.attackAnimProgress : 0;
   const swingTilt =
     u.state === 'attack'
-      ? atkP < 0.34
-        ? -0.22 * (atkP / 0.34)
-        : -0.22 + 0.48 * Math.sin(((atkP - 0.34) / 0.66) * Math.PI)
+      ? isKai
+        ? atkP < 0.40
+          ? -0.20 * (atkP / 0.40)
+          : -0.20 + 0.34 * Math.sin(((atkP - 0.40) / 0.60) * Math.PI)
+        : atkP < 0.38
+        ? -0.28 * (atkP / 0.38)
+        : atkP < 0.58
+        ? -0.28 + 0.56 * ((atkP - 0.38) / 0.20)
+        : atkP < 0.72
+        ? 0.28
+        : 0.28 * (1 - (atkP - 0.72) / 0.28)
       : 0;
-  const lungeX = u.state === 'attack' ? Math.sin(atkP * Math.PI) * (isBig ? 12 : 9) * u.facing : 0;
+  const lungeX =
+    u.state === 'attack'
+      ? (atkP < 0.38 ? -6 * (atkP / 0.38) : Math.sin(((atkP - 0.38) / 0.62) * Math.PI) * (isBig ? 16 : 9)) * u.facing
+      : 0;
 
   // Verified natural facing of each official transparent PNG:
   // final_boss & deadkai face LEFT (-1); all other official unit PNGs face RIGHT (+1)!
@@ -586,6 +759,30 @@ function drawOfficialUnitSprite(
   }
   ctx.drawImage(img, -drawW * 0.5, -drawH + 5, drawW, drawH);
   ctx.filter = 'none';
+
+  // Boss shockwave ring on Earthquake Stomp or heavy Smash impact, or Kai Rider arcane burst!
+  if (isBossStomp && bossStompP >= 0.52 && bossStompP <= 0.88) {
+    const rt = (bossStompP - 0.52) / 0.36;
+    ctx.strokeStyle = `rgba(255, 200, 72, ${Math.max(0, 0.9 - rt * 0.9)})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, (22 + rt * 58) * s, (7 + rt * 14) * s, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (u.state === 'attack' && !isKai && atkP >= 0.52 && atkP <= 0.80) {
+    const rt = (atkP - 0.52) / 0.28;
+    ctx.strokeStyle = `rgba(255, 215, 130, ${Math.max(0, 0.75 - rt * 0.75)})`;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.ellipse(24 * spriteNaturalFacing * s, 2, (12 + rt * 34) * s, (4 + rt * 9) * s, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (isKai && u.state === 'attack' && atkP >= 0.35 && atkP <= 0.72) {
+    const rt = (atkP - 0.35) / 0.37;
+    ctx.strokeStyle = `rgba(195, 110, 255, ${Math.max(0, 0.9 - rt * 0.9)})`;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(16 * spriteNaturalFacing * s, -drawH * 0.68, (8 + rt * 24) * s, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   // Stuck arrows directly on official sprite!
   for (const sa of u.stuckArrows) {
@@ -1883,11 +2080,35 @@ function drawWeaponsAndArms(
   ctx.strokeStyle = bodyColor;
   ctx.lineWidth = isGiant ? 10.0 : 6.0;
 
-  // 1. MINER: Official Salvage Pickaxe PNG + 1:1 Skin-Accurate Pickaxes!
+  // 1. MINER: Authentic SW:L Two-Handed Overhead Pickaxe Chop, Shoulder Carry + Sack Grip, & Self-Defense Swing!
   if (u.type === 'miner') {
+    const mWalk = u.state === 'move' || u.state === 'return_gold';
+    const mWalkPhase = u.animTime * u.moveSpeed * 0.088;
+    const mCycle = u.state === 'mine' ? (u.animTime * 2.15 + (u.id % 5) * 0.17) % 1 : 0;
+
+    // Back arm: grips bulging gold sack strap when hauling gold, swings gently when empty, or grips pickaxe two-handed when mining/fighting!
+    if (u.state === 'return_gold' || (mWalk && u.goldCarried > 0)) {
+      drawLimb(ctx, sx - 2, sy + 2, sx - 9, sy + 8, sx - 13, sy + 16);
+    } else if (u.state !== 'mine' && u.state !== 'attack') {
+      const offSwing = mWalk ? -Math.sin(mWalkPhase) * 6 : 0;
+      drawLimb(ctx, sx - 2, sy + 2, sx - 5 + offSwing * 0.5, sy + 9, sx - 4 + offSwing, sy + 16);
+    }
+
+    // Pickaxe arm rotation:
+    // Idle/Move/Return Gold: rests casually BACK over shoulder (-0.82 rad + walk bob) just like original SW:L!
+    // Mine/Attack: full overhead wind-up & sharp downward strike!
+    const pickRot =
+      u.state === 'mine' || u.state === 'attack'
+        ? swingAngle
+        : -0.82 + (mWalk ? Math.sin(mWalkPhase) * 0.14 : Math.sin(u.animTime * 2.6 + u.id) * 0.04);
+
     ctx.save();
     ctx.translate(sx + 2, sy + 2);
-    ctx.rotate(swingAngle);
+    ctx.rotate(pickRot);
+    // Two-handed grip when actively chopping gold or swinging in combat!
+    if (u.state === 'mine' || u.state === 'attack') {
+      drawLimb(ctx, -2, 2, 6, 8, 13, 5);
+    }
     drawLimb(ctx, 0, 0, 9, 6, 15, 2);
 
     if (u.skin === 'salvage') {
@@ -2028,19 +2249,40 @@ function drawWeaponsAndArms(
         ctx.fill();
       }
     }
+
+    // Crisp golden mining impact sparks at pickaxe tip during strike hold!
+    if (u.state === 'mine' && mCycle >= 0.46 && mCycle <= 0.66) {
+      const sp = (mCycle - 0.46) / 0.20;
+      ctx.strokeStyle = `rgba(255, 232, 92, ${Math.max(0, 1 - sp)})`;
+      ctx.lineWidth = 2.0;
+      for (let k = 0; k < 4; k++) {
+        const a = -0.7 + k * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(28 + Math.cos(a) * (2 + sp * 4), -13 + Math.sin(a) * (2 + sp * 4));
+        ctx.lineTo(28 + Math.cos(a) * (7 + sp * 10), -13 + Math.sin(a) * (7 + sp * 10));
+        ctx.stroke();
+      }
+    }
     ctx.restore();
     return;
   }
 
-  // 2. ARCHIDON / GOLDEN ARCHIDON: Exact Archidon_sws.png low diagonal carry pose when walking/idle, LIVE ROTATING bow & string draw when aiming/shooting!
+  // 2. ARCHIDON / GOLDEN ARCHIDON: Authentic SW:L Low Carry, 4-Phase Draw -> Hold -> Snap Release -> Quiver Nock!
   if (u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon') {
     const isDrawing = u.state === 'attack' || u.isUserControlled;
-    const drawBack =
-      u.isUserControlled
-        ? (u.bowDraw || 0) * 13
-        : u.state === 'attack'
-        ? Math.sin(u.attackAnimProgress * Math.PI) * 11
+    const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
+    // AI 4-phase bow cycle synced to GameEngine release at ap=0.44:
+    // 0.00..0.34 draw back -> 0.34..0.44 full-draw aim hold -> 0.44..0.60 snap release + string twang -> 0.60..1.00 reach quiver & nock!
+    const aiDraw =
+      ap < 0.34
+        ? (ap / 0.34) * 12.5
+        : ap < 0.44
+        ? 12.5
         : 0;
+    const drawBack = u.isUserControlled ? (u.bowDraw || 0) * 13 : u.state === 'attack' ? aiDraw : 0;
+    const isReachingQuiver = !u.isUserControlled && u.state === 'attack' && ap >= 0.62 && ap <= 0.94;
+    const isStringTwang = !u.isUserControlled && u.state === 'attack' && ap >= 0.44 && ap < 0.62;
+    const recoilKick = isStringTwang ? -0.09 * (1 - (ap - 0.44) / 0.18) : 0;
     const bowStroke =
       isGoldUnit
         ? '#141414'
@@ -2073,11 +2315,14 @@ function drawWeaponsAndArms(
         : '#101010';
 
     if (!isDrawing) {
-      // Exact Archidon_sws.png / Archidontier2.png low diagonal crescent bow carry + horizontal arrow!
-      drawLimb(ctx, sx, sy + 2, sx + 4, sy + 11, sx + 7, sy + 17);
+      const aWalk = u.state === 'move' ? Math.sin(u.animTime * u.moveSpeed * 0.088) : 0;
+      const carrySway = aWalk * 0.09;
+      // Back arm naturally holding arrow/quiver strap + front arm carrying low diagonal crescent bow
+      drawLimb(ctx, sx - 2, sy + 2, sx - 6 - aWalk * 2, sy + 10, sx - 1, sy + 16);
+      drawLimb(ctx, sx, sy + 2, sx + 4, sy + 11, sx + 7 + aWalk * 1.5, sy + 17);
       ctx.save();
-      ctx.translate(sx + 6, sy + 14);
-      ctx.rotate(0.92);
+      ctx.translate(sx + 6 + aWalk * 1.5, sy + 14);
+      ctx.rotate(0.92 + carrySway);
       // Tapered crescent bow limb
       ctx.strokeStyle = bowStroke;
       ctx.lineWidth = 4.0;
@@ -2128,16 +2373,21 @@ function drawWeaponsAndArms(
       return;
     }
 
-    // Active Aiming & Shooting with flexing recurve bow limbs & crisp release!
-    const aimRot = -(u.isUserControlled ? (u.aimAngle ?? 0.14) : 0.12);
+    // Active Aiming & Shooting with flexing recurve bow limbs, snap release recoil, & quiver nock!
+    const aimRot = -(u.isUserControlled ? (u.aimAngle ?? 0.14) : 0.12) + recoilKick;
     const flex = drawBack * 0.28; // Bow tips flex backward realistically as string draws!
     ctx.save();
     ctx.translate(sx, sy + 2);
     ctx.rotate(aimRot);
 
-    // Front bow arm extended straight + back drawing arm pulling string to cheek
+    // Front bow arm extended straight + back arm pulling string to cheek OR reaching back to quiver to nock next arrow!
     drawLimb(ctx, 0, 0, 9, 1.5, 18, -1);
-    drawLimb(ctx, 0, 0, 2 - drawBack * 0.55, 4, 8 - drawBack, -1);
+    if (isReachingQuiver) {
+      const qT = Math.sin(((ap - 0.62) / 0.32) * Math.PI);
+      drawLimb(ctx, 0, 0, -5 * qT, -3 - 4 * qT, -10 * qT + 3 * (1 - qT), -8 * qT - 1);
+    } else {
+      drawLimb(ctx, 0, 0, 2 - drawBack * 0.55, 4, 8 - drawBack, -1);
+    }
 
     // Flexing crescent bow limbs
     const tipX = 11 - flex;
@@ -2158,17 +2408,18 @@ function drawWeaponsAndArms(
       ctx.stroke();
     }
 
-    // Bowstring pulled into crisp V
+    // Bowstring pulled into crisp V (or vibrating on snap release!)
+    const stringMidX = isStringTwang ? tipX + Math.sin(ap * 110) * 2.4 : 8 - drawBack;
     ctx.strokeStyle = '#1c1c1c';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(tipX, -tipY);
-    ctx.lineTo(8 - drawBack, -1);
+    ctx.lineTo(stringMidX, -1);
     ctx.lineTo(tipX, tipY);
     ctx.stroke();
 
-    // Drawn arrow (hides briefly right after release when AI attackAnimProgress > 0.62)
-    const arrowLoaded = u.isUserControlled || u.attackAnimProgress < 0.62;
+    // Drawn arrow disappears instantly at release (ap >= 0.44) and reappears as archer finishes nocking (ap > 0.90)
+    const arrowLoaded = u.isUserControlled || ap < 0.44 || ap > 0.90;
     if (arrowLoaded) {
       const isFireArrow = u.weaponTier >= 3 || isGoldUnit || u.skin === 'lava' || u.skin === 'pyroblaze';
       const ax0 = 7 - drawBack;
@@ -2219,10 +2470,43 @@ function drawWeaponsAndArms(
     u.type === 'giant_spearton_dead' ||
     u.type === 'stone_giant'
   ) {
+    const spWalk = u.state === 'move' ? Math.sin(u.animTime * u.moveSpeed * 0.088) : 0;
+    const spIsHeadbutt = u.headbuttCooldown > 3.55;
+    const spHbP = spIsHeadbutt ? (4.0 - u.headbuttCooldown) / 0.45 : 0;
+    const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
+    // Authentic SW:L 3-phase Overhand Spear Thrust (hit at ap=0.44): pull-back (-9) -> explosive thrust (+22) -> crisp retract
+    let jab = 0;
+    let thrustTilt = 0;
+    if (u.state === 'attack' && u.hasSpear) {
+      if (ap < 0.28) {
+        const t = ap / 0.28;
+        jab = -9 * (t * t * (3 - 2 * t));
+        thrustTilt = -0.14 * t;
+      } else if (ap < 0.52) {
+        const t = (ap - 0.28) / 0.24;
+        jab = -9 + 31 * (t * t);
+        thrustTilt = -0.14 + (u.attackVariant === 1 ? 0.22 : 0.12) * t;
+      } else {
+        const t = (ap - 0.52) / 0.48;
+        jab = 22 * (1 - t);
+        thrustTilt = (u.attackVariant === 1 ? 0.08 : -0.02) * (1 - t);
+      }
+    } else if (spIsHeadbutt) {
+      jab = -6;
+    }
+
     ctx.save();
     ctx.translate(sx, sy + 2);
-    const jab = u.state === 'attack' ? Math.sin(u.attackAnimProgress * Math.PI) * 16 : 0;
-    drawLimb(ctx, 0, 0, 9 + jab * 0.4, 3, 18 + jab, 0);
+    if (u.hasSpear) {
+      // Overhand poised spear arm above shield!
+      const armY = u.isBlocking ? -5 : u.state === 'attack' ? -3 : -4 + spWalk * 1.5;
+      drawLimb(ctx, 0, 0, 8 + jab * 0.42, armY - 3, 17 + jab, armY);
+    } else {
+      // Kopis short-sword slash rotation when spear has been thrown!
+      const kopisRot = u.state === 'attack' ? swingAngle : u.isBlocking ? -0.35 : 0.15 + spWalk * 0.12;
+      ctx.rotate(kopisRot);
+      drawLimb(ctx, 0, 0, 9, 4, 16, 2);
+    }
 
     if (u.hasSpear) {
       const skinSpearUrl = u.skin !== 'classic' ? ASSETS.skinSpSpears[u.skin] : undefined;
@@ -2240,10 +2524,24 @@ function drawWeaponsAndArms(
         const spearH = 74;
         const spearW = Math.max(10.5, spearH * aspect);
         ctx.save();
-        ctx.translate(18 + jab, 1);
-        ctx.rotate(u.state === 'attack' ? Math.PI * 0.45 : u.isBlocking ? Math.PI * 0.36 : 0.14);
+        ctx.translate(17 + jab, u.isBlocking ? -4 : -3);
+        const spearRot =
+          u.state === 'attack'
+            ? Math.PI * 0.47 + thrustTilt
+            : u.isBlocking
+            ? Math.PI * 0.32
+            : Math.PI * 0.24 + spWalk * 0.06;
+        ctx.rotate(spearRot);
         ctx.drawImage(spearImg, -spearW * 0.5, -spearH * 0.62, spearW, spearH);
         ctx.restore();
+        if (u.state === 'attack' && ap >= 0.32 && ap <= 0.56) {
+          ctx.strokeStyle = isGoldUnit ? 'rgba(255, 232, 110, 0.78)' : 'rgba(255, 255, 255, 0.65)';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(28 + jab * 0.5, -4);
+          ctx.lineTo(54 + jab, -4);
+          ctx.stroke();
+        }
       } else {
         // 1:1 custom spears for Pyroblaze, Voltaic, Lava, Salvage, Undead, Classic Lv0-1!
         ctx.strokeStyle =
@@ -2325,23 +2623,42 @@ function drawWeaponsAndArms(
         }
       }
     } else {
-      // Curved Kopis short sword after spear throw!
+      // Curved Kopis short sword slash after spear throw!
       ctx.fillStyle = isGoldUnit ? '#ffd54f' : u.skin === 'vamp' ? '#35f3ff' : u.skin === 'voltaic' ? '#4de6ff' : '#d6dde6';
       ctx.strokeStyle = '#1c1a18';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(14 + jab, 2);
-      ctx.quadraticCurveTo(25 + jab, -6, 32 + jab, -1);
-      ctx.lineTo(25 + jab, 4);
+      ctx.moveTo(14, 2);
+      ctx.quadraticCurveTo(25, -9, 34, -4);
+      ctx.lineTo(25, 4);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      if (u.state === 'attack' && ap >= 0.32 && ap <= 0.68) {
+        ctx.strokeStyle = isGoldUnit ? 'rgba(255, 224, 96, 0.8)' : 'rgba(255, 250, 220, 0.68)';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(12, 0, 24, -1.35, 0.55);
+        ctx.stroke();
+      }
     }
     ctx.restore();
 
-    // HUGE ICONIC HOPLITE SHIELD (Official Extracted PNGs for Classic, Gold, Leaf, Ice, Savage, Vamp, Pyroblaze!)
-    const shieldX = sx + (u.isBlocking ? 13 : 3);
-    const shieldY = sy + (u.isBlocking ? 7 : 10);
+    // Headbutt impact shock-arc in front of helmet crest!
+    if (spIsHeadbutt && spHbP >= 0.34 && spHbP <= 0.68) {
+      const ht = (spHbP - 0.34) / 0.34;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 232, 128, ${Math.max(0, 0.9 - ht * 0.9)})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(sx + 16 + ht * 8, sy - 9, 10 + ht * 7, -0.85, 0.85);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // HUGE ICONIC HOPLITE SHIELD (Shield Wall raises high & forward; pulls slightly back during thrust!)
+    const shieldX = sx + (u.isBlocking ? 14 : u.state === 'attack' ? 1 : 4);
+    const shieldY = sy + (u.isBlocking ? 4 : 9 + spWalk * 0.8);
 
     const skinShieldUrl = u.skin !== 'classic' && u.type !== 'stone_giant' ? ASSETS.skinSpShields[u.skin] : undefined;
     const shieldImg =
@@ -2377,22 +2694,86 @@ function drawWeaponsAndArms(
     return;
   }
 
-  // 4. MAGIKILL / MERIC / DEADKAI: Official Staff + 1:1 Skin Staffs Matching All 10 Official Skin Cards!
+  // 4. MAGIKILL / MERIC / DEADKAI: Authentic SW:L Overhead Staff Charge -> Forward Cast Slam + Arcane Shock-Ring!
   if (u.type === 'magikill' || u.type === 'meric' || u.type === 'deadkai') {
-    const raise = u.state === 'attack' ? Math.sin(u.attackAnimProgress * Math.PI) * 14 : 0;
-    drawLimb(ctx, sx, sy + 2, sx + 7, sy + 1 - raise * 0.5, sx + 15, sy - 4 - raise);
-    drawLimb(ctx, sx - 1, sy + 4, sx + 6, sy + 10 - raise * 0.3, sx + 15, sy + 7 - raise * 0.6);
+    const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
+    const mWalk = u.state === 'move' ? Math.sin(u.animTime * u.moveSpeed * 0.088) : 0;
+    // 3-phase cast synced to blast/heal/summon at ap=0.44:
+    // 0.00..0.38 raise staff HIGH overhead -> 0.38..0.58 thrust forward-down -> 0.58..1.00 recover
+    let raise = 0;
+    let thrustX = mWalk * 2.5;
+    if (u.state === 'attack') {
+      if (ap < 0.38) {
+        const t = ap / 0.38;
+        raise = 20 * (t * t * (3 - 2 * t));
+        thrustX = -2.5 * t;
+      } else if (ap < 0.58) {
+        const t = (ap - 0.38) / 0.20;
+        raise = 20 - 15 * t;
+        thrustX = -2.5 + 11.5 * t;
+      } else {
+        const t = (ap - 0.58) / 0.42;
+        raise = 5 * (1 - t);
+        thrustX = 9 * (1 - t);
+      }
+    }
+
+    drawLimb(ctx, sx, sy + 2, sx + 7 + thrustX * 0.4, sy + 1 - raise * 0.55, sx + 15 + thrustX, sy - 4 - raise);
+    drawLimb(ctx, sx - 1, sy + 4, sx + 6 + thrustX * 0.35, sy + 10 - raise * 0.35, sx + 15 + thrustX * 0.85, sy + 7 - raise * 0.65);
+
+    const castColor =
+      u.type === 'meric'
+        ? '#5ef59b'
+        : u.type === 'deadkai'
+        ? '#c26eff'
+        : u.skin === 'voltaic'
+        ? '#4de6ff'
+        : u.skin === 'vamp'
+        ? '#35f3ff'
+        : u.skin === 'ice'
+        ? '#9ceeff'
+        : '#ffaa24';
+
+    const staffTopX = sx + 16 + thrustX;
+    const staffTopY = sy - 19 - raise;
+
+    const drawCastAura = () => {
+      if (u.state !== 'attack') return;
+      if (ap >= 0.08 && ap < 0.44) {
+        const cT = (ap - 0.08) / 0.36;
+        ctx.save();
+        ctx.globalAlpha = 0.35 + cT * 0.55;
+        ctx.strokeStyle = castColor;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(staffTopX, staffTopY - 4, 4 + cT * 10, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(staffTopX, staffTopY - 4, 2 + cT * 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (ap >= 0.42 && ap <= 0.74) {
+        const bT = (ap - 0.42) / 0.32;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 0.9 - bT * 0.9);
+        ctx.strokeStyle = castColor;
+        ctx.lineWidth = 3.5 * (1 - bT * 0.5);
+        ctx.beginPath();
+        ctx.arc(staffTopX + bT * 6, staffTopY - 4, 9 + bT * 22, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    };
 
     if (u.type === 'magikill' && u.skin === 'classic' && u.weaponTier >= 2) {
       const staffImg = getLoadedImage(ASSETS.equip.magikillStaff);
       if (staffImg) {
-        ctx.drawImage(staffImg, sx + 8, sy - 26 - raise, 15, 72);
+        ctx.drawImage(staffImg, sx + 8 + thrustX, sy - 26 - raise, 15, 72);
+        drawCastAura();
         return;
       }
     }
-
-    const staffTopX = sx + 16;
-    const staffTopY = sy - 19 - raise;
 
     ctx.strokeStyle =
       u.type === 'meric'
@@ -2422,7 +2803,7 @@ function drawWeaponsAndArms(
         : gearColor;
     ctx.lineWidth = 3.8;
     ctx.beginPath();
-    ctx.moveTo(sx + 15, 1 - raise * 0.4);
+    ctx.moveTo(sx + 15 + thrustX * 0.5, 1 - raise * 0.4);
     ctx.lineTo(staffTopX, staffTopY);
     ctx.stroke();
 
@@ -2569,6 +2950,7 @@ function drawWeaponsAndArms(
       ctx.arc(staffTopX, staffTopY - 2, 5.2 + Math.sin(time * 9) * 0.8, 0, Math.PI * 2);
       ctx.fill();
     }
+    drawCastAura();
     return;
   }
 
@@ -2604,6 +2986,18 @@ function drawWeaponsAndArms(
       clubArmRot = -0.78 - (sp < 0.45 ? 0.55 * (sp / 0.45) : 0.55 * (1 - (sp - 0.45) / 0.55));
     }
 
+    // Ground impact dust shockwave ring when Giant's Club Smash slams the earth!
+    if (isClubSmash && u.attackAnimProgress >= 0.56 && u.attackAnimProgress <= 0.86) {
+      const gt = (u.attackAnimProgress - 0.56) / 0.30;
+      ctx.save();
+      ctx.strokeStyle = `rgba(235, 200, 130, ${Math.max(0, 0.85 - gt * 0.85)})`;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(sx + 30, -2, 10 + gt * 34, 3.5 + gt * 7.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.translate(sx + 3, sy + 2);
     ctx.rotate(clubArmRot);
@@ -2612,10 +3006,10 @@ function drawWeaponsAndArms(
     // Motion blur arc during violent overhead Club Smash
     if (isClubSmash && u.attackAnimProgress >= 0.40 && u.attackAnimProgress <= 0.68) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 232, 175, 0.52)';
-      ctx.lineWidth = 6.5;
+      ctx.strokeStyle = 'rgba(255, 232, 175, 0.56)';
+      ctx.lineWidth = 7.0;
       ctx.beginPath();
-      ctx.arc(8, 0, 38, -2.1, -0.35);
+      ctx.arc(8, 0, 38, -2.15, -0.25);
       ctx.stroke();
       ctx.restore();
     }
@@ -2728,11 +3122,75 @@ function drawWeaponsAndArms(
     return;
   }
 
-  // 6. DEAD / RISER / TOXIC / POUNCER: Outstretched zombie claws!
+  // 6. DEAD / RISER / TOXIC / POUNCER: Authentic SW:L Rising Claw-Up, Shamble Twitch, Alternating Claw Swipes, Toxic Spit, & Pouncer Leap!
   if (u.type === 'dead' || u.type === 'riser_dead' || u.type === 'toxic_dead' || u.type === 'pouncer_dead') {
-    const reach = Math.sin(time * 8 + u.id) * 4 + (u.state === 'attack' ? Math.sin(u.attackAnimProgress * Math.PI) * 11 : 0);
-    drawLimb(ctx, sx, sy + 2, sx + 10, sy + 1, sx + 19 + reach, sy - 2);
-    drawLimb(ctx, sx, sy + 5, sx + 9, sy + 8, sx + 17 + reach * 0.7, sy + 6);
+    const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
+    if (u.state === 'rising') {
+      // Clawing straight upward out of the earth!
+      const clawBob = Math.sin(time * 12 + u.id) * 3;
+      drawLimb(ctx, sx, sy + 2, sx + 4, sy - 8, sx + 7, sy - 19 + clawBob);
+      drawLimb(ctx, sx - 2, sy + 3, sx - 6, sy - 7, sx - 4, sy - 17 - clawBob);
+      return;
+    }
+    if (u.state === 'pouncing') {
+      // Predatory horizontal mid-air pounce claws stretched straight ahead!
+      drawLimb(ctx, sx, sy + 2, sx + 13, sy - 3, sx + 26, sy - 5);
+      drawLimb(ctx, sx, sy + 5, sx + 12, sy + 3, sx + 24, sy + 2);
+      return;
+    }
+    if (u.type === 'toxic_dead' && u.state === 'attack') {
+      // Inhales & clutches chest while rearing back (0..0.40), then flings arms wide & spits toxic green glob (0.40..0.68)!
+      if (ap < 0.40) {
+        const t = ap / 0.40;
+        drawLimb(ctx, sx, sy + 2, sx + 6 - t * 4, sy + 7, sx + 11 - t * 6, sy + 3 - t * 2);
+        drawLimb(ctx, sx, sy + 4, sx + 4 - t * 3, sy + 9, sx + 9 - t * 5, sy + 6);
+      } else {
+        const t = Math.sin(((ap - 0.40) / 0.60) * Math.PI);
+        drawLimb(ctx, sx, sy + 2, sx + 10 + t * 5, sy - 4 * t, sx + 20 + t * 7, sy - 8 * t);
+        drawLimb(ctx, sx, sy + 4, sx - 4 - t * 4, sy + 7, sx - 10 - t * 5, sy + 11);
+        if (ap >= 0.42 && ap <= 0.68) {
+          const sp = (ap - 0.42) / 0.26;
+          ctx.save();
+          ctx.fillStyle = `rgba(122, 232, 53, ${Math.max(0, 0.9 - sp * 0.9)})`;
+          ctx.beginPath();
+          ctx.arc(sx + 10 + sp * 14, sy - 8, 4.5 + sp * 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      return;
+    }
+    if (u.state === 'attack') {
+      // Alternating downward feral double-claw swipe!
+      const lead = u.attackVariant % 2 === 0;
+      const swipeY =
+        ap < 0.30
+          ? -12 * (ap / 0.30)
+          : ap < 0.60
+          ? -12 + 24 * ((ap - 0.30) / 0.30)
+          : 12 * (1 - (ap - 0.60) / 0.40);
+      const reachX = ap >= 0.30 && ap <= 0.64 ? 10 : 3;
+      const topY = lead ? swipeY : -swipeY * 0.45;
+      const botY = lead ? -swipeY * 0.45 : swipeY;
+      drawLimb(ctx, sx, sy + 2, sx + 10 + reachX * 0.4, sy + topY * 0.5, sx + 19 + reachX, sy - 2 + topY);
+      drawLimb(ctx, sx, sy + 5, sx + 9 + reachX * 0.3, sy + 6 + botY * 0.5, sx + 17 + reachX * 0.8, sy + 5 + botY);
+      if (ap >= 0.34 && ap <= 0.62) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(180, 255, 130, 0.55)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(sx + 14, sy + 2, 16, -0.95, 0.85);
+        ctx.stroke();
+        ctx.restore();
+      }
+      return;
+    }
+    // Shambling asymmetric zombie arms
+    const zWalk = u.state === 'move' ? u.animTime * u.moveSpeed * 0.078 : time * 4 + u.id;
+    const r1 = Math.sin(zWalk) * 3.5;
+    const r2 = Math.sin(zWalk + 1.5) * 3.5;
+    drawLimb(ctx, sx, sy + 2, sx + 10, sy + 1 + r1 * 0.4, sx + 19 + r1, sy - 2 + r1 * 0.5);
+    drawLimb(ctx, sx, sy + 5, sx + 9, sy + 8 + r2 * 0.4, sx + 17 + r2, sy + 6 + r2 * 0.5);
     return;
   }
 
@@ -2814,16 +3272,82 @@ function drawWeaponsAndArms(
     ctx.arc(16, -7, 12, -0.9, 0.9);
     ctx.stroke();
   } else {
-    // 3-hit combo & overhead leap slash kinematics!
-    const comboAngle =
-      u.state === 'leap'
-        ? swingAngle * 1.28 - 0.35
-        : u.state === 'attack' && u.attackVariant === 1
-        ? -swingAngle * 0.92 + 0.2
-        : u.state === 'attack' && u.attackVariant === 2
-        ? swingAngle * 1.18 - 0.25
-        : swingAngle;
+    const swWalk = u.state === 'move' ? Math.sin(u.animTime * u.moveSpeed * 0.102) : 0;
+    const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
+
+    // Back counterbalance arm (pumps behind during sprint, counter-swings on attacks!)
+    if (u.type !== 'clubman') {
+      const backX = u.state === 'move' ? -10 - swWalk * 5 : u.state === 'attack' ? -9 - Math.sin(ap * Math.PI) * 5 : -7;
+      const backY = u.state === 'move' ? 8 - swWalk * 2 : u.state === 'attack' ? 4 : 11;
+      drawLimb(ctx, -2, 1, backX * 0.55, backY * 0.6, backX, backY);
+    }
+
+    // Native Spearman uses authentic forward spear THRUST instead of a sword swing!
+    if (u.type === 'native_spearman') {
+      const nsJab =
+        u.state === 'attack'
+          ? ap < 0.28
+            ? -8 * (ap / 0.28)
+            : ap < 0.54
+            ? -8 + 28 * ((ap - 0.28) / 0.26)
+            : 20 * (1 - (ap - 0.54) / 0.46)
+          : swWalk * 2.5;
+      drawLimb(ctx, 0, 0, 8 + nsJab * 0.4, 3, 16 + nsJab, 1);
+      ctx.strokeStyle = '#6b4423';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-10 + nsJab, 4);
+      ctx.lineTo(31 + nsJab, -2);
+      ctx.stroke();
+      ctx.fillStyle = '#d4d0c7';
+      ctx.beginPath();
+      ctx.moveTo(29 + nsJab, -6);
+      ctx.lineTo(40 + nsJab, -2);
+      ctx.lineTo(29 + nsJab, 2);
+      ctx.closePath();
+      ctx.fill();
+      if (u.state === 'attack' && ap >= 0.30 && ap <= 0.56) {
+        ctx.strokeStyle = 'rgba(255, 245, 210, 0.65)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(26 + nsJab * 0.5, -2);
+        ctx.lineTo(48 + nsJab, -2);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Iconic SW:L Swordwrath / Clubman / Minion sprint carry, ready combat stance, 3-hit combo, & Leap Slash!
+    let comboAngle = 0.14 + Math.sin(u.animTime * 3.2 + u.id) * 0.04;
+    if (u.state === 'leap') {
+      comboAngle = swingAngle * 1.15 - 0.22;
+    } else if (u.state === 'attack') {
+      if (u.attackVariant === 1) {
+        // Combo Hit 2: Reverse Upward Slash (dip low -> rip upward!)
+        comboAngle =
+          ap < 0.30
+            ? 0.95 * (ap / 0.30)
+            : ap < 0.60
+            ? 0.95 - 2.35 * ((ap - 0.30) / 0.30)
+            : -1.40 * (1 - (ap - 0.60) / 0.40);
+      } else if (u.attackVariant === 2) {
+        // Combo Hit 3: Heavy Lunging Cleave
+        comboAngle = swingAngle * 1.16 - 0.18;
+      } else {
+        // Combo Hit 1: Crisp Overhead Downward Chop
+        comboAngle = swingAngle;
+      }
+    } else if (u.state === 'move') {
+      // Iconic SW:L aggressive forward sprint: blade swept diagonally back-low!
+      comboAngle = 0.72 + swWalk * 0.18;
+    }
+
     ctx.rotate(comboAngle);
+    // Clubman & Minion attack with feral two-handed grip!
+    if (u.type === 'clubman' || (u.type === 'minion' && u.state === 'attack')) {
+      drawLimb(ctx, -2, 2, 6, 8, 14, 6);
+    }
     drawLimb(ctx, 0, 0, 8, 6, 15, 4);
 
     if (u.type === 'clubman') {
@@ -2862,20 +3386,6 @@ function drawWeaponsAndArms(
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-    } else if (u.type === 'native_spearman') {
-      ctx.strokeStyle = '#6b4423';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(-10, 5);
-      ctx.lineTo(30, -2);
-      ctx.stroke();
-      ctx.fillStyle = '#d4d0c7';
-      ctx.beginPath();
-      ctx.moveTo(28, -6);
-      ctx.lineTo(38, -2);
-      ctx.lineTo(28, 2);
-      ctx.closePath();
-      ctx.fill();
     } else {
       const bladeLen = 23 + u.weaponTier * 2.8;
 
