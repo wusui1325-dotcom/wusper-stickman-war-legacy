@@ -4919,3 +4919,120 @@ button:disabled {
   font-family: monospace;
   letter-spacing: 0.3px;
 }
+
+/* === Quick Matchmaking UI (v1.6.0) === */
+.swl-mp-field-name {
+  min-width: 170px;
+}
+.swl-mp-name-input {
+  width: 100%;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 214, 102, 0.35);
+  background: rgba(10, 14, 22, 0.82);
+  color: #f6e7c1;
+  font-size: 13px;
+  font-weight: 700;
+  outline: none;
+}
+.swl-mp-name-input:focus {
+  border-color: #ffd45c;
+  box-shadow: 0 0 0 2px rgba(255, 212, 92, 0.22);
+}
+.swl-mp-name-input:disabled,
+.swl-mp-pill:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+.swl-mp-match-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 22px 18px 18px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 25%, rgba(255, 200, 64, 0.12), rgba(12, 16, 26, 0.72));
+  border: 1px solid rgba(255, 212, 92, 0.26);
+}
+.swl-mp-match-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 540px;
+  gap: 10px;
+}
+.swl-mp-match-hero h3 {
+  margin: 0;
+  font-size: 19px;
+  color: #ffe39b;
+}
+.swl-mp-match-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffd45c;
+  background: rgba(255, 212, 92, 0.14);
+  border: 2px solid rgba(255, 212, 92, 0.45);
+  box-shadow: 0 0 24px rgba(255, 200, 64, 0.22);
+}
+.swl-mp-radar-wrap {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+.swl-mp-radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 212, 92, 0.7);
+  animation: swlRadarPulse 1.6s ease-out infinite;
+}
+.swl-mp-radar-wrap.matched .swl-mp-radar-ring {
+  border-color: rgba(91, 245, 140, 0.85);
+}
+.swl-mp-radar-core {
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffd45c;
+  background: rgba(255, 212, 92, 0.16);
+  border: 2px solid rgba(255, 212, 92, 0.6);
+}
+.swl-mp-radar-wrap.matched .swl-mp-radar-core {
+  color: #5bf58c;
+  background: rgba(91, 245, 140, 0.16);
+  border-color: rgba(91, 245, 140, 0.7);
+}
+@keyframes swlRadarPulse {
+  0% { transform: scale(0.85); opacity: 0.95; }
+  100% { transform: scale(1.42); opacity: 0; }
+}
+.swl-mp-match-title {
+  font-size: 18px;
+  font-weight: 800;
+  color: #fff2cf;
+  margin-bottom: 4px;
+}
+.swl-mp-match-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: #ffd45c;
+  margin-bottom: 10px;
+}
+.swl-mp-match-actions {
+  margin-top: 12px;
+  justify-content: center;
+}

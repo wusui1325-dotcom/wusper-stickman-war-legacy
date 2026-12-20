@@ -100,10 +100,16 @@ class StickWarApp {
   private selectedTournamentAvatar: TournamentAvatarId = 'miner';
   private selectedWeeklyId: string | undefined = undefined;
   private mp = new MultiplayerManager();
-  private mpTab: 'online' | 'local' = 'online';
+  private mpTab: 'match' | 'online' | 'local' = 'match';
   private mpBiome: BiomeId = 'grass_hills';
   private mpRuleset: MultiplayerRuleset = 'classic';
-  private mpPlayerName = '秩序指揮官';
+  private mpPlayerName = (() => {
+    try {
+      return (localStorage.getItem('swl_mp_name') || '').trim() || '秩序指揮官';
+    } catch {
+      return '秩序指揮官';
+    }
+  })();
   private mpJoinCode = '';
   private mpSyncAcc = 0;
   private toastMessage: string | null = null;
@@ -157,6 +163,7 @@ class StickWarApp {
 
   private bindGlobalEvents(): void {
     window.addEventListener('resize', () => this.resizeCanvas());
+    window.addEventListener('beforeunload', () => this.mp.destroy());
     window.addEventListener('orientationchange', () => {
       window.setTimeout(() => this.resizeCanvas(), 120);
     });
@@ -791,9 +798,9 @@ class StickWarApp {
                 <div class="swl-pvp-poster-art">
                   <div class="swl-pvp-emblem">${svgIcon("swords", 48)}</div>
                   <div class="swl-pvp-poster-title">${lang === 'zh-TW' ? '多人對戰' : 'MULTIPLAYER'}</div>
-                  <div class="swl-pvp-poster-sub">${lang === 'zh-TW' ? '1v1 線上聯機 / 本機雙人' : 'Online P2P & Local 1v1'}</div>
+                  <div class="swl-pvp-poster-sub">${lang === 'zh-TW' ? '1v1 快速匹配 / 好友房間 / 同機' : 'Quick Match · Room · Local 1v1'}</div>
                 </div>
-                <div class="swl-poster-badge">${lang === 'zh-TW' ? `${svgIcon('globe', 13)} 線上房間 · ${svgIcon('gamepad', 13)} 同機雙人` : `${svgIcon('globe', 13)} Online · ${svgIcon('gamepad', 13)} Local 1v1`}</div>
+                <div class="swl-poster-badge">${lang === 'zh-TW' ? `${svgIcon('bolt', 13)} 快速匹配 · ${svgIcon('globe', 13)} 房間 · ${svgIcon('gamepad', 13)} 同機` : `${svgIcon('bolt', 13)} Match · ${svgIcon('globe', 13)} Room · ${svgIcon('gamepad', 13)} Local`}</div>
               </button>
             </div>
           </div>
@@ -940,6 +947,9 @@ class StickWarApp {
       el.addEventListener('click', () => {
         soundEngine.playClick();
         const next = el.dataset.nav as ScreenId;
+        if (this.screen === 'multiplayer_hub' && next !== 'multiplayer_hub' && this.mp.status !== 'idle') {
+          this.mp.destroy();
+        }
         if (next === 'skins' || next === 'shop' || next === 'achievements') {
           if (this.screen !== 'skins' && this.screen !== 'shop' && this.screen !== 'achievements') {
             this.prevMetaScreen = this.screen;
@@ -1438,9 +1448,32 @@ class StickWarApp {
     });
   }
 
+  private formatMatchClock(sec: number): string {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
   private setupMultiplayerCallbacks(): void {
     this.mp.onStatusChange = () => {
       if (this.screen === 'multiplayer_hub') this.renderUI();
+    };
+    this.mp.onMatchTick = () => {
+      const el = document.getElementById('mp-match-timer');
+      if (el) el.textContent = this.formatMatchClock(this.mp.getMatchElapsedSec());
+    };
+    this.mp.onQuickMatchReady = (payload) => {
+      soundEngine.playClick();
+      this.mp.sendStartMatch(payload);
+      this.startMultiplayerBattle(
+        'host',
+        payload.biome,
+        payload.ruleset,
+        payload.hostName,
+        payload.guestName,
+        payload.hostSkin,
+        payload.guestSkin
+      );
     };
     this.mp.onStartMatch = (payload) => {
       this.startMultiplayerBattle('guest', payload.biome, payload.ruleset, payload.hostName, payload.guestName, payload.hostSkin, payload.guestSkin);
@@ -1523,15 +1556,22 @@ class StickWarApp {
       { id: 'super_deathmatch', label: lang === 'zh-TW' ? '超級死鬥 (4500金)' : 'Super DM (4500g)' },
     ];
 
-    const isHostWaiting = this.mp.role === 'host' && (this.mp.status === 'waiting' || this.mp.status === 'connected');
-    const isHostReady = this.mp.role === 'host' && this.mp.status === 'connected';
-    const isGuestConnected = this.mp.role === 'guest' && (this.mp.status === 'connecting' || this.mp.status === 'connected');
+    const isMatching = this.mp.status === 'matching';
+    const isMatched = this.mp.status === 'matched';
+    const isHostWaiting = !this.mp.isQuickMatch && this.mp.role === 'host' && (this.mp.status === 'waiting' || this.mp.status === 'connected');
+    const isHostReady = !this.mp.isQuickMatch && this.mp.role === 'host' && this.mp.status === 'connected';
+    const isGuestConnected = !this.mp.isQuickMatch && this.mp.role === 'guest' && (this.mp.status === 'connecting' || this.mp.status === 'connected');
+    const currentRulesetLabel = rulesets.find((r) => r.id === this.mpRuleset)?.label || '';
+    const safeName = this.mpPlayerName.replace(/"/g, '&quot;');
 
     return `
       <div class="swl-mp-hub">
         <div class="swl-mp-tabs">
+          <button class="swl-mp-tab ${this.mpTab === 'match' ? 'active' : ''}" data-mp-tab="match" type="button">
+            ${svgIcon('bolt', 16)} ${lang === 'zh-TW' ? '快速匹配 1v1' : 'Quick Match 1v1'}
+          </button>
           <button class="swl-mp-tab ${this.mpTab === 'online' ? 'active' : ''}" data-mp-tab="online" type="button">
-            ${svgIcon('globe', 16)} ${lang === 'zh-TW' ? '線上聯機 1v1 (房間代碼)' : 'Online 1v1 (Room Code)'}
+            ${svgIcon('globe', 16)} ${lang === 'zh-TW' ? '好友房間 (代碼)' : 'Friend Room (Code)'}
           </button>
           <button class="swl-mp-tab ${this.mpTab === 'local' ? 'active' : ''}" data-mp-tab="local" type="button">
             ${svgIcon('gamepad', 16)} ${lang === 'zh-TW' ? '本機雙人同屏 1v1' : 'Local 1v1 (Same Device)'}
@@ -1543,19 +1583,71 @@ class StickWarApp {
             <div class="swl-mp-field">
               <label>${lang === 'zh-TW' ? '對戰地圖' : 'Battlefield'}</label>
               <div class="swl-mp-pills">
-                ${biomes.map((b) => `<button type="button" class="swl-mp-pill ${this.mpBiome === b.id ? 'active' : ''}" data-mp-biome="${b.id}">${b.label}</button>`).join('')}
+                ${biomes.map((b) => `<button type="button" class="swl-mp-pill ${this.mpBiome === b.id ? 'active' : ''}" data-mp-biome="${b.id}" ${isMatching || isMatched ? 'disabled' : ''}>${b.label}</button>`).join('')}
               </div>
             </div>
             <div class="swl-mp-field">
-              <label>${lang === 'zh-TW' ? '對戰規則' : 'Ruleset'}</label>
+              <label>${lang === 'zh-TW' ? '對戰規則（匹配將依規則分流）' : 'Ruleset (Queue Pool)'}</label>
               <div class="swl-mp-pills">
-                ${rulesets.map((r) => `<button type="button" class="swl-mp-pill ${this.mpRuleset === r.id ? 'active' : ''}" data-mp-rules="${r.id}">${r.label}</button>`).join('')}
+                ${rulesets.map((r) => `<button type="button" class="swl-mp-pill ${this.mpRuleset === r.id ? 'active' : ''}" data-mp-rules="${r.id}" ${isMatching || isMatched ? 'disabled' : ''}>${r.label}</button>`).join('')}
               </div>
+            </div>
+            <div class="swl-mp-field swl-mp-field-name">
+              <label>${svgIcon('user', 13)} ${lang === 'zh-TW' ? '指揮官名稱' : 'Commander Name'}</label>
+              <input id="inp-mp-name" class="swl-mp-name-input" maxlength="14" value="${safeName}" placeholder="${lang === 'zh-TW' ? '秩序指揮官' : 'Commander'}" ${isMatching || isMatched ? 'disabled' : ''} />
             </div>
           </div>
 
           ${
-            this.mpTab === 'online'
+            this.mpTab === 'match'
+              ? `
+            <div class="swl-mp-match-box">
+              ${
+                isMatching || isMatched
+                  ? `
+                <div class="swl-mp-radar-wrap ${isMatched ? 'matched' : ''}">
+                  <div class="swl-mp-radar-ring"></div>
+                  <div class="swl-mp-radar-core">${isMatched ? svgIcon('swords', 32) : svgIcon('radar', 32)}</div>
+                </div>
+                <div class="swl-mp-match-title">
+                  ${
+                    isMatched
+                      ? (lang === 'zh-TW' ? '配對成功！即將進入戰場' : 'MATCH FOUND! STARTING...')
+                      : (lang === 'zh-TW' ? `正在配對「${currentRulesetLabel}」對手` : `Searching ${currentRulesetLabel} Opponent`)
+                  }
+                </div>
+                <div class="swl-mp-match-timer" id="mp-match-timer">${this.formatMatchClock(this.mp.getMatchElapsedSec())}</div>
+                <div class="swl-mp-status ${isMatched ? 'ready' : ''}">${this.mp.statusMessage}</div>
+                ${
+                  isMatching
+                    ? `
+                  <div class="swl-mp-actions swl-mp-match-actions">
+                    <button type="button" class="swl-mp-btn-cancel" id="btn-mp-cancel-match">${lang === 'zh-TW' ? '取消匹配' : 'Cancel Matchmaking'}</button>
+                  </div>
+                `
+                    : ''
+                }
+              `
+                  : `
+                <div class="swl-mp-match-hero">
+                  <div class="swl-mp-match-icon">${svgIcon('bolt', 36)}</div>
+                  <h3>${lang === 'zh-TW' ? '全球線上 1v1 快速匹配' : 'Global Online 1v1 Quick Match'}</h3>
+                  <p class="swl-mp-desc">
+                    ${
+                      lang === 'zh-TW'
+                        ? '系統會自動為你配對相同規則的在線對手，雙方擁有完全對稱的金礦、科技與起始資源；配對成功後將自動開戰，並全程啟用弱網壓縮同步與自動重連保護。'
+                        : 'Automatically pairs you with an online opponent in the same ruleset with symmetric mines & resources. Includes poor-network delta sync and auto-reconnect.'
+                    }
+                  </p>
+                  <button type="button" class="swl-mp-btn-primary swl-mp-btn-big" id="btn-mp-quick-match">
+                    ${svgIcon('bolt', 18)} ${lang === 'zh-TW' ? `開始快速匹配（${currentRulesetLabel}）` : `FIND MATCH (${currentRulesetLabel})`}
+                  </button>
+                </div>
+              `
+              }
+            </div>
+          `
+              : this.mpTab === 'online'
               ? `
             <div class="swl-mp-online-grid">
               <div class="swl-mp-panel">
@@ -1595,7 +1687,7 @@ class StickWarApp {
                   </button>
                 </div>
                 ${
-                  this.mp.status !== 'idle' && this.mp.role !== 'host'
+                  !this.mp.isQuickMatch && this.mp.status !== 'idle' && this.mp.role !== 'host'
                     ? `<div class="swl-mp-status ${this.mp.status === 'connected' ? 'ready' : this.mp.status === 'error' ? 'err' : ''}">${this.mp.statusMessage}</div>`
                     : ''
                 }
@@ -1637,7 +1729,11 @@ class StickWarApp {
     this.uiRoot.querySelectorAll<HTMLElement>('[data-mp-tab]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
-        this.mpTab = el.dataset.mpTab as 'online' | 'local';
+        const nextTab = el.dataset.mpTab as 'match' | 'online' | 'local';
+        if (nextTab !== this.mpTab && this.mp.status === 'matching') {
+          this.mp.destroy();
+        }
+        this.mpTab = nextTab;
         this.renderUI();
       });
     });
@@ -1656,16 +1752,40 @@ class StickWarApp {
       });
     });
 
+    const nameInput = document.getElementById('inp-mp-name') as HTMLInputElement | null;
+    nameInput?.addEventListener('input', () => {
+      this.mpPlayerName = nameInput.value.slice(0, 14);
+      try {
+        localStorage.setItem('swl_mp_name', this.mpPlayerName.trim() || '秩序指揮官');
+      } catch {
+        // ignore
+      }
+    });
+
     const codeInput = document.getElementById('inp-mp-code') as HTMLInputElement | null;
     codeInput?.addEventListener('input', () => {
       this.mpJoinCode = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
       codeInput.value = this.mpJoinCode;
     });
 
+    document.getElementById('btn-mp-quick-match')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      const skin = saveManager.data.equippedSkins.spearton || 'classic';
+      const displayName = this.mpPlayerName.trim() || '秩序指揮官';
+      this.mp.startQuickMatch(displayName, this.mpBiome, this.mpRuleset, skin);
+    });
+
+    document.getElementById('btn-mp-cancel-match')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      this.mp.destroy();
+      this.renderUI();
+    });
+
     document.getElementById('btn-mp-host')?.addEventListener('click', () => {
       soundEngine.playClick();
       const hostSkin = saveManager.data.equippedSkins.spearton || 'classic';
-      this.mp.hostRoom(this.mpPlayerName, this.mpBiome, this.mpRuleset, hostSkin);
+      const displayName = this.mpPlayerName.trim() || '秩序指揮官';
+      this.mp.hostRoom(displayName, this.mpBiome, this.mpRuleset, hostSkin);
     });
 
     document.getElementById('btn-mp-copy-link')?.addEventListener('click', () => {
@@ -1689,21 +1809,23 @@ class StickWarApp {
       const hostSkin = saveManager.data.equippedSkins.spearton || 'classic';
       const guestSkin = this.mp.peerSkin || 'classic';
       const guestName = this.mp.peerName || '紅方指揮官';
+      const displayName = this.mpPlayerName.trim() || '秩序指揮官';
       this.mp.sendStartMatch({
         biome: this.mpBiome,
         ruleset: this.mpRuleset,
-        hostName: this.mpPlayerName,
+        hostName: displayName,
         guestName,
         hostSkin,
         guestSkin,
       });
-      this.startMultiplayerBattle('host', this.mpBiome, this.mpRuleset, this.mpPlayerName, guestName, hostSkin, guestSkin);
+      this.startMultiplayerBattle('host', this.mpBiome, this.mpRuleset, displayName, guestName, hostSkin, guestSkin);
     });
 
     document.getElementById('btn-mp-join')?.addEventListener('click', () => {
       soundEngine.playClick();
       const guestSkin = saveManager.data.equippedSkins.spearton || 'classic';
-      this.mp.joinRoom(this.mpJoinCode, '紅方指揮官', guestSkin);
+      const displayName = this.mpPlayerName.trim() || '紅方指揮官';
+      this.mp.joinRoom(this.mpJoinCode, displayName, guestSkin);
     });
 
     document.getElementById('btn-mp-start-local')?.addEventListener('click', () => {

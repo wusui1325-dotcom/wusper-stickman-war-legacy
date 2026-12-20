@@ -30,7 +30,10 @@ export type IconName =
   | 'shadow'
   | 'signalGood'
   | 'signalFair'
-  | 'signalPoor';
+  | 'signalPoor'
+  | 'bolt'
+  | 'radar'
+  | 'user';
 
 const PATHS: Record<IconName, string> = {
   swords: `<path d="M5 19L19 5M14 4h6v6M4 14l6 6M19 19L5 5M10 4H4v6M20 14l-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
@@ -65,6 +68,9 @@ const PATHS: Record<IconName, string> = {
   signalGood: `<rect x="3" y="15" width="3.5" height="6" rx="1" fill="#5bf58c"/><rect x="8.5" y="11" width="3.5" height="10" rx="1" fill="#5bf58c"/><rect x="14" y="7" width="3.5" height="14" rx="1" fill="#5bf58c"/><rect x="19.5" y="3" width="3.5" height="18" rx="1" fill="#5bf58c"/>`,
   signalFair: `<rect x="3" y="15" width="3.5" height="6" rx="1" fill="#ffd24d"/><rect x="8.5" y="11" width="3.5" height="10" rx="1" fill="#ffd24d"/><rect x="14" y="7" width="3.5" height="14" rx="1" fill="rgba(255,255,255,0.22)"/><rect x="19.5" y="3" width="3.5" height="18" rx="1" fill="rgba(255,255,255,0.22)"/>`,
   signalPoor: `<rect x="3" y="15" width="3.5" height="6" rx="1" fill="#ff665c"/><rect x="8.5" y="11" width="3.5" height="10" rx="1" fill="rgba(255,255,255,0.22)"/><rect x="14" y="7" width="3.5" height="14" rx="1" fill="rgba(255,255,255,0.22)"/><rect x="19.5" y="3" width="3.5" height="18" rx="1" fill="rgba(255,255,255,0.22)"/>`,
+  bolt: `<polygon points="13,2 4.5,13.5 11.5,13.5 10.5,22 19.5,10.5 12.5,10.5" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="currentColor" fill-opacity="0.22"/>`,
+  radar: `<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8" fill="none" opacity="0.55"/><circle cx="12" cy="12" r="5" stroke="currentColor" stroke-width="1.8" fill="none" opacity="0.8"/><path d="M12 12L18.4 5.6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/>`,
+  user: `<circle cx="12" cy="8" r="3.6" stroke="currentColor" stroke-width="2" fill="none"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>`,
 };
 
 export function svgIcon(name: IconName, size = 16, cls = ''): string {
