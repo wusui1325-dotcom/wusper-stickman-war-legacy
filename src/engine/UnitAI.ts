@@ -612,9 +612,9 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     fireProjectileFromUnit(ctx, unit, enemy.x, enemy.y, 'spear');
   }
 
-  // Griffon & Final Boss AI Earthquake!
+  // Official SW:L: Griffon, Final Boss, and Skinned Giants perform Earthquake Stomp!
   if (
-    (unit.type === 'griffon' || unit.type === 'final_boss') &&
+    (unit.type === 'griffon' || unit.type === 'final_boss' || (unit.type === 'giant' && unit.skin !== 'classic')) &&
     unit.earthquakeCooldown <= 0 &&
     enemy &&
     Math.abs(enemy.x - unit.x) <= 360 &&
@@ -727,7 +727,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       unit.state = 'attack';
       unit.attackAnimProgress = 0;
       unit.attackDealtHit = false;
-      unit.attackVariant = (unit.attackVariant + 1) % 3;
+      unit.attackVariant = unit.type === 'giant' || unit.type === 'giant_dead' ? (unit.attackVariant + 1) % 2 : (unit.attackVariant + 1) % 3;
       const cdMult = (unit.rageTimer > 0 ? 0.52 : 1.0) * (unit.slowTimer > 0 ? 1.45 : 1.0);
       unit.attackTimer = unit.attackCooldown * cdMult;
     }

@@ -29,6 +29,8 @@ export const ASSETS = {
     diffHard: '/assets/ui/diff_hard.png',
     diffInsane: '/assets/ui/diff_insane.png',
     coiBanner: '/assets/ui/coi_banner.png',
+    coiBracket: '/assets/ui/coi_bracket.png',
+    coiCross: '/assets/ui/coi_cross.png',
     upgradePoint: '/assets/ui/upgrade_point.png',
     endlessLoss: '/assets/ui/endless_loss.jpg',
   },
@@ -88,6 +90,14 @@ export const ASSETS = {
     magikillStaff: '/assets/units/eq_magikill_staff.png',
     giantClub: '/assets/units/eq_giant_club.png',
     salvagePick: '/assets/equip/salvage_pick.png',
+    classicSwordT0: '/assets/equip/classic_sword_t0.png',
+    classicSwordT1: '/assets/equip/classic_sword_t1.png',
+    classicSwordT2: '/assets/equip/classic_sword_t2.png',
+    classicSwHelmT1: '/assets/equip/classic_sw_helm_t1.png',
+    classicSwHelmT2: '/assets/equip/classic_sw_helm_t2.png',
+    classicQuiverT1: '/assets/equip/classic_quiver_t1.png',
+    classicQuiverT2: '/assets/equip/classic_quiver_t2.png',
+    classicQuiverT3: '/assets/equip/classic_quiver_t3.png',
   },
   // Official extracted transparent equipment pieces per skin!
   skinQuivers: {

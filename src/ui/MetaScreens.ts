@@ -211,7 +211,43 @@ const ARMORY_GROUPS: Array<{
   },
 ];
 
-// 1:1 OFFICIAL INTERACTIVE STONE-PEDESTAL ARMORY (exact SWL_Armory_Official.png!)
+function armoryTrackIconSVG(key: keyof ArmoryUpgrades): string {
+  switch (key) {
+    case 'statueCrown':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M4 23L7 10l6 6 3-8 3 8 6-6 3 13z" fill="#ffd836" stroke="#241304" stroke-width="2" stroke-linejoin="round"/><rect x="5" y="23" width="22" height="4" rx="1.5" fill="#e6a817" stroke="#241304" stroke-width="1.8"/></svg>`;
+    case 'castleArchidon':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M10 6C20 9 20 23 10 26" fill="none" stroke="#c88a3c" stroke-width="3" stroke-linecap="round"/><line x1="10" y1="6" x2="10" y2="26" stroke="#f0e6d2" stroke-width="1.5"/><line x1="6" y1="16" x2="26" y2="16" stroke="#fff" stroke-width="2.2"/><polygon points="27,16 21,12.5 21,19.5" fill="#ff5522"/></svg>`;
+    case 'statueHealth':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><circle cx="16" cy="9" r="4.5" fill="#d8c8a8" stroke="#241304" stroke-width="1.8"/><path d="M9 26l2-11h10l2 11z" fill="#b7a482" stroke="#241304" stroke-width="1.8"/><rect x="6" y="25" width="20" height="4" rx="1" fill="#8b7d65" stroke="#241304" stroke-width="1.6"/></svg>`;
+    case 'minerPickaxe':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><line x1="7" y1="26" x2="21" y2="12" stroke="#b97a3c" stroke-width="3.2" stroke-linecap="round"/><path d="M13 6c6-1 11 4 13 10l-4 1c-2-4-5-6-9-6z" fill="#cfd8e0" stroke="#1e242a" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+    case 'minerBag':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M11 8l2 4h6l2-4-3 1-2-2-2 2z" fill="#c99552" stroke="#261504" stroke-width="1.6"/><path d="M12 12c-5 2-7 8-5 13 1.5 3 16.5 3 18 0 2-5 0-11-5-13z" fill="#d6a35e" stroke="#261504" stroke-width="1.8"/><circle cx="16" cy="19.5" r="3.6" fill="#ffd92e" stroke="#6b4300" stroke-width="1.3"/></svg>`;
+    case 'swordwrathHelmet':
+    case 'archidonHelmet':
+    case 'speartonHelmet':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M13 4c5 0 10 3 11 7-4-1-8-1-12 0z" fill="#d9251b" stroke="#220906" stroke-width="1.5"/><path d="M7 22c0-7 4-12 9-12s9 5 9 12v4h-6v-5h-6v5H7z" fill="#d8c362" stroke="#261905" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+    case 'swordwrathSword':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M25 5l2 2-13 13-3-3z" fill="#e5edf5" stroke="#1d242c" stroke-width="1.8" stroke-linejoin="round"/><line x1="9" y1="16" x2="16" y2="23" stroke="#e0ad2b" stroke-width="3" stroke-linecap="round"/><line x1="7" y1="25" x2="12" y2="20" stroke="#7d4a1e" stroke-width="3.2" stroke-linecap="round"/></svg>`;
+    case 'archidonBow':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M10 5c12 4 12 18 0 22" fill="none" stroke="#c98532" stroke-width="3.2" stroke-linecap="round"/><line x1="10" y1="5" x2="10" y2="27" stroke="#f5ebd6" stroke-width="1.4"/><line x1="6" y1="16" x2="26" y2="16" stroke="#f0d9a8" stroke-width="2.2"/><polygon points="27,16 21,12.5 21,19.5" fill="#e3edf7"/></svg>`;
+    case 'speartonShield':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><circle cx="16" cy="16" r="11" fill="#e0b23c" stroke="#291704" stroke-width="2"/><circle cx="16" cy="16" r="7.5" fill="#b8231a" stroke="#ffe169" stroke-width="1.4"/><circle cx="16" cy="16" r="2.6" fill="#ffe478"/></svg>`;
+    case 'speartonSpear':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><line x1="6" y1="26" x2="22" y2="10" stroke="#a6692b" stroke-width="2.8" stroke-linecap="round"/><polygon points="27,5 19,8 24,13" fill="#e6eff7" stroke="#1d252e" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+    case 'magikillMinions':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M6 23l10-18 10 18z" fill="#3a2c7a" stroke="#150e33" stroke-width="1.8" stroke-linejoin="round"/><ellipse cx="16" cy="23.5" rx="12" ry="3.2" fill="#5240a8" stroke="#150e33" stroke-width="1.6"/><path d="M11 19h10" stroke="#ffd836" stroke-width="2.2"/></svg>`;
+    case 'magikillStaff':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><line x1="9" y1="27" x2="21" y2="11" stroke="#854f22" stroke-width="3" stroke-linecap="round"/><circle cx="22" cy="9" r="5" fill="#53d8ff" stroke="#142d4c" stroke-width="1.8"/><circle cx="20.5" cy="7.5" r="1.6" fill="#ffffff"/></svg>`;
+    case 'giantGrowth':
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M16 5l9 9h-5v13h-8V14H7z" fill="#c855ff" stroke="#240836" stroke-width="2" stroke-linejoin="round"/></svg>`;
+    case 'giantClub':
+    default:
+      return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M8 25l3-5 8-13c2-2 6 0 6 3l-9 12-4 5z" fill="#8f5b28" stroke="#241305" stroke-width="1.9" stroke-linejoin="round"/><circle cx="21" cy="10" r="1.4" fill="#d9e2ea"/><circle cx="17" cy="14" r="1.4" fill="#d9e2ea"/></svg>`;
+  }
+}
+
+// 1:1 OFFICIAL INTERACTIVE STONE-PEDESTAL ARMORY
 export function renderArmoryHTML(
   save: GlobalSaveData,
   target: 'campaign' | 'endless' | 'tournament',
@@ -263,6 +299,7 @@ export function renderArmoryHTML(
         title="${t(tr.label, lang)} (Lv ${lv}/3)${isSel && canUp ? (lang === 'zh-TW' ? ' — 再次點擊直接升級' : ' — Tap again to upgrade') : ''}"
       >
         ${canUp ? `<img src="${ASSETS.ui.upgradePoint}" class="arm-up-badge" alt="+" />` : ''}
+        <span class="arm-box-ico">${armoryTrackIconSVG(tr.key)}</span>
         <span class="arm-box-tag">${t(tr.shortTag, lang)}</span>
         <span class="arm-box-pips">${pips}</span>
       </button>
@@ -279,7 +316,7 @@ export function renderArmoryHTML(
       const unitType = grp.unit as OrderUnitType;
       const isLocked = !unlocked.includes(unitType);
       const primaryTier = Math.max(
-        1,
+        0,
         ...grp.tracks.map((tr) => holder.upgrades[tr.key])
       );
       const hasFlash = grp.tracks.some((tr) => tr.key === lastUpgradedKey);
@@ -342,11 +379,14 @@ export function renderArmoryHTML(
 
           <div class="swl-armory-detail-plank ${lastUpgradedKey === selTrack.key ? 'plank-flash' : ''}">
             <div class="arm-detail-top">
-              <div>
-                <div class="arm-detail-unit">${t(selGroup.title, lang)}</div>
-                <h3 class="arm-detail-title">${t(selTrack.label, lang)}</h3>
+              <div class="arm-detail-head-left">
+                <div class="arm-detail-ico-box">${armoryTrackIconSVG(selTrack.key)}</div>
+                <div>
+                  <div class="arm-detail-unit">${t(selGroup.title, lang)}</div>
+                  <h3 class="arm-detail-title">${t(selTrack.label, lang)}</h3>
+                </div>
               </div>
-              <div class="arm-detail-lv">Lv ${selLv} / 3</div>
+              <div class="arm-detail-lv">${selLv < 3 ? `Lv ${selLv} → ${selLv + 1}` : 'MAX (Lv 3)'}</div>
             </div>
             <p class="arm-detail-desc">${t(selTrack.desc, lang)}</p>
             <div class="arm-detail-foot">
@@ -726,17 +766,30 @@ export function renderEndlessHubHTML(
   }
 
   const maxBar = [0, 700, 1400, 2400][es.barricadeLevel] || 700;
+  const armyCounts = new Map<string, number>();
+  for (const entry of es.survivingArmy) {
+    armyCounts.set(entry.type, (armyCounts.get(entry.type) || 0) + 1);
+  }
+  const armyBadgesHtml = Array.from(armyCounts.entries())
+    .map(([uType, cnt]) => {
+      const uName = UNIT_STATS[uType as keyof typeof UNIT_STATS]?.name;
+      const label = uName ? t(uName, lang) : uType;
+      return `<span class="swl-surv-chip">${label} ×${cnt}</span>`;
+    })
+    .join('');
+
   return `
     <div class="meta-wrap">
       <div class="swl-wood-plank-panel" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-        <div>
+        <div style="flex:1; min-width:260px;">
           <div class="swl-night-wood-sign">Night ${es.night} · ${es.difficulty.toUpperCase()}</div>
           <div style="display:flex; gap:14px; margin-top:6px; flex-wrap:wrap; font-size:14px; color:#f5e4bc; font-weight:700;">
             <span>🪙 ${t(UI_TEXT.gold, lang)}: ${es.gold}</span>
             <span>🗿 HP: ${es.statueHp}</span>
             <span>🪵 ${t(UI_TEXT.barricade, lang)} Lv.${es.barricadeLevel}: ${es.barricadeHp}/${maxBar}</span>
-            <span>👥 ${es.survivingArmy.length} ${lang === 'zh-TW' ? '名存活部隊' : 'survivors'}</span>
+            <span>👥 ${es.survivingArmy.length} ${lang === 'zh-TW' ? '名過夜保留部隊' : 'retained soldiers'}</span>
           </div>
+          ${armyBadgesHtml ? `<div class="swl-surv-row">${armyBadgesHtml}</div>` : ''}
         </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button class="swl-btn-gold" id="btn-upgrade-barricade" ${es.upgradePoints > 0 ? '' : 'disabled'}>
@@ -949,69 +1002,225 @@ export function renderTournamentHTML(
       ? ASSETS.ui.crownHard
       : ASSETS.ui.crownNormal;
 
-  const renderShield = (pid: string | null, isWinner: boolean, isFinal = false) => {
-    if (!pid) {
-      return `
-        <div class="coi-slot">
-          <div class="coi-shield empty ${isFinal ? 'final-shield' : ''}"></div>
-          <div class="coi-nameplate">TBD</div>
-        </div>
-      `;
+  const renderOfficialSlot = (
+    pid: string | null,
+    xPct: number,
+    yPct: number,
+    opts: {
+      isEliminated?: boolean;
+      isWinner?: boolean;
+      isChampion?: boolean;
+      isActiveRound?: boolean;
+      side: 'left' | 'right' | 'center';
     }
+  ) => {
     const isPlayer = pid === 'player';
-    const c = isPlayer ? null : getContestantById(pid);
-    const name = isPlayer ? `★ ${t(curAvatar.name, lang)}` : `${c!.name} ${c!.stars}★`;
-    const pUrl = isPlayer ? ASSETS.avatars[curAvatar.id] : getPortraitUrl(c!.id) || getPortraitUrl(c!.name);
+    const c = pid && !isPlayer ? getContestantById(pid) : null;
+    const pUrl = isPlayer
+      ? ASSETS.avatars[curAvatar.id]
+      : c
+      ? getPortraitUrl(c.id) || getPortraitUrl(c.name)
+      : null;
+    const titleStr = isPlayer
+      ? `${t(curAvatar.name, lang)} (${lang === 'zh-TW' ? '玩家' : 'YOU'})`
+      : c
+      ? `${c.name} (${c.stars}★ · ${t(c.title, lang)})`
+      : 'TBD';
+    const shortName = isPlayer
+      ? `★ ${lang === 'zh-TW' ? '你' : 'YOU'}`
+      : c
+      ? c.name
+      : '';
+
     return `
-      <div class="coi-slot ${isWinner ? 'winner' : ''} ${isPlayer ? 'is-player' : ''}">
-        <div class="coi-shield ${isFinal ? 'final-shield' : ''}">
-          ${pUrl ? `<img src="${pUrl}" alt="${name}" class="coi-portrait-img" />` : `<span style="font-size:20px;">⚔️</span>`}
+      <div
+        class="coi-map-slot side-${opts.side} ${opts.isChampion ? 'is-champion' : ''} ${isPlayer ? 'is-player' : ''} ${opts.isEliminated ? 'is-eliminated' : ''} ${opts.isWinner ? 'is-winner' : ''} ${opts.isActiveRound && isPlayer ? 'is-player-active' : ''}"
+        style="left:${xPct}%; top:${yPct}%;"
+        title="${titleStr}"
+      >
+        <div class="coi-map-shield-face">
+          ${
+            pUrl
+              ? `<img src="${pUrl}" alt="${titleStr}" class="coi-map-portrait" />`
+              : `<span class="coi-map-tbd">?</span>`
+          }
+          ${
+            opts.isEliminated
+              ? `<img src="${ASSETS.ui.coiCross}" alt="Eliminated" class="coi-map-cross" />`
+              : ''
+          }
         </div>
-        <div class="coi-nameplate">${name}</div>
+        ${shortName ? `<div class="coi-map-label">${shortName}</div>` : ''}
       </div>
     `;
   };
 
-  const expectedSlots = [8, 4, 2, 1];
-  const colsHtml = [0, 1, 2, 3]
+  // Exact 31 golden shield coordinates detected from official SWL_empty_CoI_tournament_bracket.png (1280x1131)
+  const leftR1Y = [11.67, 22.46, 33.24, 44.03, 54.82, 65.61, 76.30, 87.09];
+  const rightR1Y = [11.67, 22.46, 33.16, 44.03, 54.82, 65.61, 76.39, 87.18];
+  const qfY = [20.25, 35.37, 63.40, 78.51];
+  const sfY = [40.23, 57.56];
+
+  const r0 = ts.rounds[0] || [];
+  const r1 = ts.rounds[1] || [];
+  const r2 = ts.rounds[2] || [];
+  const r3 = ts.rounds[3] || [];
+
+  const bracketNodes: string[] = [];
+
+  // Left Round 1 (matches 0..3 -> 8 shields)
+  for (let mIdx = 0; mIdx < 4; mIdx++) {
+    const m = r0[mIdx];
+    const p1 = m?.p1 ?? null;
+    const p2 = m?.p2 ?? null;
+    bracketNodes.push(
+      renderOfficialSlot(p1, 7.66, leftR1Y[mIdx * 2], {
+        isEliminated: Boolean(m?.winner && m.winner !== p1),
+        isWinner: Boolean(m?.winner && m.winner === p1),
+        isActiveRound: ts.round === 0,
+        side: 'left',
+      }),
+      renderOfficialSlot(p2, 7.66, leftR1Y[mIdx * 2 + 1], {
+        isEliminated: Boolean(m?.winner && m.winner !== p2),
+        isWinner: Boolean(m?.winner && m.winner === p2),
+        isActiveRound: ts.round === 0,
+        side: 'left',
+      })
+    );
+  }
+
+  // Right Round 1 (matches 4..7 -> 8 shields)
+  for (let mIdx = 0; mIdx < 4; mIdx++) {
+    const m = r0[mIdx + 4];
+    const p1 = m?.p1 ?? null;
+    const p2 = m?.p2 ?? null;
+    bracketNodes.push(
+      renderOfficialSlot(p1, 93.44, rightR1Y[mIdx * 2], {
+        isEliminated: Boolean(m?.winner && m.winner !== p1),
+        isWinner: Boolean(m?.winner && m.winner === p1),
+        isActiveRound: ts.round === 0,
+        side: 'right',
+      }),
+      renderOfficialSlot(p2, 93.44, rightR1Y[mIdx * 2 + 1], {
+        isEliminated: Boolean(m?.winner && m.winner !== p2),
+        isWinner: Boolean(m?.winner && m.winner === p2),
+        isActiveRound: ts.round === 0,
+        side: 'right',
+      })
+    );
+  }
+
+  // Left QF (matches 0..1 -> 4 shields)
+  for (let mIdx = 0; mIdx < 2; mIdx++) {
+    const m = r1[mIdx];
+    const p1 = m?.p1 ?? null;
+    const p2 = m?.p2 ?? null;
+    bracketNodes.push(
+      renderOfficialSlot(p1, 19.53, qfY[mIdx * 2], {
+        isEliminated: Boolean(m?.winner && m.winner !== p1),
+        isWinner: Boolean(m?.winner && m.winner === p1),
+        isActiveRound: ts.round === 1,
+        side: 'left',
+      }),
+      renderOfficialSlot(p2, 19.53, qfY[mIdx * 2 + 1], {
+        isEliminated: Boolean(m?.winner && m.winner !== p2),
+        isWinner: Boolean(m?.winner && m.winner === p2),
+        isActiveRound: ts.round === 1,
+        side: 'left',
+      })
+    );
+  }
+
+  // Right QF (matches 2..3 -> 4 shields)
+  for (let mIdx = 0; mIdx < 2; mIdx++) {
+    const m = r1[mIdx + 2];
+    const p1 = m?.p1 ?? null;
+    const p2 = m?.p2 ?? null;
+    bracketNodes.push(
+      renderOfficialSlot(p1, 81.48, qfY[mIdx * 2], {
+        isEliminated: Boolean(m?.winner && m.winner !== p1),
+        isWinner: Boolean(m?.winner && m.winner === p1),
+        isActiveRound: ts.round === 1,
+        side: 'right',
+      }),
+      renderOfficialSlot(p2, 81.48, qfY[mIdx * 2 + 1], {
+        isEliminated: Boolean(m?.winner && m.winner !== p2),
+        isWinner: Boolean(m?.winner && m.winner === p2),
+        isActiveRound: ts.round === 1,
+        side: 'right',
+      })
+    );
+  }
+
+  // Left SF (match 0 -> 2 shields) & Right SF (match 1 -> 2 shields)
+  const sfL = r2[0];
+  const sfR = r2[1];
+  bracketNodes.push(
+    renderOfficialSlot(sfL?.p1 ?? null, 32.42, sfY[0], {
+      isEliminated: Boolean(sfL?.winner && sfL.winner !== sfL.p1),
+      isWinner: Boolean(sfL?.winner && sfL.winner === sfL.p1),
+      isActiveRound: ts.round === 2,
+      side: 'left',
+    }),
+    renderOfficialSlot(sfL?.p2 ?? null, 32.42, sfY[1], {
+      isEliminated: Boolean(sfL?.winner && sfL.winner !== sfL.p2),
+      isWinner: Boolean(sfL?.winner && sfL.winner === sfL.p2),
+      isActiveRound: ts.round === 2,
+      side: 'left',
+    }),
+    renderOfficialSlot(sfR?.p1 ?? null, 68.59, sfY[0], {
+      isEliminated: Boolean(sfR?.winner && sfR.winner !== sfR.p1),
+      isWinner: Boolean(sfR?.winner && sfR.winner === sfR.p1),
+      isActiveRound: ts.round === 2,
+      side: 'right',
+    }),
+    renderOfficialSlot(sfR?.p2 ?? null, 68.59, sfY[1], {
+      isEliminated: Boolean(sfR?.winner && sfR.winner !== sfR.p2),
+      isWinner: Boolean(sfR?.winner && sfR.winner === sfR.p2),
+      isActiveRound: ts.round === 2,
+      side: 'right',
+    })
+  );
+
+  // Finals (Left Finalist, Right Finalist, Center Champion under Crown)
+  const fin = r3[0];
+  bracketNodes.push(
+    renderOfficialSlot(fin?.p1 ?? null, 41.02, 51.02, {
+      isEliminated: Boolean(fin?.winner && fin.winner !== fin.p1),
+      isWinner: Boolean(fin?.winner && fin.winner === fin.p1),
+      isActiveRound: ts.round === 3,
+      side: 'left',
+    }),
+    renderOfficialSlot(fin?.p2 ?? null, 60.08, 51.02, {
+      isEliminated: Boolean(fin?.winner && fin.winner !== fin.p2),
+      isWinner: Boolean(fin?.winner && fin.winner === fin.p2),
+      isActiveRound: ts.round === 3,
+      side: 'right',
+    }),
+    renderOfficialSlot(fin?.winner ?? null, 50.55, 38.55, {
+      isChampion: true,
+      isWinner: Boolean(fin?.winner),
+      side: 'center',
+    })
+  );
+
+  const roundStripHtml = [0, 1, 2, 3]
     .map((rIdx) => {
-      const matches = ts.rounds[rIdx] || [];
-      const slotCount = expectedSlots[rIdx];
       const rMode = ts.matchTypes[rIdx];
       const rModeName = rMode ? t(TOURNAMENT_MATCH_TYPES[rMode].name, lang) : '';
-      const cards = Array.from({ length: slotCount }, (_, mIdx) => {
-        const m = matches[mIdx];
-        if (!m) {
-          return `
-            <div class="coi-match-pair">
-              ${renderShield(null, false, rIdx === 3)}
-              ${renderShield(null, false, rIdx === 3)}
-            </div>
-          `;
-        }
-        const isPl = m.p1 === 'player' || m.p2 === 'player';
-        return `
-          <div class="coi-match-pair ${isPl ? 'player-match' : ''}">
-            ${renderShield(m.p1, m.winner === m.p1, rIdx === 3)}
-            ${renderShield(m.p2, m.winner === m.p2, rIdx === 3)}
-          </div>
-        `;
-      }).join('');
-
+      const isDone = rIdx < ts.round;
+      const isNow = rIdx === ts.round;
       return `
-        <div class="bracket-col ${rIdx === ts.round ? 'active-round' : ''}">
-          <div class="bracket-col-head">
-            ${rIdx === 3 ? `<img src="${diffCrown}" style="width:18px; height:18px; vertical-align:middle; margin-right:4px;" />` : ''}${roundNames[rIdx]}
-            <div class="bracket-col-mode">${rModeName}</div>
-          </div>
-          <div class="bracket-col-matches">${cards}</div>
+        <div class="coi-round-step ${isNow ? 'active' : ''} ${isDone ? 'done' : ''}">
+          <span class="coi-round-step-name">${rIdx === 3 ? `<img src="${diffCrown}" class="mini-gem-ico" /> ` : ''}${roundNames[rIdx]}</span>
+          <span class="coi-round-step-mode">${rModeName}</span>
         </div>
       `;
     })
     .join('');
 
   return `
-    <div class="meta-wrap">
+    <div class="meta-wrap" style="max-width:1120px;">
       ${
         opp
           ? `<div class="swl-wood-plank-panel coi-match-header">
@@ -1049,8 +1258,11 @@ export function renderTournamentHTML(
             </div>`
           : ''
       }
-      <div class="coi-slate-board">
-        <div class="bracket-grid">${colsHtml}</div>
+      <div class="coi-round-strip">${roundStripHtml}</div>
+      <div class="coi-official-bracket-wrap">
+        <div class="coi-official-bracket-stage" style="background-image:url('${ASSETS.ui.coiBracket}');">
+          ${bracketNodes.join('')}
+        </div>
       </div>
     </div>
   `;

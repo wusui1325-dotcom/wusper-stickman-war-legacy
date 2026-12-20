@@ -325,6 +325,13 @@ export interface CampaignSaveSlot {
   lastPlayed: number;
 }
 
+export interface SurvivingUnitEntry {
+  type: UnitType;
+  hpRatio: number;
+  skin?: SkinId;
+  isSummonedSpell?: boolean;
+}
+
 export interface EndlessDeadsSave {
   active: boolean;
   difficulty: Difficulty;
@@ -335,7 +342,7 @@ export interface EndlessDeadsSave {
   barricadeHp: number;
   upgradePoints: number;
   upgrades: ArmoryUpgrades;
-  survivingArmy: Array<{ type: OrderUnitType; hpRatio: number }>;
+  survivingArmy: SurvivingUnitEntry[];
 }
 
 export interface TournamentBracketMatch {
@@ -448,6 +455,7 @@ export interface BattleUnit {
   leapCooldown: number;
   headbuttCooldown: number;
   earthquakeCooldown: number;
+  earthquakeAnimTimer?: number;
   summonCooldown: number;
   pounceCooldown: number;
   isBlocking: boolean;
@@ -618,7 +626,7 @@ export interface BattleConfig {
   playerStatueModel: StatueModelId;
   playerStatueTexture: StatueTextureId;
   useClubmen?: boolean;
-  initialPlayerArmy?: Array<{ type: OrderUnitType; hpRatio: number }>;
+  initialPlayerArmy?: SurvivingUnitEntry[];
   initialPlayerGold?: number;
   initialPlayerStatueHp?: number;
   barricadeLevel?: number;
@@ -637,7 +645,7 @@ export interface BattleResult {
   gemsEarned: number;
   upgradePointsEarned: number;
   unlockedUnit?: OrderUnitType;
-  survivingArmy?: Array<{ type: OrderUnitType; hpRatio: number }>;
+  survivingArmy?: SurvivingUnitEntry[];
   remainingGold?: number;
   remainingStatueHp?: number;
   remainingBarricadeHp?: number;

@@ -119,9 +119,7 @@ export function drawStickmanUnit(
   // 2) All 5 Official Transparent Skinned Giants (Leaf, Ice, Savage, Undead, Voltaic)!
   const officialFullUrl =
     u.state !== 'crawling'
-      ? u.type === 'giant' && ASSETS.skinnedGiants[u.skin]
-        ? ASSETS.skinnedGiants[u.skin]!
-        : ASSETS.unitSprites[u.type] || null
+      ? ASSETS.unitSprites[u.type] || null
       : null;
 
   if (officialFullUrl) {
@@ -206,23 +204,51 @@ export function drawStickmanUnit(
   // ---- AUTHENTIC STICK WAR: LEGACY PROPORTIONS & KINEMATICS ----
   const isGiant = u.type === 'giant' || u.type === 'giant_dead' || u.type === 'giant_spearton_dead' || u.type === 'stone_giant';
   const walking = u.state === 'move' || u.state === 'return_gold';
-  const walkPhase = u.animTime * (u.moveSpeed * 0.088);
+  const walkPhase = u.animTime * (u.moveSpeed * (isGiant ? 0.072 : 0.088));
   const walkCycle = walking ? Math.sin(walkPhase) : 0;
   const breathe = Math.sin(u.animTime * 3.2 + u.id) * 1.1;
 
   const isLeaping = u.state === 'leap';
   const leapP = isLeaping ? u.attackAnimProgress : 0;
+  const isGiantStomp = isGiant && (u.earthquakeAnimTimer || 0) > 0;
+  const giantStompP = isGiantStomp ? 1 - (u.earthquakeAnimTimer || 0) / 0.72 : 0;
+  const giantAtkLean =
+    isGiant && u.state === 'attack'
+      ? u.attackAnimProgress < 0.38
+        ? -7 * (u.attackAnimProgress / 0.38)
+        : u.attackAnimProgress < 0.68
+        ? -7 + 16 * ((u.attackAnimProgress - 0.38) / 0.30)
+        : 9 * (1 - (u.attackAnimProgress - 0.68) / 0.32)
+      : isGiantStomp
+      ? giantStompP < 0.42
+        ? -6 * (giantStompP / 0.42)
+        : giantStompP < 0.64
+        ? -6 + 11 * ((giantStompP - 0.42) / 0.22)
+        : 5 * (1 - (giantStompP - 0.64) / 0.36)
+      : 0;
+
   const hunch =
     u.type === 'magikill' || u.type === 'deadkai'
       ? 9
       : isGiant
-      ? 11
+      ? 13 + giantAtkLean
       : u.type === 'pouncer_dead'
       ? 10
       : isLeaping
       ? leapP < 0.58 ? 8 : 13
       : 3;
-  const crouch = u.type === 'pouncer_dead' ? 7 : u.isBlocking ? 3 : isLeaping && leapP > 0.78 ? 5 : 0;
+  const crouch =
+    u.type === 'pouncer_dead'
+      ? 7
+      : u.isBlocking
+      ? 3
+      : isLeaping && leapP > 0.78
+      ? 5
+      : isGiant && u.state === 'attack' && u.attackAnimProgress >= 0.45 && u.attackAnimProgress <= 0.75
+      ? 4.5
+      : isGiantStomp && giantStompP >= 0.48 && giantStompP <= 0.72
+      ? 5.5
+      : 0;
 
   const hipX = -1;
   const hipY = -24 + crouch + (walking ? Math.abs(walkCycle) * 2.2 : 0);
@@ -261,9 +287,18 @@ export function drawStickmanUnit(
     drawMinerGroundSack(ctx, u, shoulderX, hipY, walkCycle, bodyColor, gearColor, accentColor);
   }
 
-  // ---- GIANT DRAGGED LIMP CORPSE BEHIND ANKLES (iconic SW:L Giant signature; Enemy Giants drag black corpse!) ----
+  // ---- GIANT DRAGGED CORPSE & OVER-THE-SHOULDER CORPSE SLAM (iconic SW:L Giant signature!) ----
   if (isGiant && u.type !== 'stone_giant') {
-    drawGiantDraggedCorpse(ctx, hipX, hipY, walkCycle, u.type === 'giant' && u.team === 'enemy' ? '#121212' : bodyColor);
+    drawGiantDraggedCorpse(
+      ctx,
+      u,
+      hipX,
+      hipY,
+      shoulderX,
+      shoulderY,
+      walkCycle,
+      u.type === 'giant' && u.team === 'enemy' ? '#121212' : bodyColor
+    );
   }
 
   // ---- BACK & FRONT CHUNKY ROUNDED LEGS + ICONIC FLAT CAPSULE BOOTS/FEET! ----
@@ -276,11 +311,42 @@ export function drawStickmanUnit(
   if (isLeaping && u.jumpZ > 4) {
     drawLegWithFoot(ctx, hipX, hipY, hipX - 8, hipY + 9, hipX - 15, hipY + 18, footLen);
     drawLegWithFoot(ctx, hipX, hipY, hipX + 11, hipY + 3, hipX + 6, hipY + 13, footLen);
+  } else if (isGiantStomp) {
+    // Authentic SW:L Giant Earthquake Stomp: lift massive front leg high, then STOMP straight down!
+    const stompLift =
+      giantStompP < 0.42
+        ? Math.sin((giantStompP / 0.42) * Math.PI * 0.5) * 20
+        : giantStompP < 0.58
+        ? 20 * (1 - (giantStompP - 0.42) / 0.16)
+        : 0;
+    const stompFwd = giantStompP < 0.42 ? 12 : 14;
+    drawLegWithFoot(ctx, hipX, hipY, hipX - 6, hipY + 12, hipX - 9, -3, footLen);
+    drawLegWithFoot(
+      ctx,
+      hipX,
+      hipY,
+      hipX + stompFwd * 0.85,
+      hipY + 8 - stompLift * 0.65,
+      hipX + stompFwd,
+      -3 - stompLift,
+      footLen
+    );
+    if (giantStompP >= 0.52 && giantStompP <= 0.85) {
+      const ringT = (giantStompP - 0.52) / 0.33;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 195, 70, ${Math.max(0, 0.85 - ringT * 0.85)})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.ellipse(hipX + stompFwd + 4, -2, 12 + ringT * 36, 4 + ringT * 8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   } else {
     const backFootX = hipX - (walking ? legSwing : 5.5);
     const frontFootX = hipX + (walking ? legSwing : 6.5);
-    const backLift = walking ? Math.max(0, -walkCycle) * 4 : 0;
-    const frontLift = walking ? Math.max(0, walkCycle) * 4 : 0;
+    const liftAmp = isGiant ? 6.2 : 4;
+    const backLift = walking ? Math.max(0, -walkCycle) * liftAmp : 0;
+    const frontLift = walking ? Math.max(0, walkCycle) * liftAmp : 0;
 
     drawLegWithFoot(ctx, hipX, hipY, (hipX + backFootX) * 0.5 + 2.5, hipY + 12, backFootX, -3 - backLift, footLen);
     drawLegWithFoot(ctx, hipX, hipY, (hipX + frontFootX) * 0.5 + 4, hipY + 11, frontFootX, -3 - frontLift, footLen);
@@ -780,39 +846,110 @@ function drawMinerGroundSack(
 
 function drawGiantDraggedCorpse(
   ctx: CanvasRenderingContext2D,
+  u: BattleUnit,
   hipX: number,
   hipY: number,
+  shoulderX: number,
+  shoulderY: number,
   walkCycle: number,
   bodyColor: string
 ): void {
-  const dragBob = Math.abs(walkCycle) * 2;
   ctx.save();
   ctx.strokeStyle = bodyColor;
   ctx.fillStyle = bodyColor;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // Giant's long back arm dragging corpse down to ground behind ankles!
-  ctx.lineWidth = 8.5;
+
+  const isCorpseSlam = u.state === 'attack' && u.attackVariant === 1;
+  if (isCorpseSlam) {
+    // Authentic SW:L Giant Attack #2: Whip dragged corpse HIGH over shoulder and SLAM down onto enemies!
+    const p = u.attackAnimProgress;
+    // Angle of back arm from shoulder: starts at +2.35 rad (down-back), whips to -1.95 rad (high overhead), slams to +0.62 rad (front ground), returns to +2.35 rad!
+    let armAngle: number;
+    if (p < 0.40) {
+      const t = p / 0.40;
+      const ease = t * t * (3 - 2 * t);
+      armAngle = 2.35 - 4.30 * ease;
+    } else if (p < 0.68) {
+      const t = (p - 0.40) / 0.28;
+      const ease = t * t;
+      armAngle = -1.95 + 2.57 * ease;
+    } else {
+      const t = (p - 0.68) / 0.32;
+      armAngle = 0.62 + 1.73 * t;
+    }
+
+    ctx.save();
+    ctx.translate(shoulderX - 3, shoulderY + 3);
+    ctx.rotate(armAngle);
+    // Giant's massive swinging arm
+    ctx.lineWidth = 9.0;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(25, 0);
+    ctx.stroke();
+    // Corpse held by ankle at (25, 0), flailing outward along the arc
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(25, 0);
+    ctx.lineTo(48, 3);
+    // Corpse bent leg
+    ctx.moveTo(31, 1);
+    ctx.lineTo(36, -11);
+    ctx.lineTo(43, -4);
+    // Corpse flailing arms
+    ctx.moveTo(46, 3);
+    ctx.lineTo(59, -4);
+    ctx.moveTo(46, 3);
+    ctx.lineTo(58, 9);
+    ctx.stroke();
+    // Corpse head
+    ctx.beginPath();
+    ctx.arc(51, 3, 6.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Motion swoosh during the downward slam
+    if (p >= 0.42 && p <= 0.72) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 240, 200, 0.45)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(shoulderX + 6, shoulderY + 6, 48, -1.6, 0.55);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Idle / Walk / Club-Smash: exact Giant_SWS-SWL.png pose — long back arm dragging limp corpse behind heels!
+  const dragBob = Math.abs(walkCycle) * 2.2;
+  ctx.lineWidth = 8.8;
   ctx.beginPath();
-  ctx.moveTo(hipX - 2, hipY - 12);
-  ctx.lineTo(hipX - 24, -4 - dragBob);
-  // Dragged stickman body lying behind Giant
-  ctx.lineTo(hipX - 42, -3);
+  ctx.moveTo(shoulderX - 4, shoulderY + 6);
+  ctx.lineTo(hipX - 18, -12 - dragBob);
+  ctx.lineTo(hipX - 27, -4 - dragBob * 0.5);
   ctx.stroke();
-  // Corpse bent knee & trailing arms
-  ctx.lineWidth = 6.2;
+
+  // Dragged stickman corpse lying behind Giant's ankles with iconic bent knee sticking up
+  ctx.lineWidth = 6.6;
   ctx.beginPath();
-  ctx.moveTo(hipX - 14, -15);
-  ctx.lineTo(hipX - 7, -18);
-  ctx.lineTo(hipX - 9, -4);
-  ctx.moveTo(hipX - 38, -5);
-  ctx.lineTo(hipX - 52, -7);
-  ctx.moveTo(hipX - 38, -3);
-  ctx.lineTo(hipX - 54, -2);
+  ctx.moveTo(hipX - 24, -4 - dragBob * 0.5);
+  ctx.lineTo(hipX - 46, -3);
+  // Iconic bent knee sticking up
+  ctx.moveTo(hipX - 20, -14);
+  ctx.lineTo(hipX - 12, -20);
+  ctx.lineTo(hipX - 14, -5);
+  // Limp trailing arms
+  ctx.moveTo(hipX - 42, -4);
+  ctx.lineTo(hipX - 58, -7);
+  ctx.moveTo(hipX - 42, -3);
+  ctx.lineTo(hipX - 60, -1);
   ctx.stroke();
   // Corpse head resting near ground
   ctx.beginPath();
-  ctx.arc(hipX - 36, -6, 6.2, 0, Math.PI * 2);
+  ctx.arc(hipX - 40, -6.5, 6.4, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -830,34 +967,48 @@ function drawArchidonQuiver(
   ctx.translate(shoulderX - 8, shoulderY + 6);
   ctx.rotate(-0.42);
 
-  // ALL 10 SKINS HAVE VERIFIED OFFICIAL EXTRACTED QUIVER PNGs!
-  const quiverUrl = isGoldUnit ? ASSETS.skinQuivers.classic : ASSETS.skinQuivers[u.skin];
+  // Official Stick War: Legacy Quiver sprites: Classic Tier 1/2/3 & Golden + all 9 Skins!
+  const quiverUrl = isGoldUnit
+    ? ASSETS.equip.classicQuiverT3
+    : u.skin === 'classic'
+    ? u.weaponTier >= 3
+      ? ASSETS.equip.classicQuiverT3
+      : u.weaponTier === 2
+      ? ASSETS.equip.classicQuiverT2
+      : u.weaponTier === 1
+      ? ASSETS.equip.classicQuiverT1
+      : ASSETS.skinQuivers.classic
+    : ASSETS.skinQuivers[u.skin];
   const qImg = quiverUrl ? getLoadedImage(quiverUrl) : null;
 
-  // Arrow fletchings sticking out behind the quiver top (salvage_quiver already has fletchings baked in!)
-  if (u.skin !== 'salvage' || !qImg) {
+  // Arrow fletchings sticking out behind the quiver top (salvage & official classic tier quivers already show crisp fletchings!)
+  const hasBakedArrows =
+    u.skin === 'salvage' ||
+    isGoldUnit ||
+    (u.skin === 'classic' && u.weaponTier >= 1);
+  if (!hasBakedArrows || !qImg) {
     ctx.strokeStyle = '#141414';
     ctx.lineWidth = 2.0;
     for (let a = -3.5; a <= 3.5; a += 3.5) {
       ctx.beginPath();
       ctx.moveTo(a, -11);
-      ctx.lineTo(a, -20);
+      ctx.lineTo(a, -21);
       ctx.stroke();
       ctx.fillStyle = isGoldUnit ? '#2b2408' : '#1a1a1a';
       ctx.beginPath();
-      ctx.moveTo(a - 2.4, -17);
-      ctx.lineTo(a, -21);
-      ctx.lineTo(a + 2.4, -17);
+      ctx.moveTo(a - 2.4, -18);
+      ctx.lineTo(a, -22);
+      ctx.lineTo(a + 2.4, -18);
       ctx.closePath();
       ctx.fill();
     }
   }
 
-  if (qImg && (u.skin !== 'classic' || isGoldUnit || u.armorTier >= 1)) {
+  if (qImg && (u.skin !== 'classic' || isGoldUnit || u.weaponTier >= 1)) {
     const aspect = qImg.naturalWidth / qImg.naturalHeight;
-    const qH = u.skin === 'salvage' ? 33 : 29;
-    const qW = Math.min(20, Math.max(10, qH * aspect));
-    const offsetY = u.skin === 'salvage' ? -qH * 0.54 : -qH * 0.46;
+    const qH = u.skin === 'salvage' ? 33 : isGoldUnit || (u.skin === 'classic' && u.weaponTier >= 1) ? 35 : 29;
+    const qW = Math.min(22, Math.max(11, qH * aspect));
+    const offsetY = hasBakedArrows ? -qH * 0.58 : -qH * 0.46;
     ctx.drawImage(qImg, -qW * 0.5, offsetY, qW, qH);
     ctx.restore();
     return;
@@ -1433,28 +1584,39 @@ function drawHeadgear(
     }
 
     if (u.skin === 'classic' && u.armorTier >= 1) {
-      const hCol = u.armorTier >= 3 ? '#dbb425' : u.armorTier === 2 ? '#b38b40' : '#8a9199';
+      if (u.armorTier === 1 || u.armorTier === 2) {
+        const helmUrl = u.armorTier === 2 ? ASSETS.equip.classicSwHelmT2 : ASSETS.equip.classicSwHelmT1;
+        const hImg = getLoadedImage(helmUrl);
+        if (hImg) {
+          const aspect = hImg.naturalWidth / hImg.naturalHeight;
+          const drawH = u.armorTier === 2 ? 17.5 : 16;
+          const drawW = drawH * aspect;
+          ctx.drawImage(hImg, hx - drawW * 0.54, hy - drawH * 0.78, drawW, drawH);
+          return;
+        }
+      }
+      // Lv3 Royal Gilded Jeweled Swordwrath Helmet (or fallback)
+      const hCol = u.armorTier >= 3 ? '#e6be2e' : u.armorTier === 2 ? '#b8341c' : '#8a9199';
       ctx.fillStyle = hCol;
       ctx.strokeStyle = '#332506';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(hx, hy - 1.5, hr + 2.2, Math.PI * 0.92, Math.PI * 2.08);
-      ctx.lineTo(hx + hr + 3, hy - 1);
-      ctx.quadraticCurveTo(hx, hy + 2, hx - hr - 2, hy - 1);
+      ctx.arc(hx, hy - 1.8, hr + 2.5, Math.PI * 0.90, Math.PI * 2.10);
+      ctx.lineTo(hx + hr + 3.2, hy - 1);
+      ctx.quadraticCurveTo(hx, hy + 2.2, hx - hr - 2.4, hy - 1);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Iconic colorful royal jewels on Lv3 Swordwrath helmet!
       if (u.armorTier >= 3) {
         const gems = [
-          { dx: -4, dy: -4, c: '#26c4ff' },
-          { dx: 1, dy: -5.5, c: '#eb2f2f' },
-          { dx: 6, dy: -4, c: '#a238ff' },
+          { dx: -4.2, dy: -4.2, c: '#26c4ff' },
+          { dx: 1, dy: -5.8, c: '#eb2f2f' },
+          { dx: 6.2, dy: -4.2, c: '#a238ff' },
         ];
         for (const g of gems) {
           ctx.fillStyle = g.c;
           ctx.beginPath();
-          ctx.arc(hx + g.dx, hy + g.dy, 1.9, 0, Math.PI * 2);
+          ctx.arc(hx + g.dx, hy + g.dy, 2.0, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -1911,95 +2073,138 @@ function drawWeaponsAndArms(
         : '#101010';
 
     if (!isDrawing) {
-      drawLimb(ctx, sx, sy + 2, sx + 4, sy + 11, sx + 8, sy + 16);
+      // Exact Archidon_sws.png / Archidontier2.png low diagonal crescent bow carry + horizontal arrow!
+      drawLimb(ctx, sx, sy + 2, sx + 4, sy + 11, sx + 7, sy + 17);
       ctx.save();
-      ctx.translate(sx + 5, sy + 13);
-      ctx.rotate(0.76);
+      ctx.translate(sx + 6, sy + 14);
+      ctx.rotate(0.92);
+      // Tapered crescent bow limb
       ctx.strokeStyle = bowStroke;
-      ctx.lineWidth = 3.8;
+      ctx.lineWidth = 4.0;
       ctx.beginPath();
-      ctx.arc(-8, 0, 22, -Math.PI * 0.43, Math.PI * 0.43);
+      ctx.moveTo(-1, -23);
+      ctx.quadraticCurveTo(13, 0, -1, 23);
       ctx.stroke();
-      if (u.skin !== 'classic') {
-        ctx.strokeStyle = accentColor;
-        ctx.lineWidth = 1.4;
+      if (isGoldUnit || u.skin !== 'classic' || u.weaponTier >= 2) {
+        ctx.strokeStyle = isGoldUnit ? '#ffd933' : u.skin === 'classic' ? '#d4a62a' : accentColor;
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(-8, 0, 22, -Math.PI * 0.25, Math.PI * 0.25);
+        ctx.moveTo(4, -14);
+        ctx.quadraticCurveTo(12, 0, 4, 14);
         ctx.stroke();
       }
-      ctx.strokeStyle = '#181818';
-      ctx.lineWidth = 1.6;
+      // Crisp taut bowstring
+      ctx.strokeStyle = '#141414';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(-3, -21);
-      ctx.lineTo(-3, 21);
+      ctx.moveTo(-1, -23);
+      ctx.lineTo(-1, 23);
       ctx.stroke();
       ctx.restore();
 
+      // Horizontal ready arrow with V-fletching and bold triangular head (exact Archidontier2.png!)
       ctx.strokeStyle = arrowCol;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.3;
       ctx.beginPath();
-      ctx.moveTo(sx - 6, sy + 17);
-      ctx.lineTo(sx + 25, sy + 17);
+      ctx.moveTo(sx - 9, sy + 17);
+      ctx.lineTo(sx + 26, sy + 17);
       ctx.stroke();
+      // Arrowhead
       ctx.fillStyle = arrowCol;
       ctx.beginPath();
-      ctx.moveTo(sx + 23, sy + 14.5);
-      ctx.lineTo(sx + 30, sy + 17);
-      ctx.lineTo(sx + 23, sy + 19.5);
+      ctx.moveTo(sx + 23, sy + 14);
+      ctx.lineTo(sx + 32, sy + 17);
+      ctx.lineTo(sx + 23, sy + 20);
+      ctx.closePath();
+      ctx.fill();
+      // V-fletching
+      ctx.beginPath();
+      ctx.moveTo(sx - 12, sy + 14);
+      ctx.lineTo(sx - 6, sy + 17);
+      ctx.lineTo(sx - 12, sy + 20);
+      ctx.lineTo(sx - 10, sy + 17);
       ctx.closePath();
       ctx.fill();
       return;
     }
 
+    // Active Aiming & Shooting with flexing recurve bow limbs & crisp release!
     const aimRot = -(u.isUserControlled ? (u.aimAngle ?? 0.14) : 0.12);
+    const flex = drawBack * 0.28; // Bow tips flex backward realistically as string draws!
     ctx.save();
     ctx.translate(sx, sy + 2);
     ctx.rotate(aimRot);
 
-    drawLimb(ctx, 0, 0, 9, 2, 17, -1);
-    drawLimb(ctx, 0, 0, 3 - drawBack, 3, 9 - drawBack, -1);
+    // Front bow arm extended straight + back drawing arm pulling string to cheek
+    drawLimb(ctx, 0, 0, 9, 1.5, 18, -1);
+    drawLimb(ctx, 0, 0, 2 - drawBack * 0.55, 4, 8 - drawBack, -1);
 
+    // Flexing crescent bow limbs
+    const tipX = 11 - flex;
+    const tipY = 21 - flex * 0.35;
     ctx.strokeStyle = bowStroke;
-    ctx.lineWidth = 3.6;
+    ctx.lineWidth = 3.8;
     ctx.beginPath();
-    ctx.arc(6, -1, 21, -Math.PI * 0.42, Math.PI * 0.42);
+    ctx.moveTo(tipX, -tipY);
+    ctx.quadraticCurveTo(25 - flex * 0.35, -1, tipX, tipY);
     ctx.stroke();
 
     if (isGoldUnit || u.weaponTier >= 2 || u.skin !== 'classic') {
-      ctx.strokeStyle = isGoldUnit ? '#ffd933' : accentColor;
+      ctx.strokeStyle = isGoldUnit ? '#ffd933' : u.skin === 'classic' ? '#e5b92e' : accentColor;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(6, -1, 21, -Math.PI * 0.25, Math.PI * 0.25);
+      ctx.moveTo(tipX + 4, -tipY * 0.62);
+      ctx.quadraticCurveTo(23 - flex * 0.35, -1, tipX + 4, tipY * 0.62);
       ctx.stroke();
     }
 
+    // Bowstring pulled into crisp V
     ctx.strokeStyle = '#1c1c1c';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(11, -21);
-    ctx.lineTo(9 - drawBack, -1);
-    ctx.lineTo(11, 19);
+    ctx.moveTo(tipX, -tipY);
+    ctx.lineTo(8 - drawBack, -1);
+    ctx.lineTo(tipX, tipY);
     ctx.stroke();
 
-    const isFireArrow = u.weaponTier >= 3 || isGoldUnit || u.skin === 'lava' || u.skin === 'pyroblaze';
-    ctx.strokeStyle = arrowCol;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(6 - drawBack, -1);
-    ctx.lineTo(32 - drawBack * 0.35, -1);
-    ctx.stroke();
-    ctx.fillStyle = arrowCol;
-    ctx.beginPath();
-    ctx.moveTo(30 - drawBack * 0.35, -4.5);
-    ctx.lineTo(38 - drawBack * 0.35, -1);
-    ctx.lineTo(30 - drawBack * 0.35, 2.5);
-    ctx.closePath();
-    ctx.fill();
-    if (isFireArrow && drawBack > 3) {
-      ctx.fillStyle = '#ffe53b';
+    // Drawn arrow (hides briefly right after release when AI attackAnimProgress > 0.62)
+    const arrowLoaded = u.isUserControlled || u.attackAnimProgress < 0.62;
+    if (arrowLoaded) {
+      const isFireArrow = u.weaponTier >= 3 || isGoldUnit || u.skin === 'lava' || u.skin === 'pyroblaze';
+      const ax0 = 7 - drawBack;
+      const ax1 = 34 - drawBack * 0.55;
+      ctx.strokeStyle = arrowCol;
+      ctx.lineWidth = 2.3;
       ctx.beginPath();
-      ctx.arc(34 - drawBack * 0.35, -1, 3.6, 0, Math.PI * 2);
+      ctx.moveTo(ax0, -1);
+      ctx.lineTo(ax1, -1);
+      ctx.stroke();
+      // Bold arrowhead
+      ctx.fillStyle = arrowCol;
+      ctx.beginPath();
+      ctx.moveTo(ax1 - 2, -4.5);
+      ctx.lineTo(ax1 + 7, -1);
+      ctx.lineTo(ax1 - 2, 2.5);
+      ctx.closePath();
       ctx.fill();
+      // V-fletching
+      ctx.beginPath();
+      ctx.moveTo(ax0 - 3, -3.6);
+      ctx.lineTo(ax0 + 2, -1);
+      ctx.lineTo(ax0 - 3, 1.6);
+      ctx.lineTo(ax0 - 1, -1);
+      ctx.closePath();
+      ctx.fill();
+      if (isFireArrow && drawBack > 2.5) {
+        ctx.fillStyle = '#ff6b14';
+        ctx.beginPath();
+        ctx.arc(ax1 + 2, -1, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff04d';
+        ctx.beginPath();
+        ctx.arc(ax1 + 2, -1, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
     return;
@@ -2367,12 +2572,53 @@ function drawWeaponsAndArms(
     return;
   }
 
-  // 5. GIANT / GIANT DEAD: Official Classic Skull Club + 1:1 Skin War-Clubs (for lava, salvage, vamp, pyroblaze!)
+  // 5. GIANT / GIANT DEAD: Authentic SW:L Over-the-Shoulder Club Rest + Massive 180° Overhead Club Smash!
   if (u.type === 'giant' || u.type === 'giant_dead') {
+    const isClubSmash = u.state === 'attack' && u.attackVariant === 0;
+    const isCorpseSlam = u.state === 'attack' && u.attackVariant === 1;
+    const isStomping = (u.earthquakeAnimTimer || 0) > 0;
+    const walkBob = u.state === 'move' ? Math.sin(u.animTime * u.moveSpeed * 0.072) * 0.10 : Math.sin(u.animTime * 2.4 + u.id) * 0.03;
+
+    // Club arm rotation:
+    // Idle/Walk: -0.78 rad (bent forward-up so heavy club rests BACK over shoulder like Giant_SWS-SWL.png!)
+    // Club Smash: winds WAY back (-2.05 rad) then violent 180° overhead smash (+1.38 rad) into the ground!
+    // Corpse Slam: tucked up (-0.95 rad) out of the way while back arm slams corpse!
+    // Earthquake Stomp: raised slightly for balance!
+    let clubArmRot = -0.78 + walkBob;
+    if (isClubSmash) {
+      const p = u.attackAnimProgress;
+      if (p < 0.38) {
+        const t = p / 0.38;
+        clubArmRot = -0.78 - 1.28 * (t * t * (3 - 2 * t));
+      } else if (p < 0.66) {
+        const t = (p - 0.38) / 0.28;
+        clubArmRot = -2.06 + 3.44 * (t * t);
+      } else {
+        const t = (p - 0.66) / 0.34;
+        clubArmRot = 1.38 - 2.16 * t;
+      }
+    } else if (isCorpseSlam) {
+      clubArmRot = -0.95;
+    } else if (isStomping) {
+      const sp = 1 - (u.earthquakeAnimTimer || 0) / 0.72;
+      clubArmRot = -0.78 - (sp < 0.45 ? 0.55 * (sp / 0.45) : 0.55 * (1 - (sp - 0.45) / 0.55));
+    }
+
     ctx.save();
-    ctx.translate(sx + 4, sy + 2);
-    ctx.rotate(swingAngle - 0.12);
-    drawLimb(ctx, 0, 0, 10, 7, 17, -1);
+    ctx.translate(sx + 3, sy + 2);
+    ctx.rotate(clubArmRot);
+    drawLimb(ctx, 0, 0, 10, 8, 17, 1);
+
+    // Motion blur arc during violent overhead Club Smash
+    if (isClubSmash && u.attackAnimProgress >= 0.40 && u.attackAnimProgress <= 0.68) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 232, 175, 0.52)';
+      ctx.lineWidth = 6.5;
+      ctx.beginPath();
+      ctx.arc(8, 0, 38, -2.1, -0.35);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (u.skin === 'classic' && u.type === 'giant') {
       const clubImg = getLoadedImage(ASSETS.equip.giantClub);
@@ -2492,8 +2738,17 @@ function drawWeaponsAndArms(
 
   // 7. SWORDWRATH / CLUBMAN / NATIVE SPEARMAN / MINION!
   const isSwordwrath = u.type === 'swordwrath' || u.type === 'elite_swordwrath';
-  const skinSwordUrl = isSwordwrath ? ASSETS.skinSwords[u.skin] : undefined;
+  const classicSwordUrl =
+    isSwordwrath && u.skin === 'classic'
+      ? u.weaponTier >= 2
+        ? ASSETS.equip.classicSwordT2
+        : u.weaponTier === 1
+        ? ASSETS.equip.classicSwordT1
+        : ASSETS.equip.classicSwordT0
+      : undefined;
+  const skinSwordUrl = isSwordwrath ? ASSETS.skinSwords[u.skin] || classicSwordUrl : undefined;
   const skinSwordImg = skinSwordUrl ? getLoadedImage(skinSwordUrl) : null;
+  const isClassicT0Vertical = skinSwordUrl === ASSETS.equip.classicSwordT0;
 
   ctx.save();
   ctx.translate(sx + 1, sy + 2);
@@ -2504,10 +2759,14 @@ function drawWeaponsAndArms(
     if (skinSwordImg) {
       ctx.save();
       ctx.translate(14, 3);
-      ctx.rotate(-Math.PI * 0.25);
+      ctx.rotate(isClassicT0Vertical ? 0 : -Math.PI * 0.25);
       const sh = 35 + u.weaponTier * 2;
       const sw = sh * (skinSwordImg.naturalWidth / skinSwordImg.naturalHeight);
-      ctx.drawImage(skinSwordImg, -sw * 0.22, -sh * 0.78, sw, sh);
+      if (isClassicT0Vertical) {
+        ctx.drawImage(skinSwordImg, -sw * 0.5, -sh * 0.80, sw, sh);
+      } else {
+        ctx.drawImage(skinSwordImg, -sw * 0.22, -sh * 0.78, sw, sh);
+      }
       ctx.restore();
     } else {
       const guardCol =
@@ -2621,10 +2880,28 @@ function drawWeaponsAndArms(
       const bladeLen = 23 + u.weaponTier * 2.8;
 
       if (skinSwordImg) {
-        // OFFICIAL EXTRACTED SWORD PNGs (leaf, ice, savage, lava, undead, vamp — all oriented 45° up-right!)
-        const sh = 34 + u.weaponTier * 2.2;
+        // OFFICIAL EXTRACTED SWORD PNGs (Classic Lv0/1/2/3 + leaf, ice, savage, lava, undead, vamp!)
+        const sh = 34 + u.weaponTier * 2.4;
         const sw = sh * (skinSwordImg.naturalWidth / skinSwordImg.naturalHeight);
-        ctx.drawImage(skinSwordImg, 15 - sw * 0.22, 4 - sh * 0.78, sw, sh);
+        if (isClassicT0Vertical) {
+          ctx.save();
+          ctx.translate(15, 4);
+          ctx.rotate(Math.PI * 0.24);
+          ctx.drawImage(skinSwordImg, -sw * 0.5, -sh * 0.80, sw, sh);
+          ctx.restore();
+        } else {
+          ctx.drawImage(skinSwordImg, 15 - sw * 0.22, 4 - sh * 0.78, sw, sh);
+        }
+        // Subtle slash arc trail during active strikes & leap slash!
+        if ((u.state === 'attack' && u.attackAnimProgress >= 0.34 && u.attackAnimProgress <= 0.70) || (u.state === 'leap' && u.attackAnimProgress >= 0.54 && u.attackAnimProgress <= 0.86)) {
+          ctx.save();
+          ctx.strokeStyle = u.weaponTier >= 3 ? 'rgba(255, 224, 96, 0.72)' : 'rgba(255, 255, 255, 0.55)';
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.arc(14, 2, 26, -1.25, 0.15);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (u.skin === 'voltaic') {
         // Official voltaic.png card: riveted brass hilt + jagged crackling SKY-BLUE LIGHTNING BLADE!
         ctx.strokeStyle = '#bda06d';
@@ -3153,10 +3430,22 @@ function getPreviewAssetUrls(unitType: BattleUnit['type'], skin: SkinId): string
     if (sg) urls.push(sg);
     else if (skin === 'classic') urls.push(ASSETS.equip.giantClub);
   } else if (unitType === 'archidon' || unitType === 'golden_archidon' || unitType === 'elite_archidon') {
+    if (skin === 'classic' || unitType === 'golden_archidon') {
+      urls.push(ASSETS.equip.classicQuiverT1, ASSETS.equip.classicQuiverT2, ASSETS.equip.classicQuiverT3);
+    }
     if (ASSETS.skinQuivers[skin]) urls.push(ASSETS.skinQuivers[skin]);
     const h = ASSETS.skinSwHelms[skin];
     if (h) urls.push(h);
   } else if (unitType === 'swordwrath' || unitType === 'elite_swordwrath') {
+    if (skin === 'classic') {
+      urls.push(
+        ASSETS.equip.classicSwordT0,
+        ASSETS.equip.classicSwordT1,
+        ASSETS.equip.classicSwordT2,
+        ASSETS.equip.classicSwHelmT1,
+        ASSETS.equip.classicSwHelmT2
+      );
+    }
     const h = skin === 'pyroblaze' ? ASSETS.skinSpHelms.pyroblaze : ASSETS.skinSwHelms[skin];
     const s = ASSETS.skinSwords[skin];
     if (h) urls.push(h);
@@ -3204,9 +3493,8 @@ export function drawSkinPreviewStickman(
     getLoadedImage(url, redraw);
   }
 
-  const usesOfficialGiantPng = unitType === 'giant' && Boolean(ASSETS.skinnedGiants[skin]);
   const scaleByUnit: Partial<Record<BattleUnit['type'], number>> = {
-    giant: usesOfficialGiantPng ? 0.63 : 0.72,
+    giant: 0.72,
     magikill: 0.84,
     spearton: 0.9,
     swordwrath: 0.94,

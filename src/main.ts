@@ -786,7 +786,7 @@ class StickWarApp {
       html = `
         <div class="screen-full">
           ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">👑 ${t(UI_TEXT.tournament, lang)}</div>`)}
-          <div class="meta-body">${renderTournamentHTML(save, this.selectedContestantId, this.selectedArmoryKey)}</div>
+          <div class="meta-body">${renderTournamentHTML(save, this.selectedContestantId, this.selectedArmoryKey, this.selectedTournamentAvatar)}</div>
         </div>
       `;
     } else if (this.screen === 'weekly_hub') {

@@ -468,6 +468,7 @@ export function applyDamageToStatue(
 }
 
 export function performEarthquake(ctx: CombatContext, caster: BattleUnit): void {
+  caster.earthquakeAnimTimer = 0.72;
   soundEngine.playEarthquake();
   ctx.shakeCamera(13);
   const range = 440;

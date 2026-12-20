@@ -462,11 +462,14 @@ export class GameEngine {
       });
     }
 
-    // Initial Player Army
+    // Initial Player Army (preserves ALL surviving units overnight in Endless Deads, including special/summoned units & skins!)
     if (cfg.initialPlayerArmy && cfg.initialPlayerArmy.length > 0) {
       cfg.initialPlayerArmy.forEach((entry, idx) => {
-        const u = this.spawnUnit(entry.type, 'player', 380 + (idx % 6) * 45, 0.25 + (idx % 4) * 0.16);
-        u.hp = Math.max(10, Math.round(u.maxHp * entry.hpRatio));
+        const u = this.spawnUnit(entry.type, 'player', 360 + (idx % 7) * 42, 0.22 + (idx % 4) * 0.17, {
+          skin: entry.skin,
+          isSummonedSpell: entry.isSummonedSpell,
+        });
+        u.hp = Math.max(10, Math.round(u.maxHp * Math.min(1, entry.hpRatio)));
       });
     } else if (!isSuperDeathmatch) {
       // Official SW:L: Super Deathmatch starts with 0 Miners; Gold Rush starts with 14 Miners; Classic/Barricades/Deathmatch start with 2 Miners!
@@ -1529,6 +1532,7 @@ export class GameEngine {
     if (u.leapCooldown > 0) u.leapCooldown = Math.max(0, u.leapCooldown - dt);
     if (u.headbuttCooldown > 0) u.headbuttCooldown = Math.max(0, u.headbuttCooldown - dt);
     if (u.earthquakeCooldown > 0) u.earthquakeCooldown = Math.max(0, u.earthquakeCooldown - dt);
+    if (u.earthquakeAnimTimer && u.earthquakeAnimTimer > 0) u.earthquakeAnimTimer = Math.max(0, u.earthquakeAnimTimer - dt);
     if (u.summonCooldown > 0) u.summonCooldown = Math.max(0, u.summonCooldown - dt);
     if (u.pounceCooldown > 0) u.pounceCooldown = Math.max(0, u.pounceCooldown - dt);
     if (u.rageTimer > 0) u.rageTimer = Math.max(0, u.rageTimer - dt);
@@ -1927,7 +1931,7 @@ export class GameEngine {
       u.state = 'attack';
       u.attackAnimProgress = 0;
       u.attackDealtHit = false;
-      u.attackVariant = (u.attackVariant + 1) % 3;
+      u.attackVariant = u.type === 'giant' || u.type === 'giant_dead' ? (u.attackVariant + 1) % 2 : (u.attackVariant + 1) % 3;
       const cdMult =
         (u.rageTimer > 0 ? 0.52 : 1.0) *
         (u.skin === 'savage' ? 0.8 : 1.0) *
@@ -2302,12 +2306,23 @@ export class GameEngine {
       }
     }
 
+    // Preserve ALL living player units overnight (Order units + spell-summoned heroes/giants/deads + paid units in training queue)
     const survivingArmy = this.units
-      .filter((u) => u.team === 'player' && u.state !== 'dead' && ORDER_UNIT_LIST.includes(u.type as OrderUnitType))
+      .filter((u) => u.team === 'player' && u.state !== 'dead' && u.hp > 0 && u.type !== 'minion')
       .map((u) => ({
-        type: u.type as OrderUnitType,
-        hpRatio: Math.max(0.25, u.hp / u.maxHp),
+        type: u.type,
+        hpRatio: Math.min(1, Math.max(0.35, u.hp / u.maxHp + 0.15)),
+        skin: u.skin,
+        isSummonedSpell: u.isSummonedSpell,
       }));
+    for (const qItem of this.playerQueue) {
+      survivingArmy.push({
+        type: qItem.type,
+        hpRatio: 1,
+        skin: cfg.playerEquippedSkins[qItem.type],
+        isSummonedSpell: false,
+      });
+    }
 
     const playerBar = this.barricades.find((b) => b.team === 'player');
 
