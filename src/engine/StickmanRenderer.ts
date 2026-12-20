@@ -118,7 +118,14 @@ export function drawStickmanUnit(
   // 1) All 12 Official Special / Dead / Boss Units (Final Boss, Griffon, Kai Rider, Stone Giant, Meric, Deadkai, Spearton Dead, Toxic Dead, Dead, Riser Dead, Native Spearman, Minion, Clubman)
   // 2) All 5 Official Transparent Skinned Giants (Leaf, Ice, Savage, Undead, Voltaic)!
   const isUniqueBossSprite =
-    u.type === 'final_boss' || u.type === 'griffon' || u.type === 'kai_rider';
+    u.type === 'final_boss' ||
+    u.type === 'griffon' ||
+    u.type === 'kai_rider' ||
+    u.type === 'stone_giant' ||
+    u.type === 'deadkai' ||
+    u.type === 'meric' ||
+    u.type === 'spearton_dead' ||
+    u.type === 'giant_spearton_dead';
   const officialFullUrl =
     u.state !== 'crawling' && isUniqueBossSprite
       ? ASSETS.unitSprites[u.type] || null
@@ -151,9 +158,13 @@ export function drawStickmanUnit(
   if (isDeadUnit) {
     bodyColor =
       u.type === 'toxic_dead'
-        ? '#141714'
+        ? '#5b5222'
         : u.type === 'pouncer_dead'
-        ? '#395e34'
+        ? '#2e5929'
+        : u.type === 'riser_dead'
+        ? '#3d2d20'
+        : u.type === 'giant_dead'
+        ? '#262b1f'
         : u.type === 'deadkai'
         ? '#172b36'
         : '#0f0f0f';
@@ -687,7 +698,7 @@ function drawOfficialUnitSprite(
   const walking = u.state === 'move' || u.state === 'return_gold';
   const isBossStomp = (u.earthquakeAnimTimer || 0) > 0;
   const bossStompP = isBossStomp ? 1 - (u.earthquakeAnimTimer || 0) / 0.72 : 0;
-  const isKai = u.type === 'kai_rider';
+  const isKai = u.type === 'kai_rider' || u.type === 'deadkai' || u.type === 'meric';
   const freq = isKai ? 7.4 : isBig ? 4.8 : 9.4;
   const stompBob = isBossStomp
     ? bossStompP < 0.45
@@ -722,22 +733,23 @@ function drawOfficialUnitSprite(
   // Verified natural facing of each official transparent PNG:
   // final_boss & deadkai face LEFT (-1); all other official unit PNGs face RIGHT (+1)!
   const spriteNaturalFacing = u.type === 'final_boss' || u.type === 'deadkai' ? -1 : 1;
+  // Calibrated 1.0x reference heights (multiplied by unit sizeScale s — zero double-scaling!)
   const heightMap: Partial<Record<BattleUnit['type'], number>> = {
-    final_boss: 114,
-    griffon: 100,
-    kai_rider: 98,
-    giant: 94,
-    stone_giant: 94,
-    giant_spearton_dead: 86,
+    final_boss: 74,
+    griffon: 73,
+    kai_rider: 74,
+    giant: 72,
+    stone_giant: 72,
+    giant_spearton_dead: 72,
     meric: 72,
-    deadkai: 78,
-    spearton_dead: 74,
+    deadkai: 76,
+    spearton_dead: 72,
     toxic_dead: 68,
-    dead: 64,
-    riser_dead: 64,
-    native_spearman: 74,
-    minion: 62,
-    clubman: 62,
+    dead: 66,
+    riser_dead: 66,
+    native_spearman: 72,
+    minion: 66,
+    clubman: 66,
   };
   const targetH = (heightMap[u.type] ?? 72) * s;
   const aspect = img.naturalWidth / img.naturalHeight;
@@ -1973,6 +1985,40 @@ function drawHeadgear(
         ctx.drawImage(hImg, hx - drawW * 0.5, hy - drawH * (u.skin === 'undead' ? 0.88 : 0.68), drawW, drawH);
         return;
       }
+    }
+
+    if (u.type === 'golden_archidon') {
+      // Official SW:L Golden Archidon golden crested helmet (Spearton-style crest without horsehair)
+      ctx.save();
+      ctx.fillStyle = '#f6c328';
+      ctx.strokeStyle = '#4f3605';
+      ctx.lineWidth = 1.5;
+      // Golden dorsal crest
+      ctx.beginPath();
+      ctx.moveTo(hx - hr - 3, hy - 2);
+      ctx.quadraticCurveTo(hx - hr - 4, hy - hr - 8, hx + 4, hy - hr - 7);
+      ctx.quadraticCurveTo(hx + hr + 2, hy - hr - 2, hx + hr + 1, hy - 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Sculpted golden dome + cheek guard
+      ctx.fillStyle = '#ffd84d';
+      ctx.beginPath();
+      ctx.arc(hx, hy - 1, hr + 2.2, Math.PI * 0.88, Math.PI * 2.08);
+      ctx.lineTo(hx + hr + 2.5, hy + 4.5);
+      ctx.lineTo(hx + 2, hy + 2.5);
+      ctx.lineTo(hx - hr - 2, hy + 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Gleaming specular ridge
+      ctx.strokeStyle = '#fff5b8';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(hx - 1, hy - 2, hr - 1, Math.PI * 1.15, Math.PI * 1.72);
+      ctx.stroke();
+      ctx.restore();
+      return;
     }
 
     ctx.fillStyle =
