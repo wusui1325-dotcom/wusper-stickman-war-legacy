@@ -20,9 +20,9 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 5,
     baseHp: 100,
-    baseDamage: 10,
+    baseDamage: 5,
     attackRange: 42,
-    attackCooldown: 0.8,
+    attackCooldown: 1.0,
     moveSpeed: 98,
     sizeScale: 0.96,
     canUserControl: true,
@@ -38,7 +38,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 5,
     baseHp: 56,
-    baseDamage: 10,
+    baseDamage: 12,
     attackRange: 46,
     attackCooldown: 1.0,
     moveSpeed: 126,
@@ -94,7 +94,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 400,
     baseDamage: 15,
     attackRange: 64,
-    attackCooldown: 2.0,
+    attackCooldown: 1.67,
     moveSpeed: 98,
     sizeScale: 1.08,
     isArmored: true,
@@ -111,7 +111,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 1200,
     population: 5,
     trainTime: 20,
-    baseHp: 150,
+    baseHp: 144,
     baseDamage: 50,
     attackRange: 300,
     attackCooldown: 5.5,
@@ -134,7 +134,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 1000,
     baseDamage: 25,
     attackRange: 96,
-    attackCooldown: 2.5,
+    attackCooldown: 3.63,
     moveSpeed: 64,
     sizeScale: 1.85,
     isSplash: true,
@@ -154,10 +154,10 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 150,
     population: 1,
     trainTime: 6,
-    baseHp: 110,
-    baseDamage: 12,
+    baseHp: 116,
+    baseDamage: 15,
     attackRange: 56,
-    attackCooldown: 1.1,
+    attackCooldown: 1.67,
     moveSpeed: 120,
     sizeScale: 1.0,
     headshotVulnerable: true,
@@ -170,7 +170,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 0,
     trainTime: 0,
-    baseHp: 50,
+    baseHp: 46,
     baseDamage: 14,
     attackRange: 44,
     attackCooldown: 1.0,
@@ -184,9 +184,9 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     tagline: { 'zh-TW': '治癒並淨化友軍。', en: 'Heals and cures allies.' },
     role: 'healer',
     cost: 0,
-    population: 2,
+    population: 1,
     trainTime: 0,
-    baseHp: 165,
+    baseHp: 150,
     baseDamage: 0,
     attackRange: 260,
     attackCooldown: 1.6,
@@ -203,8 +203,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 1,
     trainTime: 0,
-    baseHp: 240,
-    baseDamage: 17,
+    baseHp: 336,
+    baseDamage: 35,
     attackRange: 640,
     attackCooldown: 1.15,
     moveSpeed: 125,
@@ -224,7 +224,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 1870,
     baseDamage: 56,
     attackRange: 72,
-    attackCooldown: 1.35,
+    attackCooldown: 1.67,
     moveSpeed: 94,
     sizeScale: 1.2,
     isArmored: true,
@@ -257,10 +257,10 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 2,
     trainTime: 0,
-    baseHp: 620,
-    baseDamage: 25,
+    baseHp: 832,
+    baseDamage: 28,
     attackRange: 66,
-    attackCooldown: 1.05,
+    attackCooldown: 1.67,
     moveSpeed: 108,
     sizeScale: 1.12,
     isArmored: true,
@@ -279,7 +279,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 140,
     baseDamage: 18,
     attackRange: 610,
-    attackCooldown: 1.0,
+    attackCooldown: 1.6,
     moveSpeed: 120,
     sizeScale: 1.04,
     isRanged: true,
@@ -294,8 +294,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 1,
     trainTime: 0,
-    baseHp: 95,
-    baseDamage: 10,
+    baseHp: 56,
+    baseDamage: 15,
     attackRange: 44,
     attackCooldown: 0.95,
     moveSpeed: 88,
@@ -311,8 +311,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 1,
     trainTime: 0,
-    baseHp: 110,
-    baseDamage: 12,
+    baseHp: 70,
+    baseDamage: 20,
     attackRange: 44,
     attackCooldown: 0.85,
     moveSpeed: 112,
@@ -328,8 +328,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 1,
     trainTime: 0,
-    baseHp: 140,
-    baseDamage: 8,
+    baseHp: 150,
+    baseDamage: 7,
     attackRange: 440,
     attackCooldown: 1.75,
     moveSpeed: 74,
@@ -346,8 +346,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 1,
     trainTime: 0,
-    baseHp: 125,
-    baseDamage: 13,
+    baseHp: 56,
+    baseDamage: 8,
     attackRange: 44,
     attackCooldown: 0.55,
     moveSpeed: 176,
@@ -364,7 +364,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 2,
     trainTime: 0,
     baseHp: 476,
-    baseDamage: 16,
+    baseDamage: 6,
     attackRange: 58,
     attackCooldown: 1.3,
     moveSpeed: 78,
@@ -382,8 +382,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 4,
     trainTime: 0,
-    baseHp: 1350,
-    baseDamage: 42,
+    baseHp: 2363,
+    baseDamage: 60,
     attackRange: 92,
     attackCooldown: 2.2,
     moveSpeed: 74,
@@ -404,10 +404,10 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 4,
     trainTime: 0,
-    baseHp: 1900,
-    baseDamage: 48,
+    baseHp: 3788,
+    baseDamage: 15,
     attackRange: 98,
-    attackCooldown: 2.1,
+    attackCooldown: 1.0,
     moveSpeed: 68,
     sizeScale: 1.88,
     isSplash: true,
@@ -427,7 +427,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 4,
     trainTime: 0,
     baseHp: 576,
-    baseDamage: 22,
+    baseDamage: 0,
     attackRange: 340,
     attackCooldown: 2.5,
     moveSpeed: 74,
@@ -443,8 +443,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 4,
     trainTime: 0,
-    baseHp: 2100,
-    baseDamage: 42,
+    baseHp: 3976,
+    baseDamage: 40,
     attackRange: 96,
     attackCooldown: 2.2,
     moveSpeed: 66,
@@ -466,8 +466,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 5,
     trainTime: 0,
-    baseHp: 2800,
-    baseDamage: 56,
+    baseHp: 1976,
+    baseDamage: 75,
     attackRange: 112,
     attackCooldown: 2.2,
     moveSpeed: 72,
@@ -492,7 +492,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 4976,
     baseDamage: 50,
     attackRange: 122,
-    attackCooldown: 2.5,
+    attackCooldown: 3.63,
     moveSpeed: 64,
     sizeScale: 2.35,
     isSplash: true,
@@ -514,7 +514,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 5798,
     baseDamage: 90,
     attackRange: 132,
-    attackCooldown: 2.4,
+    attackCooldown: 2.0,
     moveSpeed: 58,
     sizeScale: 2.55,
     isSplash: true,
@@ -617,17 +617,17 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'archidon': {
-      // Official SW:L: Quiver +20% dmg/lv (10 / 12 / 15 / 17), Lv3 Fire Arrows!
-      damage = [10, 12, 15, 17][upgrades.archidonBow] ?? 10;
+      // Official SW:L Wiki: Quiver +20% base dmg/lv (10 / 12 / 14 / 16), DPS 5/6/7/8
+      damage = [10, 12, 14, 16][upgrades.archidonBow] ?? 10;
       hp = [70, 84, 98, 112][upgrades.archidonHelmet] ?? 70;
       weaponTier = upgrades.archidonBow;
       armorTier = upgrades.archidonHelmet;
       break;
     }
     case 'spearton': {
-      // Official SW:L: Spear +25% dmg/lv (15 / 18.75 / 22.5 / 26.25), Helmet +20% HP/lv, Shield +10% HP & +10% block/lv
+      // Official SW:L Wiki: Spear +25% dmg/lv (15/18.75/22.5/26.25), Helmet (+20%/lv) x Shield (+10%/lv) => 400..832 HP
       damage = [15, 18.75, 22.5, 26.25][upgrades.speartonSpear] ?? 15;
-      hp = 400 * (1 + upgrades.speartonHelmet * 0.2 + upgrades.speartonShield * 0.1);
+      hp = Math.round(400 * (1 + upgrades.speartonHelmet * 0.2) * (1 + upgrades.speartonShield * 0.1));
       blockChance = upgrades.speartonShield * 0.1;
       weaponTier = upgrades.speartonSpear;
       armorTier = Math.max(upgrades.speartonHelmet, upgrades.speartonShield);
@@ -636,7 +636,7 @@ export function computeUnitEffectiveStats(
     case 'magikill': {
       // Official SW:L: Staff +15% stun dmg/lv (50 / 57.5 / 65 / 72.5) & +5% speed/lv, Hat +1 max Minions/lv (2..5)
       damage = [50, 57.5, 65, 72.5][upgrades.magikillStaff] ?? 50;
-      hp = 150;
+      hp = 144;
       speed *= 1 + upgrades.magikillStaff * 0.05;
       maxMinions = 2 + upgrades.magikillMinions; // 2..5
       weaponTier = upgrades.magikillStaff;
@@ -676,8 +676,8 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'golden_archidon': {
-      // Official SW:L Wiki: Golden Archidon scales with Archidon upgrades!
-      damage = [10, 12, 15, 17][upgrades.archidonBow] ?? 17;
+      // Official SW:L Wiki: Golden Archidon base 336 HP / 35 dmg (scales with Archidon upgrades)
+      damage = Math.round(base.baseDamage * (1 + upgrades.archidonBow * 0.1));
       weaponTier = 3;
       armorTier = 3;
       break;
@@ -691,8 +691,8 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'minion': {
-      // Official SW:L: Minion stats fixed at 50 HP, 14 damage regardless of Magikill Hat/Staff!
-      hp = 50;
+      // Official SW:L Wiki: Minion stats fixed at 46 HP, 14 damage!
+      hp = 46;
       damage = 14;
       break;
     }

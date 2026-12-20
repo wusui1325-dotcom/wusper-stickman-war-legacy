@@ -731,12 +731,13 @@ export class GameEngine {
       hpMult *= 2.0;
     }
     if (team === 'enemy') {
+      // Official SW:L Difficulty Scaling: Hard +30% HP/DMG, Insane +60% HP/DMG
       if (this.config.difficulty === 'hard') {
-        hpMult *= 1.1;
-        dmgMult *= 1.1;
-      } else if (this.config.difficulty === 'insane') {
         hpMult *= 1.3;
         dmgMult *= 1.3;
+      } else if (this.config.difficulty === 'insane') {
+        hpMult *= 1.6;
+        dmgMult *= 1.6;
       }
       if (this.config.mode === 'endless_deads') {
         const n = this.config.endlessNight || 1;
