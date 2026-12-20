@@ -51,6 +51,7 @@ import {
 } from './net/MultiplayerManager';
 import { BiomeId, MultiplayerRuleset } from './types/game';
 import { createUpgradesAtTier } from './data/units';
+import { svgIcon } from './ui/Icons';
 
 type ScreenId =
   | 'title'
@@ -445,13 +446,17 @@ class StickWarApp {
       this.engine.update(dt);
       if (this.engine.config.mode === 'multiplayer' && this.engine.config.multiplayerRole === 'host') {
         this.mpSyncAcc += dt;
-        if (this.mpSyncAcc >= 0.05) {
+        if (this.mpSyncAcc >= this.mp.getSnapshotIntervalSec()) {
           this.mpSyncAcc = 0;
-          this.mp.sendSnapshot(this.engine.exportNetworkSnapshot());
+          this.mp.sendSnapshot(this.engine.exportNetworkSnapshot(false));
         }
       }
       this.renderer.render(this.ctx, this.engine, w, h);
-      this.hud.sync(this.engine, saveManager.data);
+      const netInfo =
+        this.engine.config.mode === 'multiplayer' && this.engine.config.multiplayerRole !== 'local'
+          ? { rttMs: this.mp.rttMs, quality: this.mp.quality, status: this.mp.status }
+          : undefined;
+      this.hud.sync(this.engine, saveManager.data, netInfo);
     } else {
       const bgMode =
         this.screen === 'title'
@@ -663,7 +668,7 @@ class StickWarApp {
               <span>${save.chestsAvailable}</span>
             </div>
           </div>
-          <button class="swl-icon-sq-btn" id="btn-open-settings" title="Settings">⚙️</button>
+          <button class="swl-icon-sq-btn" id="btn-open-settings" title="Settings">${svgIcon("gear", 20)}</button>
         </div>
       </div>
     `;
@@ -772,7 +777,7 @@ class StickWarApp {
               </button>
               <button class="swl-mode-poster" id="card-mode-tournament" type="button">
                 <img src="${ASSETS.modes.tournament}" alt="Tournament Mode" class="swl-poster-img" />
-                <div class="swl-poster-badge">${lang === 'zh-TW' ? `錦標賽 · 👑 ${totalCrowns}` : `👑 ${totalCrowns} Crowns`}</div>
+                <div class="swl-poster-badge">${lang === 'zh-TW' ? `錦標賽 · ${svgIcon('crown', 13)} ${totalCrowns}` : `${svgIcon('crown', 13)} ${totalCrowns} Crowns`}</div>
               </button>
               <button class="swl-mode-poster" id="card-mode-endless" type="button">
                 <img src="${ASSETS.modes.endless}" alt="Endless Deads" class="swl-poster-img" />
@@ -784,11 +789,11 @@ class StickWarApp {
               </button>
               <button class="swl-mode-poster swl-mode-poster-pvp" id="card-mode-multiplayer" type="button">
                 <div class="swl-pvp-poster-art">
-                  <div class="swl-pvp-emblem">⚔️</div>
+                  <div class="swl-pvp-emblem">${svgIcon("swords", 48)}</div>
                   <div class="swl-pvp-poster-title">${lang === 'zh-TW' ? '多人對戰' : 'MULTIPLAYER'}</div>
                   <div class="swl-pvp-poster-sub">${lang === 'zh-TW' ? '1v1 線上聯機 / 本機雙人' : 'Online P2P & Local 1v1'}</div>
                 </div>
-                <div class="swl-poster-badge">${lang === 'zh-TW' ? '🌐 線上房間 · 🎮 同機雙人' : '🌐 Online · 🎮 Local 1v1'}</div>
+                <div class="swl-poster-badge">${lang === 'zh-TW' ? `${svgIcon('globe', 13)} 線上房間 · ${svgIcon('gamepad', 13)} 同機雙人` : `${svgIcon('globe', 13)} Online · ${svgIcon('gamepad', 13)} Local 1v1`}</div>
               </button>
             </div>
           </div>
@@ -849,7 +854,7 @@ class StickWarApp {
     } else if (this.screen === 'endless_hub') {
       html = `
         <div class="screen-full">
-          ${this.renderWoodenTopBar('modes', save.endlessSave.active ? `<div class="swl-wood-title-sign">🌙 ${t(UI_TEXT.endlessDeads, lang)}</div>` : '')}
+          ${this.renderWoodenTopBar('modes', save.endlessSave.active ? `<div class="swl-wood-title-sign">${svgIcon('moon', 17)} ${t(UI_TEXT.endlessDeads, lang)}</div>` : '')}
           ${
             save.endlessSave.active
               ? `<div class="meta-body">${renderEndlessHubHTML(save, this.selectedArmoryKey)}</div>`
@@ -860,28 +865,28 @@ class StickWarApp {
     } else if (this.screen === 'tournament_hub') {
       html = `
         <div class="screen-full">
-          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">👑 ${t(UI_TEXT.tournament, lang)}</div>`)}
+          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">${svgIcon('crown', 17)} ${t(UI_TEXT.tournament, lang)}</div>`)}
           <div class="meta-body">${renderTournamentHTML(save, this.selectedContestantId, this.selectedArmoryKey, this.selectedTournamentAvatar)}</div>
         </div>
       `;
     } else if (this.screen === 'weekly_hub') {
       html = `
         <div class="screen-full">
-          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">📜 ${t(UI_TEXT.weeklyMissions, lang)}</div>`)}
+          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">${svgIcon('scroll', 17)} ${t(UI_TEXT.weeklyMissions, lang)}</div>`)}
           ${renderWeeklyMissionsHTML(save, this.selectedWeeklyId)}
         </div>
       `;
     } else if (this.screen === 'multiplayer_hub') {
       html = `
         <div class="screen-full">
-          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">⚔️ ${lang === 'zh-TW' ? '多人對戰大廳 (1v1 PvP)' : 'Multiplayer PvP Lobby'}</div>`)}
+          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">${svgIcon('swords', 17)} ${lang === 'zh-TW' ? '多人對戰大廳 (1v1 PvP)' : 'Multiplayer PvP Lobby'}</div>`)}
           ${this.renderMultiplayerHubHTML(lang)}
         </div>
       `;
     } else if (this.screen === 'achievements') {
       html = `
         <div class="screen-full">
-          ${this.renderWoodenTopBar(this.prevMetaScreen, `<div class="swl-wood-title-sign">🏆 ${t(UI_TEXT.achievements, lang)}</div>`)}
+          ${this.renderWoodenTopBar(this.prevMetaScreen, `<div class="swl-wood-title-sign">${svgIcon('trophy', 17)} ${t(UI_TEXT.achievements, lang)}</div>`)}
           <div class="meta-body">${renderAchievementsHTML(save)}</div>
         </div>
       `;
@@ -1349,7 +1354,7 @@ class StickWarApp {
         const av = el.dataset.unlockAvatar as TournamentAvatarId;
         saveManager.unlockTournamentAvatar(av);
         this.selectedTournamentAvatar = av;
-        this.showToast(saveManager.data.language === 'zh-TW' ? '✨ 化身已解鎖！' : '✨ Avatar Unlocked!');
+        this.showToast(saveManager.data.language === 'zh-TW' ? '化身已解鎖！' : 'Avatar Unlocked!');
       });
     });
     document.getElementById('btn-close-coi-ceremony')?.addEventListener('click', () => {
@@ -1450,6 +1455,10 @@ class StickWarApp {
       if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'guest') return;
       this.engine.applyNetworkSnapshot(data);
     };
+    this.mp.onRequestKeyframe = () => {
+      if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'host') return;
+      this.mp.sendSnapshot(this.engine.exportNetworkSnapshot(true));
+    };
     this.mp.onBattleEnd = (hostWon) => {
       if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'guest') return;
       this.engine.finishMultiplayerAsGuest(hostWon);
@@ -1457,7 +1466,7 @@ class StickWarApp {
     this.mp.onDisconnect = (reason) => {
       this.showToast(reason);
       if (this.screen === 'battle' && this.engine?.config.mode === 'multiplayer') {
-        this.engine.pushBanner(`⚠ ${reason}`, '#ff6b6b');
+        this.engine.pushBanner(reason, '#ff6b6b');
       } else if (this.screen === 'multiplayer_hub') {
         this.renderUI();
       }
@@ -1502,11 +1511,11 @@ class StickWarApp {
 
   private renderMultiplayerHubHTML(lang: 'zh-TW' | 'en'): string {
     const biomes: Array<{ id: BiomeId; label: string }> = [
-      { id: 'grass_hills', label: lang === 'zh-TW' ? '🌿 秩序草原' : '🌿 Grass Hills' },
-      { id: 'desert', label: lang === 'zh-TW' ? '🏜️ 烈日沙漠' : '🏜️ Desert' },
-      { id: 'red_highlands', label: lang === 'zh-TW' ? '🌋 赤紅高地' : '🌋 Red Highlands' },
-      { id: 'ice_hills', label: lang === 'zh-TW' ? '❄️ 寒霜冰原' : '❄️ Ice Hills' },
-      { id: 'dark_barrens', label: lang === 'zh-TW' ? '🌑 暗影荒原' : '🌑 Dark Barrens' },
+      { id: 'grass_hills', label: lang === 'zh-TW' ? `${svgIcon('grass', 14)} 秩序草原` : `${svgIcon('grass', 14)} Grass Hills` },
+      { id: 'desert', label: lang === 'zh-TW' ? `${svgIcon('desert', 14)} 烈日沙漠` : `${svgIcon('desert', 14)} Desert` },
+      { id: 'red_highlands', label: lang === 'zh-TW' ? `${svgIcon('volcano', 14)} 赤紅高地` : `${svgIcon('volcano', 14)} Red Highlands` },
+      { id: 'ice_hills', label: lang === 'zh-TW' ? `${svgIcon('ice', 14)} 寒霜冰原` : `${svgIcon('ice', 14)} Ice Hills` },
+      { id: 'dark_barrens', label: lang === 'zh-TW' ? `${svgIcon('shadow', 14)} 暗影荒原` : `${svgIcon('shadow', 14)} Dark Barrens` },
     ];
     const rulesets: Array<{ id: MultiplayerRuleset; label: string }> = [
       { id: 'classic', label: lang === 'zh-TW' ? '經典 (500金)' : 'Classic (500g)' },
@@ -1522,10 +1531,10 @@ class StickWarApp {
       <div class="swl-mp-hub">
         <div class="swl-mp-tabs">
           <button class="swl-mp-tab ${this.mpTab === 'online' ? 'active' : ''}" data-mp-tab="online" type="button">
-            🌐 ${lang === 'zh-TW' ? '線上聯機 1v1 (房間代碼)' : 'Online 1v1 (Room Code)'}
+            ${svgIcon('globe', 16)} ${lang === 'zh-TW' ? '線上聯機 1v1 (房間代碼)' : 'Online 1v1 (Room Code)'}
           </button>
           <button class="swl-mp-tab ${this.mpTab === 'local' ? 'active' : ''}" data-mp-tab="local" type="button">
-            🎮 ${lang === 'zh-TW' ? '本機雙人同屏 1v1' : 'Local 1v1 (Same Device)'}
+            ${svgIcon('gamepad', 16)} ${lang === 'zh-TW' ? '本機雙人同屏 1v1' : 'Local 1v1 (Same Device)'}
           </button>
         </div>
 
@@ -1550,7 +1559,7 @@ class StickWarApp {
               ? `
             <div class="swl-mp-online-grid">
               <div class="swl-mp-panel">
-                <h3>🏰 ${lang === 'zh-TW' ? '建立房間（秩序方 · 左側）' : 'Host Room (Order · Left)'}</h3>
+                <h3>${svgIcon('castle', 17)} ${lang === 'zh-TW' ? '建立房間（秩序方 · 左側）' : 'Host Room (Order · Left)'}</h3>
                 <p class="swl-mp-desc">${lang === 'zh-TW' ? '建立 6 碼房間代碼並分享連結，好友輸入代碼即可直接連線對決。' : 'Create a 6-char room code and share the invite link with a friend.'}</p>
                 ${
                   isHostWaiting
@@ -1558,26 +1567,26 @@ class StickWarApp {
                   <div class="swl-mp-code-box">
                     <span class="swl-mp-code-label">${lang === 'zh-TW' ? '房間代碼' : 'ROOM CODE'}</span>
                     <strong class="swl-mp-code-val">${this.mp.roomCode}</strong>
-                    <button type="button" class="swl-mp-btn-sec" id="btn-mp-copy-link">📋 ${lang === 'zh-TW' ? '複製邀請連結' : 'Copy Invite Link'}</button>
+                    <button type="button" class="swl-mp-btn-sec" id="btn-mp-copy-link">${svgIcon('copy', 14)} ${lang === 'zh-TW' ? '複製邀請連結' : 'Copy Invite Link'}</button>
                   </div>
                   <div class="swl-mp-status ${isHostReady ? 'ready' : ''}">${this.mp.statusMessage}</div>
                   <div class="swl-mp-actions">
                     <button type="button" class="swl-mp-btn-primary" id="btn-mp-start-online" ${isHostReady ? '' : 'disabled'}>
-                      ⚔️ ${lang === 'zh-TW' ? (isHostReady ? '開始線上對戰！' : '等待對手加入中...') : (isHostReady ? 'START ONLINE MATCH!' : 'Waiting for Opponent...')}
+                      ${svgIcon('swords', 15)} ${lang === 'zh-TW' ? (isHostReady ? '開始線上對戰' : '等待對手加入中...') : (isHostReady ? 'START ONLINE MATCH' : 'Waiting for Opponent...')}
                     </button>
                     <button type="button" class="swl-mp-btn-cancel" id="btn-mp-close-room">${lang === 'zh-TW' ? '關閉房間' : 'Close Room'}</button>
                   </div>
                 `
                     : `
                   <button type="button" class="swl-mp-btn-primary" id="btn-mp-host">
-                    🏰 ${lang === 'zh-TW' ? '建立線上房間' : 'Create Online Room'}
+                    ${svgIcon('castle', 15)} ${lang === 'zh-TW' ? '建立線上房間' : 'Create Online Room'}
                   </button>
                 `
                 }
               </div>
 
               <div class="swl-mp-panel">
-                <h3>⚔️ ${lang === 'zh-TW' ? '加入房間（紅方 · 右側）' : 'Join Room (Red · Right)'}</h3>
+                <h3>${svgIcon('swords', 17)} ${lang === 'zh-TW' ? '加入房間（紅方 · 右側）' : 'Join Room (Red · Right)'}</h3>
                 <p class="swl-mp-desc">${lang === 'zh-TW' ? '輸入房主提供的 6 碼房間代碼，或直接點開對方的邀請連結。' : 'Enter the 6-character code from the host to connect.'}</p>
                 <div class="swl-mp-join-row">
                   <input id="inp-mp-code" class="swl-mp-code-input" maxlength="6" placeholder="XXXXXX" value="${this.mpJoinCode}" />
@@ -1597,7 +1606,7 @@ class StickWarApp {
             <div class="swl-mp-local-box">
               <div class="swl-mp-local-cols">
                 <div class="swl-mp-local-side p1">
-                  <h4>🛡️ P1 秩序帝國（左側雕像）</h4>
+                  <h4>${svgIcon('shield', 16)} P1 秩序帝國（左側雕像）</h4>
                   <ul>
                     <li><strong>1 ~ 6</strong>（或點上方圓鈕）：訓練 礦工／劍士／弓手／矛士／巫師／巨人</li>
                     <li><strong>Q / W / E</strong>：駐守 ／ 防守 ／ 全軍進攻</li>
@@ -1605,7 +1614,7 @@ class StickWarApp {
                   </ul>
                 </div>
                 <div class="swl-mp-local-side p2">
-                  <h4>🔥 P2 紅方軍團（右側雕像）</h4>
+                  <h4>${svgIcon('flame', 16)} P2 紅方軍團（右側雕像）</h4>
                   <ul>
                     <li><strong>7 / 8 / 9 / 0 / - / =</strong>（或小鍵盤 1~6、右下紅方指揮列）：訓練全部 6 兵種</li>
                     <li><strong>U / I / O</strong>（或右下紅方按鈕）：駐守 ／ 防守 ／ 全軍進攻</li>
@@ -1614,7 +1623,7 @@ class StickWarApp {
                 </div>
               </div>
               <button type="button" class="swl-mp-btn-primary swl-mp-btn-big" id="btn-mp-start-local">
-                ⚔️ ${lang === 'zh-TW' ? '立即開始本機雙人 1v1 對戰！' : 'START LOCAL 1v1 BATTLE!'}
+                ${svgIcon('swords', 17)} ${lang === 'zh-TW' ? '立即開始本機雙人 1v1 對戰' : 'START LOCAL 1v1 BATTLE'}
               </button>
             </div>
           `

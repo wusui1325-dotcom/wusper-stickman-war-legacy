@@ -3,6 +3,7 @@ import { ORDER_UNIT_LIST, UNIT_STATS } from '../data/units';
 import { SPELL_LIST, SPELLS } from '../data/spells';
 import { t, UI_TEXT } from '../data/i18n';
 import { ASSETS } from '../assets/AssetLoader';
+import { svgIcon } from './Icons';
 import { GameEngine, MAX_POPULATION, WORLD_WIDTH } from '../engine/GameEngine';
 
 // Authentic crisp black SVG silhouettes for the 6 golden circular unit train buttons (matching Battle_to_death.png & Lavish_Attacking_SWL.png!)
@@ -91,7 +92,7 @@ export class BattleHUDController {
         <div class="swl-p2-dock hud-interactive" id="hud-p2-dock">
           <div class="swl-p2-header">
             <span class="swl-p2-tag">${lang === 'zh-TW' ? 'P2 紅方指揮官' : 'P2 RED'}</span>
-            <span class="swl-p2-res">🪙 <strong id="hud-p2-gold">0</strong> · 👥 <strong id="hud-p2-pop">0</strong>/${MAX_POPULATION}</span>
+            <span class="swl-p2-res">${svgIcon("gold", 13)} <strong id="hud-p2-gold">0</strong> · ${svgIcon("pop", 13)} <strong id="hud-p2-pop">0</strong>/${MAX_POPULATION}</span>
             <div class="swl-p2-cmds">
               <button class="swl-p2-cmd-btn" data-p2-cmd="garrison" id="p2-cmd-garrison" title="U">${lang === 'zh-TW' ? '駐守(U)' : 'Gar(U)'}</button>
               <button class="swl-p2-cmd-btn active" data-p2-cmd="defend" id="p2-cmd-defend" title="I">${lang === 'zh-TW' ? '防守(I)' : 'Def(I)'}</button>
@@ -209,6 +210,7 @@ export class BattleHUDController {
             </button>
           </div>
           <div class="swl-objective-tag" id="hud-objective"></div>
+          <div class="swl-net-pill" id="hud-net-pill" style="display:none;"></div>
         </div>
 
         <div class="hud-banner-stack" id="hud-banners"></div>
@@ -396,10 +398,10 @@ export class BattleHUDController {
       <div class="swl-drawer-head">
         <div class="swl-drawer-tabs">
           <button class="swl-drawer-tab order ${isOrder ? 'active' : ''}" data-spell-tab="order">
-            👑 ${lang === 'zh-TW' ? '秩序法術' : 'ORDER'}
+            ${svgIcon('crown', 15)} ${lang === 'zh-TW' ? '秩序法術' : 'ORDER'}
           </button>
           <button class="swl-drawer-tab chaos ${!isOrder ? 'active' : ''}" data-spell-tab="chaos">
-            💀 ${lang === 'zh-TW' ? '混沌法術' : 'CHAOS'}
+            ${svgIcon('skull', 15)} ${lang === 'zh-TW' ? '混沌法術' : 'CHAOS'}
           </button>
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
@@ -490,7 +492,7 @@ export class BattleHUDController {
     });
   }
 
-  public sync(engine: GameEngine, save: GlobalSaveData): void {
+  public sync(engine: GameEngine, save: GlobalSaveData, netInfo?: { rttMs: number; quality: 'good' | 'fair' | 'poor'; status: string }): void {
     const lang = save.language;
     const isMp = engine.config.mode === 'multiplayer';
     const isMpGuest = isMp && engine.config.multiplayerRole === 'guest';
@@ -508,11 +510,11 @@ export class BattleHUDController {
     if (this.objectiveEl) {
       if (isMp) {
         if (isMpLocal) {
-          this.objectiveEl.textContent = lang === 'zh-TW' ? '🎮 本機雙人 1v1' : '🎮 Local 1v1 PvP';
+          this.objectiveEl.innerHTML = `${svgIcon('gamepad', 14)} ${lang === 'zh-TW' ? '本機雙人 1v1' : 'Local 1v1 PvP'}`;
         } else if (isMpGuest) {
-          this.objectiveEl.textContent = lang === 'zh-TW' ? '🌐 線上 PvP · 紅方(右)' : '🌐 Online PvP · RED';
+          this.objectiveEl.innerHTML = `${svgIcon('globe', 14)} ${lang === 'zh-TW' ? '線上 PvP · 紅方(右)' : 'Online PvP · RED'}`;
         } else {
-          this.objectiveEl.textContent = lang === 'zh-TW' ? '🌐 線上 PvP · 秩序方(左)' : '🌐 Online PvP · ORDER';
+          this.objectiveEl.innerHTML = `${svgIcon('globe', 14)} ${lang === 'zh-TW' ? '線上 PvP · 秩序方(左)' : 'Online PvP · ORDER'}`;
         }
       } else if (engine.objective === 'survive_sunset') {
         const rem = Math.max(0, Math.ceil(engine.surviveDuration - engine.elapsedTime));
@@ -608,6 +610,30 @@ export class BattleHUDController {
     this.syncUserControlOverlay(engine, lang);
     this.syncUserControlCooldowns(engine);
     this.syncSpellDrawerCooldowns(engine, save);
+
+    // Live Online PvP Network Signal & RTT Indicator
+    const netEl = document.getElementById('hud-net-pill');
+    if (netEl) {
+      if (isMp && !isMpLocal && netInfo) {
+        netEl.style.display = 'inline-flex';
+        const sigIcon =
+          netInfo.quality === 'good'
+            ? svgIcon('signalGood', 14)
+            : netInfo.quality === 'fair'
+            ? svgIcon('signalFair', 14)
+            : svgIcon('signalPoor', 14);
+        const label =
+          netInfo.status === 'reconnecting'
+            ? lang === 'zh-TW'
+              ? '重連中...'
+              : 'Reconnecting...'
+            : `${netInfo.rttMs || '--'}ms${netInfo.quality === 'poor' ? (lang === 'zh-TW' ? ' 弱網模式' : ' LOW-BW') : ''}`;
+        const nextHtml = `${sigIcon}<span>${label}</span>`;
+        if (netEl.innerHTML !== nextHtml) netEl.innerHTML = nextHtml;
+      } else {
+        netEl.style.display = 'none';
+      }
+    }
 
     // Minimap
     this.drawMinimap(engine);
@@ -1033,9 +1059,9 @@ export function renderBattleResultModalHTML(
           <div class="swl-endless-loss-top">
             <h2 class="swl-endless-loss-headline">${headline}</h2>
             <div class="swl-endless-loss-stats">
-              <span>☠️ ${lang === 'zh-TW' ? '擊殺僵屍' : 'Deads Killed'}: ${result.kills}</span>
+              <span>${svgIcon('skull', 14)} ${lang === 'zh-TW' ? '擊殺僵屍' : 'Deads Killed'}: ${result.kills}</span>
               <span>⏱ ${formatDurationSWL(result.durationSec, lang)}</span>
-              <span>⛏️ ${result.goldMined}</span>
+              <span>${svgIcon('pickaxe', 14)} ${result.goldMined}</span>
             </div>
           </div>
           <div class="swl-endless-loss-actions">
@@ -1068,9 +1094,9 @@ export function renderBattleResultModalHTML(
           </p>
           <div class="swl-result-ledger">
             <span>⏱ ${formatDurationSWL(result.durationSec, lang)}</span>
-            <span>⚔️ ${lang === 'zh-TW' ? '擊殺' : 'Kills'}: ${result.kills}</span>
-            <span>🎯 ${lang === 'zh-TW' ? '爆頭' : 'Headshots'}: ${result.headshots}</span>
-            <span>⛏️ ${lang === 'zh-TW' ? '採金' : 'Gold'}: ${result.goldMined}</span>
+            <span>${svgIcon('swords', 14)} ${lang === 'zh-TW' ? '擊殺' : 'Kills'}: ${result.kills}</span>
+            <span>${svgIcon('target', 14)} ${lang === 'zh-TW' ? '爆頭' : 'Headshots'}: ${result.headshots}</span>
+            <span>${svgIcon('pickaxe', 14)} ${lang === 'zh-TW' ? '採金' : 'Gold'}: ${result.goldMined}</span>
           </div>
           <div class="swl-scroll-footer-actions">
             <button class="swl-scroll-splat-btn" id="btn-result-retry">
@@ -1114,7 +1140,7 @@ export function renderBattleResultModalHTML(
 
   const achHtml =
     newAchievements.length > 0
-      ? `<div class="swl-scroll-ach-line">🏆 +${newAchievements.length} ${lang === 'zh-TW' ? '項成就解鎖！' : 'Achievement(s) Unlocked!'}</div>`
+      ? `<div class="swl-scroll-ach-line">${svgIcon('trophy', 15)} +${newAchievements.length} ${lang === 'zh-TW' ? '項成就解鎖！' : 'Achievement(s) Unlocked!'}</div>`
       : '';
 
   const starsHtml =
@@ -1152,10 +1178,10 @@ export function renderBattleResultModalHTML(
         </div>
 
         <div class="swl-result-ledger">
-          <span>⚔️ ${lang === 'zh-TW' ? '擊殺' : 'Kills'}: ${result.kills}</span>
-          <span>🎯 ${lang === 'zh-TW' ? '爆頭' : 'Headshots'}: ${result.headshots}</span>
-          <span>⛏️ ${lang === 'zh-TW' ? '採金' : 'Gold'}: ${result.goldMined}</span>
-          <span>🛡 ${lang === 'zh-TW' ? '損失' : 'Lost'}: ${result.unitsLost}</span>
+          <span>${svgIcon('swords', 14)} ${lang === 'zh-TW' ? '擊殺' : 'Kills'}: ${result.kills}</span>
+          <span>${svgIcon('target', 14)} ${lang === 'zh-TW' ? '爆頭' : 'Headshots'}: ${result.headshots}</span>
+          <span>${svgIcon('pickaxe', 14)} ${lang === 'zh-TW' ? '採金' : 'Gold'}: ${result.goldMined}</span>
+          <span>${svgIcon('shield', 14)} ${lang === 'zh-TW' ? '損失' : 'Lost'}: ${result.unitsLost}</span>
         </div>
 
         <div class="swl-scroll-footer-actions">
@@ -1193,24 +1219,24 @@ export function renderPauseModalHTML(save: GlobalSaveData): string {
 
         <div class="swl-pause-quick-row">
           <button class="swl-quick-pill ${sfxOn ? 'on' : ''}" id="btn-pause-sfx">
-            <span>${sfxOn ? '🔊' : '🔇'}</span>
+            <span>${svgIcon(sfxOn ? 'soundOn' : 'soundOff', 18)}</span>
             <span>${lang === 'zh-TW' ? '音效' : 'SFX'}</span>
           </button>
           <button class="swl-quick-pill ${musicOn ? 'on' : ''}" id="btn-pause-music">
-            <span>${musicOn ? '🎵' : '🔕'}</span>
+            <span>${svgIcon(musicOn ? 'musicOn' : 'musicOff', 18)}</span>
             <span>${lang === 'zh-TW' ? '音樂' : 'BGM'}</span>
           </button>
           <button class="swl-quick-pill ${save.bloodEnabled ? 'on' : ''}" id="btn-pause-blood">
-            <span>🩸</span>
+            <span>${svgIcon('blood', 18)}</span>
             <span>${lang === 'zh-TW' ? '血跡' : 'Blood'}</span>
           </button>
         </div>
 
         <div class="swl-pause-btn-col">
           <button class="swl-btn-green" id="btn-pause-resume">▶ ${t(UI_TEXT.resume, lang)}</button>
-          <button class="swl-btn-blue" id="btn-pause-settings">⚙ ${t(UI_TEXT.settings, lang)}</button>
+          <button class="swl-btn-blue" id="btn-pause-settings">${svgIcon('gear', 15)} ${t(UI_TEXT.settings, lang)}</button>
           <button class="swl-btn-wood" id="btn-pause-restart">↺ ${t(UI_TEXT.restart, lang)}</button>
-          <button class="swl-btn-red" id="btn-pause-exit">🏳 ${t(UI_TEXT.surrender, lang)}</button>
+          <button class="swl-btn-red" id="btn-pause-exit">${svgIcon('flag', 15)} ${t(UI_TEXT.surrender, lang)}</button>
         </div>
       </div>
     </div>

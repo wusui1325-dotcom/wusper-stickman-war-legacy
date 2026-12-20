@@ -56,6 +56,26 @@ import {
 export const WORLD_WIDTH = 3200;
 export const MAX_POPULATION = 50;
 
+// Compact integer enum tables for v2 low-bandwidth multiplayer tuple/delta compression
+const NET_UNITS: UnitType[] = [
+  'miner','swordwrath','archidon','spearton','magikill','giant',
+  'clubman','native_spearman','minion','meric','golden_archidon','golden_spearton',
+  'elite_swordwrath','elite_spearton','elite_archidon','dead','riser_dead',
+  'toxic_dead','pouncer_dead','spearton_dead','giant_dead','giant_spearton_dead',
+  'deadkai','stone_giant','kai_rider','griffon','final_boss',
+];
+const NET_SKINS: SkinId[] = [
+  'classic','leaf','ice','savage','lava','salvage','undead','voltaic','vamp','pyroblaze',
+];
+const NET_STATES: BattleUnit['state'][] = [
+  'idle','move','mine','return_gold','attack','leap','block','stunned',
+  'garrisoned','crawling','rising','pouncing','dead',
+];
+const NET_CMDS: ArmyCommand[] = ['garrison', 'defend', 'attack'];
+const NET_PROJS: Projectile['kind'][] = [
+  'arrow','fire_arrow','spear','toxic_glob','magic_orb','turret_laser',
+];
+
 export interface ManualInputState {
   left: boolean;
   right: boolean;
@@ -193,6 +213,11 @@ export class GameEngine {
   private nextProjIdVal = 1;
   private nextMineIdVal = 1;
   private nextScrapIdVal = 1;
+  // v2 Multiplayer Delta Compression & Guest Dead-Reckoning State
+  private netFrameCounter = 0;
+  private lastNetUnitSig = new Map<number, string>();
+  private lastNetMineGold = new Map<number, number>();
+  private guestInterp = new Map<number, { tx: number; ty: number; tz: number; vx: number; age: number }>();
 
   constructor(config: BattleConfig, bloodEnabled = true) {
     this.config = config;
@@ -545,7 +570,7 @@ export class GameEngine {
         : cfg.weeklyMission
         ? cfg.weeklyMission.name['zh-TW']
         : 'BATTLE START!';
-    this.pushBanner(`⚔ ${bannerTitle}`, '#ffe84d');
+    this.pushBanner(bannerTitle, '#ffe84d');
 
     // Audio track
     if (this.biome === 'dead_forest') soundEngine.playTrack('deads');
@@ -1103,16 +1128,39 @@ export class GameEngine {
 
     const clampedDt = rawDt;
 
-    // Online Multiplayer Guest: Host is authoritative; Guest smoothly interpolates visuals & camera!
+    // Online Multiplayer Guest: Host is authoritative; Guest runs 60fps dead-reckoning + exponential smoothing!
     if (this.config.mode === 'multiplayer' && this.config.multiplayerRole === 'guest') {
+      this.elapsedTime += clampedDt;
       for (let i = this.banners.length - 1; i >= 0; i--) {
         this.banners[i].timer -= clampedDt;
         if (this.banners[i].timer <= 0) this.banners.splice(i, 1);
       }
       if (this.shakeAmount > 0) this.shakeAmount = Math.max(0, this.shakeAmount - clampedDt * 26);
+
+      const blend = 1 - Math.exp(-clampedDt * 13);
       for (const u of this.units) {
         u.animTime += clampedDt;
         if (u.hitFlashTimer > 0) u.hitFlashTimer = Math.max(0, u.hitFlashTimer - clampedDt);
+        if (u.state === 'attack' || u.state === 'leap') {
+          u.attackAnimProgress = Math.min(0.98, u.attackAnimProgress + clampedDt * 1.45);
+        }
+        const it = this.guestInterp.get(u.id);
+        if (it) {
+          it.age += clampedDt;
+          // Bounded dead-reckoning during poor-network jitter (max 0.35s extrapolation)
+          const predX = it.tx + (it.age <= 0.35 && (u.state === 'move' || u.state === 'return_gold') ? it.vx * it.age : 0);
+          u.x += (predX - u.x) * blend;
+          u.y += (it.ty - u.y) * blend;
+          u.jumpZ += (it.tz - u.jumpZ) * blend;
+        }
+      }
+      // Smooth local ballistic extrapolation for arrows/spears between 6Hz-16Hz snapshots
+      for (let i = this.projectiles.length - 1; i >= 0; i--) {
+        const pr = this.projectiles[i];
+        pr.x += pr.vx * clampedDt;
+        pr.z += pr.vz * clampedDt;
+        pr.vz -= 540 * clampedDt;
+        if (pr.z < -8 || pr.x < -80 || pr.x > WORLD_WIDTH + 80) this.projectiles.splice(i, 1);
       }
       this.updateParticlesAndTexts(clampedDt);
       const maxCam = Math.max(0, WORLD_WIDTH - this.viewportWidth);
@@ -2424,155 +2472,242 @@ export class GameEngine {
     }
   }
 
-  public exportNetworkSnapshot(): unknown {
+  public exportNetworkSnapshot(forceKeyframe = false): unknown {
+    this.netFrameCounter++;
+    const isKeyframe = forceKeyframe || this.netFrameCounter === 1 || this.netFrameCounter % 10 === 0;
+
+    // Pack units into compact integer tuples (~38 bytes each vs ~260 bytes JSON!)
+    // [id, typeIdx, skinIdx, xInt, yInt, zInt, hp, maxHp, stateIdx, apInt, flags, goldCarried, eqInt]
+    const currentIds = new Set<number>();
+    const changedUnits: number[][] = [];
+    for (const u of this.units) {
+      currentIds.add(u.id);
+      const tIdx = Math.max(0, NET_UNITS.indexOf(u.type));
+      const skIdx = Math.max(0, NET_SKINS.indexOf(u.skin));
+      const stIdx = Math.max(0, NET_STATES.indexOf(u.state));
+      const flags =
+        (u.team === 'enemy' ? 1 : 0) |
+        (u.facing > 0 ? 2 : 0) |
+        (u.isBlocking ? 4 : 0) |
+        (u.hasSpear ? 8 : 0) |
+        (u.hitFlashTimer > 0 ? 16 : 0) |
+        ((u.attackVariant & 3) << 5);
+      const tup = [
+        u.id,
+        tIdx,
+        skIdx,
+        Math.round(u.x),
+        Math.round(u.y * 1000),
+        Math.round(u.jumpZ),
+        Math.round(u.hp),
+        Math.round(u.maxHp),
+        stIdx,
+        Math.round(u.attackAnimProgress * 100),
+        flags,
+        Math.round(u.goldCarried),
+        Math.round((u.earthquakeAnimTimer || 0) * 100),
+      ];
+      const sig = tup.join(',');
+      if (isKeyframe || this.lastNetUnitSig.get(u.id) !== sig) {
+        this.lastNetUnitSig.set(u.id, sig);
+        changedUnits.push(tup);
+      }
+    }
+
+    const removedIds: number[] = [];
+    for (const oldId of Array.from(this.lastNetUnitSig.keys())) {
+      if (!currentIds.has(oldId)) {
+        this.lastNetUnitSig.delete(oldId);
+        removedIds.push(oldId);
+      }
+    }
+
+    // Only transmit mines whose gold changed (or all on keyframe)
+    const changedMines: number[][] = [];
+    for (const m of this.mines) {
+      const g = Math.round(m.gold);
+      if (isKeyframe || this.lastNetMineGold.get(m.id) !== g) {
+        this.lastNetMineGold.set(m.id, g);
+        changedMines.push([m.id, g]);
+      }
+    }
+
+    // Compact queues: [typeIdx, remTenths, totalTenths, cost]
+    const packQ = (q: TrainingQueueItem[]) =>
+      q.map((item) => [
+        Math.max(0, NET_UNITS.indexOf(item.type)),
+        Math.round(item.remaining * 10),
+        Math.round(item.totalTime * 10),
+        item.cost,
+      ]);
+
+    // Compact projectiles: [id, teamBit, kindIdx, x, yInt, z, vx, vz]
+    const projs = this.projectiles.map((pr) => [
+      pr.id,
+      pr.team === 'enemy' ? 1 : 0,
+      Math.max(0, NET_PROJS.indexOf(pr.kind)),
+      Math.round(pr.x),
+      Math.round(pr.y * 100),
+      Math.round(pr.z),
+      Math.round(pr.vx),
+      Math.round(pr.vz),
+    ]);
+
     return {
-      t: Math.round(this.elapsedTime * 100) / 100,
+      v: 2,
+      kf: isKeyframe ? 1 : 0,
+      t: Math.round(this.elapsedTime * 10) / 10,
       pg: Math.floor(this.playerGold),
       eg: Math.floor(this.enemyGold),
-      pc: this.playerCommand,
-      ec: this.enemyCommand,
-      pq: this.playerQueue.map((q) => ({ type: q.type, totalTime: q.totalTime, remaining: Math.round(q.remaining * 100) / 100, cost: q.cost })),
-      eq: this.enemyQueue.map((q) => ({ type: q.type, totalTime: q.totalTime, remaining: Math.round(q.remaining * 100) / 100, cost: q.cost })),
-      ps: { hp: Math.round(this.playerStatue.hp), maxHp: this.playerStatue.maxHp, cp: this.playerStatue.crumbleProgress, hs: this.playerStatue.hitShake },
-      es: { hp: Math.round(this.enemyStatue.hp), maxHp: this.enemyStatue.maxHp, cp: this.enemyStatue.crumbleProgress, hs: this.enemyStatue.hitShake },
-      m: this.mines.map((m) => ({ id: m.id, g: Math.round(m.gold) })),
-      u: this.units.map((u) => ({
-        id: u.id,
-        tp: u.type,
-        tm: u.team,
-        sk: u.skin,
-        x: Math.round(u.x * 10) / 10,
-        y: Math.round(u.y * 1000) / 1000,
-        z: Math.round(u.jumpZ * 10) / 10,
-        f: u.facing,
-        hp: Math.round(u.hp),
-        mhp: u.maxHp,
-        st: u.state,
-        at: Math.round(u.animTime * 100) / 100,
-        ap: Math.round(u.attackAnimProgress * 100) / 100,
-        av: u.attackVariant,
-        bl: u.isBlocking ? 1 : 0,
-        sp: u.hasSpear ? 1 : 0,
-        wt: u.weaponTier,
-        arm: u.armorTier,
-        sc: u.sizeScale,
-        ms: u.moveSpeed,
-        gc: Math.round(u.goldCarried),
-        gcap: u.goldCapacity,
-        hf: u.hitFlashTimer > 0 ? 1 : 0,
-        hb: Math.round(u.headbuttCooldown * 100) / 100,
-        eq: Math.round((u.earthquakeAnimTimer || 0) * 100) / 100,
-        dt: Math.round(u.deathTimer * 100) / 100,
-      })),
-      pr: this.projectiles.map((pr) => ({
-        id: pr.id,
-        tm: pr.team,
-        st: pr.shooterType,
-        sk: pr.skin,
-        k: pr.kind,
-        x: Math.round(pr.x),
-        y: Math.round(pr.y * 100) / 100,
-        z: Math.round(pr.z),
-        vx: Math.round(pr.vx),
-        vz: Math.round(pr.vz),
-      })),
+      pc: Math.max(0, NET_CMDS.indexOf(this.playerCommand)),
+      ec: Math.max(0, NET_CMDS.indexOf(this.enemyCommand)),
+      pq: packQ(this.playerQueue),
+      eq: packQ(this.enemyQueue),
+      ps: [Math.round(this.playerStatue.hp), this.playerStatue.maxHp, Math.round(this.playerStatue.crumbleProgress * 100)],
+      es: [Math.round(this.enemyStatue.hp), this.enemyStatue.maxHp, Math.round(this.enemyStatue.crumbleProgress * 100)],
+      m: changedMines,
+      u: changedUnits,
+      ru: removedIds,
+      pr: projs,
       fin: this.finished ? 1 : 0,
     };
   }
 
   public applyNetworkSnapshot(raw: any): void {
-    if (!raw || typeof raw !== 'object') return;
+    if (!raw || typeof raw !== 'object' || raw.v !== 2) return;
+    const prevElapsed = this.elapsedTime;
+    const dtSnap = Math.max(0.05, Math.min(0.45, (raw.t ?? prevElapsed) - prevElapsed || 0.1));
     this.elapsedTime = raw.t ?? this.elapsedTime;
     this.playerGold = raw.pg ?? this.playerGold;
     this.enemyGold = raw.eg ?? this.enemyGold;
-    this.playerCommand = raw.pc ?? this.playerCommand;
-    this.enemyCommand = raw.ec ?? this.enemyCommand;
-    if (Array.isArray(raw.pq)) this.playerQueue = raw.pq;
-    if (Array.isArray(raw.eq)) this.enemyQueue = raw.eq;
-    if (raw.ps) {
-      this.playerStatue.hp = raw.ps.hp;
-      this.playerStatue.maxHp = raw.ps.maxHp;
-      this.playerStatue.crumbleProgress = raw.ps.cp;
-      this.playerStatue.hitShake = raw.ps.hs;
+    this.playerCommand = NET_CMDS[raw.pc] || this.playerCommand;
+    this.enemyCommand = NET_CMDS[raw.ec] || this.enemyCommand;
+
+    const unpackQ = (arr: any[]): TrainingQueueItem[] =>
+      arr.map((q) => ({
+        type: (NET_UNITS[q[0]] || 'miner') as OrderUnitType,
+        remaining: (q[1] || 0) / 10,
+        totalTime: Math.max(0.1, (q[2] || 10) / 10),
+        cost: q[3] || 0,
+      }));
+    if (Array.isArray(raw.pq)) this.playerQueue = unpackQ(raw.pq);
+    if (Array.isArray(raw.eq)) this.enemyQueue = unpackQ(raw.eq);
+
+    if (Array.isArray(raw.ps)) {
+      this.playerStatue.hp = raw.ps[0];
+      this.playerStatue.maxHp = raw.ps[1];
+      this.playerStatue.crumbleProgress = (raw.ps[2] || 0) / 100;
     }
-    if (raw.es) {
-      this.enemyStatue.hp = raw.es.hp;
-      this.enemyStatue.maxHp = raw.es.maxHp;
-      this.enemyStatue.crumbleProgress = raw.es.cp;
-      this.enemyStatue.hitShake = raw.es.hs;
+    if (Array.isArray(raw.es)) {
+      this.enemyStatue.hp = raw.es[0];
+      this.enemyStatue.maxHp = raw.es[1];
+      this.enemyStatue.crumbleProgress = (raw.es[2] || 0) / 100;
     }
     if (Array.isArray(raw.m)) {
       for (const sm of raw.m) {
-        const mine = this.mines.find((m) => m.id === sm.id);
-        if (mine) mine.gold = sm.g;
+        const mine = this.mines.find((m) => m.id === sm[0]);
+        if (mine) mine.gold = sm[1];
       }
     }
+
+    const byId = new Map(this.units.map((u) => [u.id, u]));
+    const isKeyframe = !!raw.kf;
+    const kfKeepIds = new Set<number>();
+
+    if (Array.isArray(raw.ru)) {
+      for (const rid of raw.ru) {
+        byId.delete(rid);
+        this.guestInterp.delete(rid);
+      }
+    }
+
     if (Array.isArray(raw.u)) {
-      const existing = new Map(this.units.map((u) => [u.id, u]));
-      const nextUnits: BattleUnit[] = [];
-      for (const su of raw.u) {
-        const prev = existing.get(su.id);
+      for (const tu of raw.u) {
+        const id = tu[0];
+        kfKeepIds.add(id);
+        const uType = NET_UNITS[tu[1]] || 'swordwrath';
+        const uSkin = NET_SKINS[tu[2]] || 'classic';
+        const tx = tu[3];
+        const ty = tu[4] / 1000;
+        const tz = tu[5];
+        const hp = tu[6];
+        const maxHp = tu[7];
+        const st = NET_STATES[tu[8]] || 'idle';
+        const ap = tu[9] / 100;
+        const flags = tu[10] || 0;
+        const team: Team = (flags & 1) ? 'enemy' : 'player';
+        const facing: 1 | -1 = (flags & 2) ? 1 : -1;
+        const isBlocking = Boolean(flags & 4);
+        const hasSpear = Boolean(flags & 8);
+        const hitFlash = Boolean(flags & 16);
+        const attackVariant = (flags >> 5) & 3;
+        const goldCarried = tu[11] || 0;
+        const eqAnim = (tu[12] || 0) / 100;
+
+        const prev = byId.get(id);
         if (prev) {
-          prev.x = prev.x + (su.x - prev.x) * 0.6;
-          prev.y = prev.y + (su.y - prev.y) * 0.6;
-          prev.jumpZ = prev.jumpZ + (su.z - prev.jumpZ) * 0.6;
-          prev.facing = su.f;
-          prev.hp = su.hp;
-          prev.maxHp = su.mhp;
-          prev.state = su.st;
-          prev.animTime = su.at;
-          prev.attackAnimProgress = su.ap;
-          prev.attackVariant = su.av;
-          prev.isBlocking = !!su.bl;
-          prev.hasSpear = !!su.sp;
-          prev.weaponTier = su.wt;
-          prev.armorTier = su.arm;
-          prev.goldCarried = su.gc;
-          prev.hitFlashTimer = su.hf ? 0.1 : 0;
-          prev.headbuttCooldown = su.hb;
-          prev.earthquakeAnimTimer = su.eq;
-          prev.deathTimer = su.dt;
-          nextUnits.push(prev);
+          const prevInterp = this.guestInterp.get(id);
+          const estVx = prevInterp ? Math.max(-220, Math.min(220, (tx - prevInterp.tx) / dtSnap)) : 0;
+          this.guestInterp.set(id, { tx, ty, tz, vx: estVx, age: 0 });
+          // Snap only if wildly desynced (>260px), otherwise let 60fps exponential blend handle it!
+          if (Math.abs(tx - prev.x) > 260) {
+            prev.x = tx;
+            prev.y = ty;
+            prev.jumpZ = tz;
+          }
+          prev.facing = facing;
+          prev.hp = hp;
+          prev.maxHp = maxHp;
+          prev.state = st;
+          prev.attackAnimProgress = ap;
+          prev.attackVariant = attackVariant;
+          prev.isBlocking = isBlocking;
+          prev.hasSpear = hasSpear;
+          prev.goldCarried = goldCarried;
+          if (hitFlash) prev.hitFlashTimer = 0.1;
+          prev.earthquakeAnimTimer = eqAnim;
         } else {
-          nextUnits.push({
-            id: su.id,
-            type: su.tp,
-            team: su.tm,
-            skin: su.sk,
-            x: su.x,
-            y: su.y,
+          const stats = UNIT_STATS[uType];
+          this.guestInterp.set(id, { tx, ty, tz, vx: 0, age: 0 });
+          byId.set(id, {
+            id,
+            type: uType,
+            team,
+            skin: uSkin,
+            x: tx,
+            y: ty,
             vx: 0,
             vy: 0,
-            facing: su.f,
-            hp: su.hp,
-            maxHp: su.mhp,
-            damage: 10,
-            attackRange: 40,
-            attackCooldown: 1,
+            facing,
+            hp,
+            maxHp,
+            damage: stats.baseDamage,
+            attackRange: stats.attackRange,
+            attackCooldown: stats.attackCooldown,
             attackTimer: 0,
-            moveSpeed: su.ms || 90,
-            sizeScale: su.sc || 1,
-            state: su.st,
-            animTime: su.at,
-            attackAnimProgress: su.ap,
+            moveSpeed: stats.moveSpeed,
+            sizeScale: stats.sizeScale,
+            state: st,
+            animTime: Math.random() * 2,
+            attackAnimProgress: ap,
             attackDealtHit: false,
-            attackVariant: su.av,
+            attackVariant,
             assignedMineId: null,
-            goldCarried: su.gc || 0,
-            goldCapacity: su.gcap || 45,
+            goldCarried,
+            goldCapacity: 45,
             mineProgress: 0,
             isUserControlled: false,
-            hasSpear: !!su.sp,
+            hasSpear,
             leapCooldown: 0,
-            headbuttCooldown: su.hb || 0,
+            headbuttCooldown: 0,
             earthquakeCooldown: 0,
-            earthquakeAnimTimer: su.eq || 0,
+            earthquakeAnimTimer: eqAnim,
             summonCooldown: 0,
             pounceCooldown: 0,
-            isBlocking: !!su.bl,
+            isBlocking,
             blockChance: 0,
-            weaponTier: su.wt || 2,
-            armorTier: su.arm || 2,
+            weaponTier: 2,
+            armorTier: 2,
             stunTimer: 0,
             slowTimer: 0,
             freezeTimer: 0,
@@ -2584,34 +2719,44 @@ export class GameEngine {
             madnessTimer: 0,
             voltaicCharge: 0,
             pyroTags: 0,
-            hitFlashTimer: su.hf ? 0.1 : 0,
-            deathTimer: su.dt || 2.6,
+            hitFlashTimer: hitFlash ? 0.1 : 0,
+            deathTimer: 2.6,
             riseProgress: 1,
-            jumpZ: su.z || 0,
+            jumpZ: tz,
             jumpVz: 0,
             stuckArrows: [],
           });
         }
       }
-      this.units = nextUnits;
     }
+
+    if (isKeyframe) {
+      for (const id of Array.from(byId.keys())) {
+        if (!kfKeepIds.has(id)) {
+          byId.delete(id);
+          this.guestInterp.delete(id);
+        }
+      }
+    }
+    this.units = Array.from(byId.values());
+
     if (Array.isArray(raw.pr)) {
       this.projectiles = raw.pr.map((sp: any) => ({
-        id: sp.id,
-        team: sp.tm,
+        id: sp[0],
+        team: sp[1] ? 'enemy' : 'player',
         shooterId: 0,
-        shooterType: sp.st,
-        skin: sp.sk,
-        kind: sp.k,
-        x: sp.x,
-        y: sp.y,
-        z: sp.z,
-        vx: sp.vx,
+        shooterType: 'archidon',
+        skin: 'classic',
+        kind: NET_PROJS[sp[2]] || 'arrow',
+        x: sp[3],
+        y: (sp[4] || 50) / 100,
+        z: sp[5],
+        vx: sp[6],
         vy: 0,
-        vz: sp.vz,
+        vz: sp[7],
         damage: 0,
         isHeadshotCapable: false,
-        life: 2,
+        life: 1.8,
         fromUserControl: false,
         hasHit: false,
       }));
@@ -2622,7 +2767,7 @@ export class GameEngine {
     if (this.finished) return;
     this.finished = true;
     const guestWon = !hostWon;
-    this.pushBanner(guestWon ? '🏆 勝利！摧毀了秩序雕像！' : '💀 戰敗！我方雕像已崩塌！', guestWon ? '#ffe84d' : '#ff5252');
+    this.pushBanner(guestWon ? '勝利！摧毀了秩序雕像！' : '戰敗！我方雕像已崩塌！', guestWon ? '#ffe84d' : '#ff5252');
     const result: BattleResult = {
       victory: guestWon,
       mode: 'multiplayer',
