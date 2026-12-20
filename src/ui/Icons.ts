@@ -33,7 +33,11 @@ export type IconName =
   | 'signalPoor'
   | 'bolt'
   | 'radar'
-  | 'user';
+  | 'user'
+  | 'clock'
+  | 'chevronRight'
+  | 'chevronLeft'
+  | 'close';
 
 const PATHS: Record<IconName, string> = {
   swords: `<path d="M5 19L19 5M14 4h6v6M4 14l6 6M19 19L5 5M10 4H4v6M20 14l-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
@@ -71,6 +75,10 @@ const PATHS: Record<IconName, string> = {
   bolt: `<polygon points="13,2 4.5,13.5 11.5,13.5 10.5,22 19.5,10.5 12.5,10.5" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="currentColor" fill-opacity="0.22"/>`,
   radar: `<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8" fill="none" opacity="0.55"/><circle cx="12" cy="12" r="5" stroke="currentColor" stroke-width="1.8" fill="none" opacity="0.8"/><path d="M12 12L18.4 5.6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/>`,
   user: `<circle cx="12" cy="8" r="3.6" stroke="currentColor" stroke-width="2" fill="none"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>`,
+  clock: `<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 7v5l3.5 2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
+  chevronRight: `<path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
+  chevronLeft: `<path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
+  close: `<path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>`,
 };
 
 export function svgIcon(name: IconName, size = 16, cls = ''): string {

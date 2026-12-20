@@ -215,8 +215,8 @@ export class BattleHUDController {
 
         <div class="hud-banner-stack" id="hud-banners"></div>
 
-        <!-- OFFICIAL ORDER / CHAOS WOODEN SPELL DRAWER -->
-        <div class="swl-wood-modal spell-drawer hud-interactive" id="hud-spell-drawer" style="display:none;"></div>
+        <!-- OFFICIAL STICK WAR: LEGACY HORIZONTAL WOODEN SPELL BAR -->
+        <div class="swl-battle-spellbar hud-interactive" id="hud-spell-drawer" style="display:none;"></div>
 
         <!-- MOBILE & DESKTOP USER CONTROL OVERLAY (Bottom-Left Virtual Joystick + Bottom-Right Official Black-Outline Action Circles!) -->
         <div class="swl-uc-layer" id="hud-uc-layer"></div>
@@ -313,12 +313,14 @@ export class BattleHUDController {
       engine.selectUnitForControl(null);
     });
 
-    document.getElementById('btn-spell-drawer')?.addEventListener('click', (e) => {
+    const spellToggleBtn = document.getElementById('btn-spell-drawer');
+    spellToggleBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       (e.currentTarget as HTMLElement).blur();
       this.spellDrawerOpen = !this.spellDrawerOpen;
+      spellToggleBtn.classList.toggle('is-open', this.spellDrawerOpen);
       if (this.spellDrawerEl) {
-        this.spellDrawerEl.style.display = this.spellDrawerOpen ? 'block' : 'none';
+        this.spellDrawerEl.style.display = this.spellDrawerOpen ? 'flex' : 'none';
         if (this.spellDrawerOpen) this.renderSpellDrawer(engine, save, callbacks.onCastSpell);
       }
     });
@@ -363,7 +365,11 @@ export class BattleHUDController {
   ): void {
     if (!this.spellDrawerEl) return;
     const lang = save.language;
+    const isOrder = this.spellDrawerTab === 'order';
     const filtered = SPELL_LIST.filter((id) => SPELLS[id].category === this.spellDrawerTab);
+    this.spellDrawerEl.classList.toggle('is-order', isOrder);
+    this.spellDrawerEl.classList.toggle('is-chaos', !isOrder);
+
     const items = filtered
       .map((id) => {
         const sp = SPELLS[id];
@@ -372,51 +378,65 @@ export class BattleHUDController {
         const cdSec = Math.ceil(rem);
         const cdPct = rem > 0 ? Math.min(100, (rem / sp.cooldown) * 100) : 0;
         const orbUrl = ASSETS.spells[id];
+        const ownedCls = inv > 0 ? 'has-stock' : '';
         return `
-        <button class="swl-spell-orb-card ${sp.category} ${rem > 0 ? 'on-cd' : ''}" data-cast-spell="${id}" title="${t(sp.name, lang)} — ${t(sp.description, lang)}" ${rem <= 0 ? '' : 'disabled'}>
-          <span class="swl-orb-qty-tag" data-spell-qty="${id}">${inv}</span>
+        <button type="button" class="swl-orb-slot ${sp.category} ${ownedCls} ${rem > 0 ? 'on-cd' : ''}" data-cast-spell="${id}" title="${t(sp.name, lang)} — ${t(sp.description, lang)}" ${rem <= 0 ? '' : 'disabled'}>
+          <span class="swl-orb-qty-tag ${ownedCls}" data-spell-qty="${id}">${inv}</span>
           <div class="swl-orb-bowl-stage">
-            <div class="swl-orb-img-wrap">
-              <img src="${orbUrl}" alt="${t(sp.name, lang)}" class="swl-orb-img" />
+            <div class="swl-crystal-orb ${sp.category}">
+              <img src="${orbUrl}" alt="${t(sp.name, lang)}" class="swl-orb-emblem" />
               <div class="swl-orb-cd-sweep" data-spell-cd-sweep="${id}" style="opacity:${rem > 0 ? 1 : 0}; background:conic-gradient(rgba(10,14,24,0.78) ${cdPct * 3.6}deg, transparent 0deg);"></div>
               <span class="swl-orb-cd-num" data-spell-cd-num="${id}" style="display:${rem > 0 ? 'flex' : 'none'};">${cdSec}s</span>
             </div>
-            <div class="swl-orb-wood-bowl"></div>
+            <div class="swl-wood-pedestal"></div>
           </div>
-          <span class="swl-orb-name">${t(sp.name, lang)}</span>
           <span class="swl-orb-price-pill ${inv > 0 ? 'owned' : ''}" data-spell-cost="${id}">
-            ${inv > 0 ? (lang === 'zh-TW' ? '施放' : 'CAST') : `<img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" />${sp.cost}`}
+            ${inv > 0
+              ? (lang === 'zh-TW' ? '施放' : 'CAST')
+              : `<img src="${ASSETS.ui.gemIcon}" class="swl-pill-gem-ico" alt="" /><span class="swl-pill-cost-num">${sp.cost}</span>`
+            }
           </span>
+          <span class="swl-orb-label">${t(sp.name, lang)}</span>
         </button>
       `;
       })
       .join('');
 
-    const isOrder = this.spellDrawerTab === 'order';
     const firstSpell = SPELLS[filtered[0]];
+    const factionCrest = isOrder
+      ? `<span class="swl-shelf-crest order">${svgIcon('crown', 20)}</span>`
+      : `<span class="swl-shelf-crest chaos">${svgIcon('skull', 20)}</span>`;
+
     this.spellDrawerEl.innerHTML = `
-      <div class="swl-drawer-head">
-        <div class="swl-drawer-tabs">
-          <button class="swl-drawer-tab order ${isOrder ? 'active' : ''}" data-spell-tab="order">
-            ${svgIcon('crown', 15)} ${lang === 'zh-TW' ? '秩序法術' : 'ORDER'}
-          </button>
-          <button class="swl-drawer-tab chaos ${!isOrder ? 'active' : ''}" data-spell-tab="chaos">
-            ${svgIcon('skull', 15)} ${lang === 'zh-TW' ? '混沌法術' : 'CHAOS'}
-          </button>
+      <div class="swl-spellbar-main">
+        <div class="swl-spellbar-shelf ${isOrder ? 'order-cloth-runner' : 'chaos-cloth-runner'}">
+          ${factionCrest}
+          <div class="swl-spellbar-orbs">${items}</div>
         </div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <button type="button" class="swl-drawer-flip-btn" data-spell-tab="${isOrder ? 'chaos' : 'order'}" title="${lang === 'zh-TW' ? '切換秩序/混沌法術頁' : 'Switch Order / Chaos Page'}">
-            ${isOrder ? '▶' : '◀'}
-          </button>
-          <span class="swl-gem-badge"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ∞</span>
-          <button class="swl-red-x-btn" id="btn-close-spells">✕</button>
-        </div>
+        <button type="button" class="swl-bar-switch-btn ${isOrder ? 'to-chaos' : 'to-order'}" data-spell-tab="${isOrder ? 'chaos' : 'order'}" title="${lang === 'zh-TW' ? (isOrder ? '切換至混沌法術' : '切換至秩序法術') : (isOrder ? 'Switch to Chaos Spells' : 'Switch to Order Spells')}">
+          ${isOrder ? svgIcon('chevronRight', 24) : svgIcon('chevronLeft', 24)}
+        </button>
       </div>
-      <div class="spell-mini-grid ${isOrder ? 'order-cloth-bg' : 'chaos-cloth-bg'}">${items}</div>
-      <div class="swl-drawer-foot" id="swl-spell-drawer-tip">
-        <strong class="swl-drawer-tip-name">${t(firstSpell.name, lang)}</strong>
-        <span class="swl-drawer-tip-desc">${t(firstSpell.description, lang)}</span>
-        <span class="swl-drawer-cd-tag">⏱ 2s</span>
+      <div class="swl-spellbar-strip">
+        <div class="swl-strip-tabs">
+          <button type="button" class="swl-strip-tab order ${isOrder ? 'active' : ''}" data-spell-tab="order">
+            ${svgIcon('crown', 13)} ${lang === 'zh-TW' ? '秩序' : 'ORDER'}
+          </button>
+          <button type="button" class="swl-strip-tab chaos ${!isOrder ? 'active' : ''}" data-spell-tab="chaos">
+            ${svgIcon('skull', 13)} ${lang === 'zh-TW' ? '混沌' : 'CHAOS'}
+          </button>
+        </div>
+        <div class="swl-strip-tip" id="swl-spell-drawer-tip">
+          <strong class="swl-drawer-tip-name">${t(firstSpell.name, lang)}</strong>
+          <span class="swl-drawer-tip-desc">${t(firstSpell.description, lang)}</span>
+          <span class="swl-drawer-cd-tag">${svgIcon('clock', 12)} ${firstSpell.cooldown}s</span>
+        </div>
+        <div class="swl-strip-right">
+          <span class="swl-gem-badge"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" alt="" /> ∞</span>
+          <button type="button" class="swl-red-x-btn swl-strip-close" id="btn-close-spells" title="${lang === 'zh-TW' ? '關閉法術欄' : 'Close Spells'}">
+            ${svgIcon('close', 14)}
+          </button>
+        </div>
       </div>
     `;
 
@@ -431,19 +451,23 @@ export class BattleHUDController {
     document.getElementById('btn-close-spells')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.spellDrawerOpen = false;
+      document.getElementById('btn-spell-drawer')?.classList.remove('is-open');
       if (this.spellDrawerEl) this.spellDrawerEl.style.display = 'none';
     });
 
     const tipEl = this.spellDrawerEl.querySelector<HTMLElement>('#swl-spell-drawer-tip');
     this.spellDrawerEl.querySelectorAll<HTMLButtonElement>('[data-cast-spell]').forEach((btn) => {
       const sid = btn.dataset.castSpell as SpellId;
-      btn.addEventListener('pointerenter', () => {
+      const showTip = () => {
         if (!tipEl) return;
         const sp = SPELLS[sid];
-        tipEl.innerHTML = `<strong class="swl-drawer-tip-name">${t(sp.name, lang)}</strong><span class="swl-drawer-tip-desc">${t(sp.description, lang)}</span><span class="swl-drawer-cd-tag">⏱ ${sp.cooldown}s</span>`;
-      });
+        tipEl.innerHTML = `<strong class="swl-drawer-tip-name">${t(sp.name, lang)}</strong><span class="swl-drawer-tip-desc">${t(sp.description, lang)}</span><span class="swl-drawer-cd-tag">${svgIcon('clock', 12)} ${sp.cooldown}s</span>`;
+      };
+      btn.addEventListener('pointerenter', showTip);
+      btn.addEventListener('focus', showTip);
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        showTip();
         onCastSpell(sid);
         this.syncSpellDrawerCooldowns(engine, save);
       });
@@ -459,11 +483,16 @@ export class BattleHUDController {
       const rem = engine.spellCooldowns[id] || 0;
       const inv = save.spellInventory[id] || 0;
       const onCd = rem > 0;
+      const hasStock = inv > 0;
       btn.disabled = onCd;
       btn.classList.toggle('on-cd', onCd);
+      btn.classList.toggle('has-stock', hasStock);
 
       const qtyEl = btn.querySelector<HTMLElement>(`[data-spell-qty="${id}"]`);
-      if (qtyEl && qtyEl.textContent !== String(inv)) qtyEl.textContent = String(inv);
+      if (qtyEl) {
+        qtyEl.classList.toggle('has-stock', hasStock);
+        if (qtyEl.textContent !== String(inv)) qtyEl.textContent = String(inv);
+      }
 
       const sweep = btn.querySelector<HTMLElement>(`[data-spell-cd-sweep="${id}"]`);
       if (sweep) {
@@ -482,11 +511,10 @@ export class BattleHUDController {
       }
       const costEl = btn.querySelector<HTMLElement>(`[data-spell-cost="${id}"]`);
       if (costEl) {
-        const wantOwned = inv > 0;
-        costEl.classList.toggle('owned', wantOwned);
-        const wantHtml = wantOwned
-          ? lang === 'zh-TW' ? '施放' : 'CAST'
-          : `<img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" />${sp.cost}`;
+        costEl.classList.toggle('owned', hasStock);
+        const wantHtml = hasStock
+          ? (lang === 'zh-TW' ? '施放' : 'CAST')
+          : `<img src="${ASSETS.ui.gemIcon}" class="swl-pill-gem-ico" alt="" /><span class="swl-pill-cost-num">${sp.cost}</span>`;
         if (costEl.innerHTML !== wantHtml) costEl.innerHTML = wantHtml;
       }
     });
@@ -1060,7 +1088,7 @@ export function renderBattleResultModalHTML(
             <h2 class="swl-endless-loss-headline">${headline}</h2>
             <div class="swl-endless-loss-stats">
               <span>${svgIcon('skull', 14)} ${lang === 'zh-TW' ? '擊殺僵屍' : 'Deads Killed'}: ${result.kills}</span>
-              <span>⏱ ${formatDurationSWL(result.durationSec, lang)}</span>
+              <span>${svgIcon('clock', 14)} ${formatDurationSWL(result.durationSec, lang)}</span>
               <span>${svgIcon('pickaxe', 14)} ${result.goldMined}</span>
             </div>
           </div>
@@ -1093,7 +1121,7 @@ export function renderBattleResultModalHTML(
             }
           </p>
           <div class="swl-result-ledger">
-            <span>⏱ ${formatDurationSWL(result.durationSec, lang)}</span>
+            <span>${svgIcon('clock', 14)} ${formatDurationSWL(result.durationSec, lang)}</span>
             <span>${svgIcon('swords', 14)} ${lang === 'zh-TW' ? '擊殺' : 'Kills'}: ${result.kills}</span>
             <span>${svgIcon('target', 14)} ${lang === 'zh-TW' ? '爆頭' : 'Headshots'}: ${result.headshots}</span>
             <span>${svgIcon('pickaxe', 14)} ${lang === 'zh-TW' ? '採金' : 'Gold'}: ${result.goldMined}</span>

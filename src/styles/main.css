@@ -5036,3 +5036,496 @@ button:disabled {
   margin-top: 12px;
   justify-content: center;
 }
+
+
+/* =========================================================
+   OFFICIAL STICK WAR: LEGACY IN-BATTLE HORIZONTAL SPELL BAR
+   (Wooden plank shelf + Order blue / Chaos emerald cloth runner
+    + glossy crystal spheres on wooden bowls + big round arrow)
+   ========================================================= */
+.swl-spell-bolt-btn.is-open {
+  z-index: 48;
+  border-color: #fff2a6;
+  box-shadow: 0 0 0 3px #362204, 0 0 18px rgba(255, 224, 54, 0.85), 0 4px 14px rgba(0, 0, 0, 0.6);
+  transform: scale(1.06);
+}
+
+.swl-battle-spellbar {
+  position: fixed;
+  top: calc(var(--safe-top) + clamp(94px, 9.8vw, 110px));
+  left: calc(var(--safe-left) + clamp(68px, 7.6vw, 80px));
+  max-width: calc(100vw - clamp(232px, 26vw, 290px));
+  z-index: 46;
+  display: none;
+  flex-direction: column;
+  gap: 0;
+  border-radius: 14px;
+  border: 3.5px solid #241103;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 212, 130, 0.08) 0px,
+      rgba(255, 212, 130, 0.08) 2px,
+      rgba(0, 0, 0, 0.08) 2px,
+      rgba(0, 0, 0, 0.08) 6px
+    ),
+    linear-gradient(180deg, #b8732a 0%, #8c4f15 48%, #613209 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 232, 166, 0.5),
+    inset 0 -3px 0 rgba(36, 17, 3, 0.65),
+    0 10px 26px rgba(0, 0, 0, 0.68);
+  padding: 6px 8px 5px;
+  animation: swlSpellBarSlide 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.05);
+}
+
+@keyframes swlSpellBarSlide {
+  from {
+    opacity: 0;
+    transform: translateX(-14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.swl-spellbar-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.swl-spellbar-shelf {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border-radius: 10px;
+  border: 2.5px solid #2f1704;
+  padding: 6px 8px 4px;
+  overflow: hidden;
+  box-shadow:
+    inset 0 3px 8px rgba(0, 0, 0, 0.48),
+    inset 0 -2px 0 rgba(255, 220, 145, 0.25);
+}
+
+/* Official wooden table + draped royal blue Order cloth runner */
+.swl-spellbar-shelf.order-cloth-runner {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(128, 74, 22, 0.92) 0%,
+      rgba(128, 74, 22, 0.92) 11%,
+      rgba(18, 128, 232, 0.94) 13%,
+      rgba(12, 92, 184, 0.96) 50%,
+      rgba(18, 128, 232, 0.94) 87%,
+      rgba(128, 74, 22, 0.92) 89%,
+      rgba(128, 74, 22, 0.92) 100%
+    );
+}
+
+/* Official wooden table + draped emerald Chaos cloth runner */
+.swl-spellbar-shelf.chaos-cloth-runner {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(128, 74, 22, 0.92) 0%,
+      rgba(128, 74, 22, 0.92) 11%,
+      rgba(26, 118, 66, 0.95) 13%,
+      rgba(14, 78, 43, 0.97) 50%,
+      rgba(26, 118, 66, 0.95) 87%,
+      rgba(128, 74, 22, 0.92) 89%,
+      rgba(128, 74, 22, 0.92) 100%
+    );
+}
+
+.swl-shelf-crest {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(2.8);
+  pointer-events: none;
+  opacity: 0.14;
+  z-index: 0;
+}
+.swl-shelf-crest.order {
+  color: #ffd83b;
+}
+.swl-shelf-crest.chaos {
+  color: #041208;
+}
+
+.swl-spellbar-orbs {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  padding: 2px 2px 1px;
+}
+.swl-spellbar-orbs::-webkit-scrollbar {
+  display: none;
+}
+
+/* Individual Official Spell Orb Slot (NO boxy card border!) */
+.swl-orb-slot {
+  position: relative;
+  flex: 0 0 62px;
+  scroll-snap-align: start;
+  background: transparent;
+  border: none;
+  padding: 4px 2px 2px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  color: #fff5d6;
+  transition: transform 0.1s ease, filter 0.1s ease;
+}
+.swl-orb-slot:hover:not(:disabled) {
+  transform: translateY(-3px) scale(1.06);
+  filter: drop-shadow(0 0 8px rgba(255, 240, 140, 0.72));
+}
+.swl-orb-slot:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.swl-orb-slot:disabled,
+.swl-orb-slot.on-cd {
+  cursor: not-allowed;
+  filter: saturate(0.65);
+}
+
+/* Official Top-Left Yellow Quantity Badge */
+.swl-orb-slot .swl-orb-qty-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 6;
+  min-width: 22px;
+  text-align: center;
+  background: linear-gradient(180deg, #f7d136 0%, #d89b00 100%);
+  color: #1c1002;
+  border: 1.8px solid #2b1603;
+  border-radius: 5px;
+  padding: 0 4px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.3;
+  box-shadow: 0 2px 3px rgba(0, 0, 0, 0.5);
+}
+.swl-orb-slot .swl-orb-qty-tag.has-stock {
+  background: linear-gradient(180deg, #fff166 0%, #f5b800 100%);
+  box-shadow: 0 0 6px rgba(255, 236, 92, 0.8), 0 2px 3px rgba(0, 0, 0, 0.5);
+}
+
+.swl-orb-slot .swl-orb-bowl-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 2px;
+}
+
+/* Official Translucent Glowing Crystal Sphere */
+.swl-crystal-orb {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  overflow: hidden;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    inset -3px -5px 8px rgba(0, 0, 0, 0.32),
+    inset 2px 3px 6px rgba(255, 255, 255, 0.55),
+    0 3px 7px rgba(0, 0, 0, 0.45);
+}
+.swl-crystal-orb.order {
+  background: radial-gradient(circle at 32% 28%, #d4fcff 0%, #6ce2f5 36%, #28b4d8 74%, #117ba6 100%);
+  border: 2px solid #133c52;
+}
+.swl-crystal-orb.chaos {
+  background: radial-gradient(circle at 32% 28%, #dfffa8 0%, #86d95b 36%, #4ea33c 74%, #255e1e 100%);
+  border: 2px solid #163612;
+}
+/* Glossy top-left glass crescent highlight */
+.swl-crystal-orb::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 7px;
+  width: 15px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.62);
+  transform: rotate(-28deg);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.swl-orb-emblem {
+  width: 86%;
+  height: 86%;
+  object-fit: contain;
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.5));
+  pointer-events: none;
+}
+
+/* Official Curved Dark-Wood Pedestal Bowl */
+.swl-wood-pedestal {
+  width: 46px;
+  height: 14px;
+  margin-top: -10px;
+  z-index: 1;
+  border-radius: 3px 3px 20px 20px;
+  background: linear-gradient(180deg, #91521a 0%, #5c2e0a 60%, #3b1b04 100%);
+  border: 2px solid #1c0c02;
+  box-shadow: 0 3px 5px rgba(0, 0, 0, 0.58);
+}
+
+/* Official Purple Gem-Cost Pill with Overlapping Pink Diamond */
+.swl-orb-slot .swl-orb-price-pill {
+  position: relative;
+  z-index: 5;
+  margin-top: -9px;
+  min-width: 44px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: linear-gradient(180deg, #7e1991 0%, #4d0a5c 100%);
+  border: 1.6px solid #2b0433;
+  border-radius: 6px;
+  padding: 0 6px 0 4px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 900;
+  color: #ffffff;
+  text-shadow: 0 1px 2px #000;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+.swl-orb-slot .swl-orb-price-pill.owned {
+  background: linear-gradient(180deg, #32cc39 0%, #167a1b 100%);
+  border-color: #133814;
+  color: #ffffff;
+  padding: 0 7px;
+}
+.swl-pill-gem-ico {
+  width: 15px;
+  height: 15px;
+  margin-left: -7px;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+  flex-shrink: 0;
+}
+.swl-pill-cost-num {
+  line-height: 1;
+}
+
+.swl-orb-label {
+  margin-top: 2px;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #fff7dc;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+  white-space: nowrap;
+  max-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Official Big Glossy Round Green/Red Page-Switch Arrow Button */
+.swl-bar-switch-btn {
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.1s ease, filter 0.1s ease;
+}
+.swl-bar-switch-btn::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 8px;
+  right: 8px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.34);
+  pointer-events: none;
+}
+.swl-bar-switch-btn.to-chaos {
+  background: radial-gradient(circle at 42% 30%, #7bff42 0%, #37c714 58%, #1d8a08 100%);
+  border: 3px solid #122b07;
+  color: #102607;
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25), 0 4px 10px rgba(0, 0, 0, 0.55);
+}
+.swl-bar-switch-btn.to-order {
+  background: radial-gradient(circle at 42% 30%, #ff8247 0%, #ef3c16 58%, #ad1905 100%);
+  border: 3px solid #300802;
+  color: #290702;
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.28), 0 4px 10px rgba(0, 0, 0, 0.55);
+}
+.swl-bar-switch-btn:hover {
+  transform: scale(1.09);
+  filter: brightness(1.08);
+}
+.swl-bar-switch-btn:active {
+  transform: scale(0.93);
+}
+
+/* Slim Attached Wooden Info & Controls Footer Strip */
+.swl-spellbar-strip {
+  margin-top: 5px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: rgba(24, 13, 4, 0.86);
+  border: 1.5px solid #6b3d10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.swl-strip-tabs {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.swl-strip-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1.5px solid #3d2107;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #d9ccb0;
+  background: rgba(45, 26, 9, 0.8);
+  cursor: pointer;
+  transition: transform 0.08s ease;
+}
+.swl-strip-tab.order.active {
+  background: linear-gradient(180deg, #1b8ae8, #0e549e);
+  color: #ffffff;
+  border-color: #7ee3ff;
+}
+.swl-strip-tab.chaos.active {
+  background: linear-gradient(180deg, #259448, #125729);
+  color: #ffffff;
+  border-color: #82f56e;
+}
+
+.swl-strip-tip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #f7e6c4;
+}
+.swl-strip-tip .swl-drawer-cd-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.swl-strip-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.swl-strip-close {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-width: 2px;
+}
+
+/* Mobile & Short Landscape Adaptation for Official Spell Bar */
+@media (max-width: 760px) {
+  .swl-battle-spellbar {
+    top: calc(var(--safe-top) + 102px);
+    left: calc(var(--safe-left) + 56px);
+    max-width: calc(100vw - 174px);
+    padding: 5px 6px 4px;
+  }
+  .swl-orb-slot {
+    flex: 0 0 54px;
+  }
+  .swl-crystal-orb {
+    width: 42px;
+    height: 42px;
+  }
+  .swl-wood-pedestal {
+    width: 40px;
+    height: 12px;
+    margin-top: -9px;
+  }
+  .swl-bar-switch-btn {
+    flex: 0 0 38px;
+    width: 38px;
+    height: 38px;
+  }
+  .swl-drawer-tip-desc {
+    display: none;
+  }
+}
+
+@media (max-height: 460px) and (orientation: landscape) {
+  .swl-battle-spellbar {
+    top: calc(var(--safe-top) + 80px);
+    left: calc(var(--safe-left) + 58px);
+    max-width: calc(100vw - 202px);
+    padding: 4px 6px 3px;
+  }
+  .swl-orb-slot {
+    flex: 0 0 54px;
+  }
+  .swl-crystal-orb {
+    width: 40px;
+    height: 40px;
+  }
+  .swl-wood-pedestal {
+    width: 38px;
+    height: 11px;
+    margin-top: -8px;
+  }
+  .swl-bar-switch-btn {
+    flex: 0 0 38px;
+    width: 38px;
+    height: 38px;
+  }
+  .swl-orb-label {
+    font-size: 9px;
+  }
+  .swl-spellbar-strip {
+    margin-top: 3px;
+    min-height: 24px;
+    padding: 2px 5px;
+  }
+}
