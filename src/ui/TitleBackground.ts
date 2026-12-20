@@ -233,6 +233,18 @@ function renderArmoryCampBackdrop(
   ctx.beginPath();
   ctx.ellipse(w * 0.16, horizonY + 58, w * 0.24, 24, -0.05, 0, Math.PI * 2);
   ctx.fill();
+
+  // Official SW:L Armory foreground grass tufts framing the bottom of the stone pedestals
+  ctx.fillStyle = '#096e0c';
+  for (let gx = 0; gx < w + 30; gx += 26) {
+    const bh = 16 + ((gx * 13) % 14);
+    ctx.beginPath();
+    ctx.moveTo(gx - 9, h);
+    ctx.lineTo(gx + Math.sin(t * 1.4 + gx * 0.04) * 3, h - bh);
+    ctx.lineTo(gx + 9, h);
+    ctx.closePath();
+    ctx.fill();
+  }
 }
 
 // 1:1 Official Endless Deads Menu Backdrop (exact Endless_Deads_2020.png: eerie grey mist, pale full moon, jagged dark pine silhouettes & reaching Dead horde!)

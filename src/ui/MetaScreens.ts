@@ -252,7 +252,8 @@ export function renderArmoryHTML(
   save: GlobalSaveData,
   target: 'campaign' | 'endless' | 'tournament',
   selectedKey: keyof ArmoryUpgrades = 'minerPickaxe',
-  lastUpgradedKey: keyof ArmoryUpgrades | null = null
+  lastUpgradedKey: keyof ArmoryUpgrades | null = null,
+  readyNav: 'campaign_map' | 'endless_hub' | 'tournament_hub' = 'campaign_map'
 ): string {
   const lang = save.language;
   const holder =
@@ -366,58 +367,82 @@ export function renderArmoryHTML(
           </div>
         </div>
 
+        <!-- 1:1 OFFICIAL STICK WAR: LEGACY WOODEN UPGRADE PANEL (Upgrade_Points_Panel_(SWL).png!) -->
         <div class="swl-armory-board-col">
-          <div class="swl-armory-subsigns">
-            <div class="swl-hanging-wood-chip">
-              <img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" alt="pts" />
-              <span>${lang === 'zh-TW' ? '升級點數' : 'UPGRADES'}: <strong>${holder.upgradePoints}</strong></span>
-            </div>
-            <button class="swl-hanging-wood-chip btn-reset-chip" id="btn-refund-upgrades" data-upgrade-target="${target}" type="button">
-              ↺ ${t(UI_TEXT.resetPoints, lang)}
-            </button>
-          </div>
+          <div class="swl-official-armory-panel ${lastUpgradedKey === selTrack.key ? 'plank-flash' : ''}" style="background-image:url('${ASSETS.ui.armoryPanel}');">
+            <!-- Top-left: Live Upgrade Points number inside dark brown slot -->
+            <div class="swl-ap-points" title="${lang === 'zh-TW' ? '可用升級點數' : 'Available Upgrade Points'}">${holder.upgradePoints}</div>
 
-          <div class="swl-armory-detail-plank ${lastUpgradedKey === selTrack.key ? 'plank-flash' : ''}">
-            <div class="arm-detail-top">
-              <div class="arm-detail-head-left">
-                <div class="arm-detail-ico-box">${armoryTrackIconSVG(selTrack.key)}</div>
-                <div>
-                  <div class="arm-detail-unit">${t(selGroup.title, lang)}</div>
-                  <h3 class="arm-detail-title">${t(selTrack.label, lang)}</h3>
+            <!-- Top-right: Glossy Red READY button overlay -->
+            <button
+              type="button"
+              class="swl-ap-hotspot swl-ap-ready"
+              data-nav="${readyNav}"
+              title="${lang === 'zh-TW' ? '準備完成並返回' : 'Ready — Return'}"
+              aria-label="READY"
+            ></button>
+
+            <!-- Center: Large Recessed Wooden Info Board -->
+            <div class="swl-ap-info-board">
+              <div class="swl-ap-info-head">
+                <div class="arm-detail-head-left">
+                  <div class="arm-detail-ico-box swl-ap-ico-box">${armoryTrackIconSVG(selTrack.key)}</div>
+                  <div style="min-width:0;">
+                    <div class="arm-detail-unit">${t(selGroup.title, lang)}</div>
+                    <h3 class="arm-detail-title swl-ap-title">${t(selTrack.label, lang)}</h3>
+                  </div>
+                </div>
+                <div class="arm-detail-lv">${selLv < 3 ? `Lv ${selLv} → ${selLv + 1}` : 'MAX'}</div>
+              </div>
+              <p class="arm-detail-desc swl-ap-desc">${t(selTrack.desc, lang)}</p>
+              <div class="swl-ap-info-foot">
+                <div class="upgrade-pips">${detailPips}</div>
+                <div class="swl-ap-mini-actions">
+                  ${
+                    selCanUndo
+                      ? `<button type="button" class="swl-ap-mini-btn" data-downgrade-key="${selTrack.key}" data-upgrade-target="${target}" title="${lang === 'zh-TW' ? '退回 1 點' : 'Refund 1 point'}">-1</button>`
+                      : ''
+                  }
+                  ${
+                    selCanMax
+                      ? `<button type="button" class="swl-ap-mini-btn gold" data-max-upgrade-key="${selTrack.key}" data-upgrade-target="${target}">MAX</button>`
+                      : ''
+                  }
+                  <button type="button" class="swl-ap-mini-btn" id="btn-refund-upgrades" data-upgrade-target="${target}" title="${t(UI_TEXT.resetPoints, lang)}">↺ ${lang === 'zh-TW' ? '重置' : 'Reset'}</button>
                 </div>
               </div>
-              <div class="arm-detail-lv">${selLv < 3 ? `Lv ${selLv} → ${selLv + 1}` : 'MAX (Lv 3)'}</div>
             </div>
-            <p class="arm-detail-desc">${t(selTrack.desc, lang)}</p>
-            <div class="arm-detail-foot">
-              <div class="upgrade-pips">${detailPips}</div>
-              <div class="arm-detail-btns">
-                ${
-                  selCanUndo
-                    ? `<button class="swl-btn-sm swl-btn-wood" data-downgrade-key="${selTrack.key}" data-upgrade-target="${target}" title="${lang === 'zh-TW' ? '退回 1 點' : 'Refund 1 point'}">-1</button>`
-                    : ''
-                }
-                ${
-                  selCanMax
-                    ? `<button class="swl-btn-sm swl-btn-gold" data-max-upgrade-key="${selTrack.key}" data-upgrade-target="${target}">MAX</button>`
-                    : ''
-                }
-                <button
-                  class="${selLocked ? 'swl-btn-wood' : selLv >= 3 ? 'swl-btn-wood' : 'swl-btn-green'}"
-                  data-upgrade-key="${selTrack.key}"
-                  data-upgrade-target="${target}"
-                  ${selCanBuy ? '' : 'disabled'}
-                >
-                  ${
-                    selLocked
-                      ? `🔒 ${t(UI_TEXT.locked, lang)}`
-                      : selLv >= 3
-                      ? `✓ ${t(UI_TEXT.maxed, lang)}`
-                      : `<img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" /> ${lang === 'zh-TW' ? '升級 (+1)' : 'UPGRADE'}`
-                  }
-                </button>
-              </div>
-            </div>
+
+            <!-- Bottom-left: Glossy Orange SHOP button overlay -->
+            <button
+              type="button"
+              class="swl-ap-hotspot swl-ap-shop"
+              data-nav="shop"
+              title="${t(UI_TEXT.shop, lang)}"
+              aria-label="SHOP"
+            ></button>
+
+            <!-- Bottom-mid-left: Glossy Yellow SKINS button overlay -->
+            <button
+              type="button"
+              class="swl-ap-hotspot swl-ap-skins"
+              data-nav="skins"
+              title="${t(UI_TEXT.skins, lang)}"
+              aria-label="SKINS"
+            ></button>
+
+            <!-- Bottom-right: Glossy Green UPGRADE button overlay -->
+            <button
+              type="button"
+              class="swl-ap-hotspot swl-ap-upgrade ${selCanBuy ? 'can-buy' : 'is-disabled'}"
+              data-upgrade-key="${selTrack.key}"
+              data-upgrade-target="${target}"
+              ${selCanBuy ? '' : 'disabled'}
+              title="${selLocked ? t(UI_TEXT.locked, lang) : selLv >= 3 ? t(UI_TEXT.maxed, lang) : lang === 'zh-TW' ? '升級 (+1)' : 'UPGRADE'}"
+              aria-label="UPGRADE"
+            >
+              ${selLocked ? `<span class="swl-ap-btn-state">🔒</span>` : selLv >= 3 ? `<span class="swl-ap-btn-state">MAX</span>` : ''}
+            </button>
           </div>
         </div>
       </div>
@@ -800,7 +825,7 @@ export function renderEndlessHubHTML(
           </button>
         </div>
       </div>
-      ${renderArmoryHTML(save, 'endless', selectedArmoryKey)}
+      ${renderArmoryHTML(save, 'endless', selectedArmoryKey, null, 'endless_hub')}
     </div>
   `;
 }

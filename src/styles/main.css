@@ -4349,3 +4349,164 @@ button:disabled {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+
+/* =========================================================
+   1:1 OFFICIAL STICK WAR: LEGACY WOODEN ARMORY PANEL
+   (Upgrade_Points_Panel_(SWL).png — 1134x696 exact overlays!)
+   ========================================================= */
+.swl-official-armory-panel {
+  position: relative;
+  width: 100%;
+  max-width: 580px;
+  aspect-ratio: 1134 / 696;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+  margin-left: auto;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.55));
+}
+.swl-ap-points {
+  position: absolute;
+  left: 20.2%;
+  top: 7.4%;
+  width: 11.4%;
+  height: 16.5%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: clamp(18px, 2.8vw, 32px);
+  font-weight: 900;
+  color: #ffffff;
+  text-shadow: 0 2px 3px #000, 0 0 6px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+.swl-ap-info-board {
+  position: absolute;
+  left: 3.6%;
+  top: 31.8%;
+  width: 92.8%;
+  height: 41.2%;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  overflow: hidden;
+}
+.swl-ap-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.swl-ap-ico-box {
+  width: clamp(30px, 4.2vw, 40px);
+  height: clamp(30px, 4.2vw, 40px);
+  padding: 4px;
+}
+.swl-ap-title {
+  font-size: clamp(14px, 2.1vw, 22px) !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.swl-ap-desc {
+  font-size: clamp(11px, 1.4vw, 14px) !important;
+  line-height: 1.28;
+  margin: 0;
+  min-height: 0 !important;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.swl-ap-info-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.swl-ap-mini-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.swl-ap-mini-btn {
+  background: linear-gradient(180deg, #9a6021 0%, #5e350a 100%);
+  border: 1.5px solid #2b1604;
+  border-radius: 5px;
+  padding: 2px 7px;
+  color: #fff3d1;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  text-shadow: 0 1px 2px #000;
+}
+.swl-ap-mini-btn:hover { filter: brightness(1.15); }
+.swl-ap-mini-btn.gold {
+  background: linear-gradient(180deg, #ffd73b 0%, #c9830a 100%);
+  color: #211002;
+  text-shadow: none;
+}
+
+.swl-ap-hotspot {
+  position: absolute;
+  border: none;
+  background: transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.08s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+.swl-ap-hotspot:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 0 12px rgba(255, 232, 110, 0.55);
+}
+.swl-ap-hotspot:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.swl-ap-ready {
+  left: 56.8%;
+  top: 4.0%;
+  width: 35.8%;
+  height: 22.0%;
+}
+.swl-ap-shop {
+  left: 3.4%;
+  top: 80.2%;
+  width: 20.8%;
+  height: 14.4%;
+}
+.swl-ap-skins {
+  left: 26.6%;
+  top: 80.0%;
+  width: 20.8%;
+  height: 14.6%;
+}
+.swl-ap-upgrade {
+  left: 63.2%;
+  top: 78.2%;
+  width: 27.4%;
+  height: 17.6%;
+}
+.swl-ap-upgrade.can-buy {
+  box-shadow: 0 0 14px rgba(80, 255, 95, 0.45);
+}
+.swl-ap-upgrade.is-disabled,
+.swl-ap-upgrade:disabled {
+  background: rgba(12, 10, 8, 0.56);
+  cursor: not-allowed;
+}
+.swl-ap-btn-state {
+  background: rgba(15, 10, 5, 0.85);
+  border: 1.5px solid #ffd859;
+  border-radius: 6px;
+  padding: 1px 8px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: #ffe878;
+}

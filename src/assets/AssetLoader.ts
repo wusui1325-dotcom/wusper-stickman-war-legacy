@@ -14,6 +14,7 @@ export const ASSETS = {
     inamortaMapWebp: '/assets/ui/inamorta_map.webp',
     scrollBg: '/assets/ui/scroll_bg.png',
     armoryBg: '/assets/ui/armory_bg.png',
+    armoryPanel: '/assets/ui/armory_panel.png',
     chestTent: '/assets/ui/chest_tent.jpg',
     orderSpellsShop: '/assets/ui/order_spells_shop.jpg',
     chaosSpellsShop: '/assets/ui/chaos_spells_shop.jpg',

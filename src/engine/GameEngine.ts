@@ -47,6 +47,7 @@ import {
   assignMineToMiner,
   executeUnitAttackHit,
   findNearestEnemy,
+  FORMATION_LANES,
   findNearestEnemyBarricade,
   fireProjectileFromUnit,
   updateUnitAI,
@@ -636,7 +637,7 @@ export class GameEngine {
     type: UnitType,
     team: Team,
     x: number,
-    y = 0.5,
+    y?: number,
     options: {
       skin?: SkinId;
       isSummonedSpell?: boolean;
@@ -697,7 +698,17 @@ export class GameEngine {
       team,
       skin,
       x,
-      y: Math.max(0.1, Math.min(0.9, y)),
+      y: Math.max(
+        0.1,
+        Math.min(
+          0.9,
+          y !== undefined
+            ? y
+            : FORMATION_LANES[
+                this.units.filter((u) => u.team === team && u.state !== 'dead' && u.type !== 'miner').length % 4
+              ]
+        )
+      ),
       vx: 0,
       vy: 0,
       facing: team === 'player' ? 1 : -1,
@@ -2037,16 +2048,18 @@ export class GameEngine {
       // Swept 3-substep hit check so fast UC arrows NEVER tunnel through thin stickman heads!
       for (const u of this.units) {
         if (u.team !== enemyTeam || u.state === 'dead' || u.state === 'garrisoned' || u.state === 'rising') continue;
-        const hitRadiusX = 22 * u.sizeScale;
-        const unitTopZ = 58 * u.sizeScale + u.jumpZ;
+        // Expanded individual vertical hurtbox (豎向受擊碰撞箱: feet-to-crest coverage for 4-row formations!)
+        const hitRadiusX = 26 * u.sizeScale;
+        const unitBottomZ = Math.max(-12, u.jumpZ - 12);
+        const unitTopZ = 86 * u.sizeScale + u.jumpZ;
         let hitX = p.x;
         let hitZ = p.z;
         let hit = false;
-        for (let step = 1; step <= 3; step++) {
-          const frac = step / 3;
+        for (let step = 1; step <= 4; step++) {
+          const frac = step / 4;
           const sx = prevX + (p.x - prevX) * frac;
           const sz = prevZ + (p.z - prevZ) * frac;
-          if (Math.abs(sx - u.x) <= hitRadiusX && sz >= u.jumpZ && sz <= unitTopZ) {
+          if (Math.abs(sx - u.x) <= hitRadiusX && sz >= unitBottomZ && sz <= unitTopZ) {
             hit = true;
             hitX = sx;
             hitZ = sz;
@@ -2054,8 +2067,8 @@ export class GameEngine {
           }
         }
         if (hit) {
-          // Generous crisp Headshot zone: upper 32% of stickman!
-          const headThreshold = u.jumpZ + (unitTopZ - u.jumpZ) * 0.68;
+          // Crisp Headshot zone: upper ~34% of expanded vertical hurtbox!
+          const headThreshold = u.jumpZ + 57 * u.sizeScale;
           const isHeadshot =
             !!UNIT_STATS[u.type].headshotVulnerable &&
             p.kind !== 'toxic_glob' &&

@@ -750,7 +750,7 @@ class StickWarApp {
       html = `
         <div class="screen-full swl-armory-screen">
           ${this.renderWoodenTopBar(armBack, `<div class="swl-wood-title-sign">${t(UI_TEXT.armory, lang)}</div>`)}
-          ${renderArmoryHTML(save, this.armoryTarget, this.selectedArmoryKey, this.lastUpgradedKey)}
+          ${renderArmoryHTML(save, this.armoryTarget, this.selectedArmoryKey, this.lastUpgradedKey, armBack)}
         </div>
       `;
     } else if (this.screen === 'skins') {

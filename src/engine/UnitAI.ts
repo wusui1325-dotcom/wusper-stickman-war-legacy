@@ -32,6 +32,48 @@ export interface AIUpdateContext extends CombatContext {
   onGoldMined: (team: Team, amount: number) => void;
 }
 
+export const FORMATION_LANES = [0.16, 0.39, 0.62, 0.85] as const;
+
+function getFormationTier(type: UnitType): number {
+  const st = UNIT_STATS[type];
+  if (st.role === 'heavy' || st.role === 'giant' || st.role === 'boss') return 0;
+  if (st.isRanged || st.role === 'mage' || st.role === 'healer') return 2;
+  return 1;
+}
+
+/**
+ * Authentic Stick War: Legacy formation:
+ * Strictly 4 units per vertical column (豎4個為一排), expanding horizontally infinitely (橫無限地站).
+ */
+export function computeFormationSlot(
+  ctx: AIUpdateContext,
+  unit: BattleUnit,
+  ownStatue: StatueEntity,
+  forwardDir: number
+): { x: number; y: number; row: number; col: number } {
+  const tierBuckets: [BattleUnit[], BattleUnit[], BattleUnit[]] = [[], [], []];
+  for (const u of ctx.units) {
+    if (u.team !== unit.team || u.state === 'dead' || u.state === 'garrisoned' || u.type === 'miner') continue;
+    tierBuckets[getFormationTier(u.type)].push(u);
+  }
+  const myTier = getFormationTier(unit.type);
+  let colOffset = 0;
+  for (let t = 0; t < myTier; t++) {
+    colOffset += Math.ceil(tierBuckets[t].length / 4);
+  }
+  const myBucket = tierBuckets[myTier];
+  myBucket.sort((a, b) => a.id - b.id);
+  const idx = Math.max(0, myBucket.findIndex((u) => u.id === unit.id));
+  const row = idx % 4;
+  const col = colOffset + Math.floor(idx / 4);
+  const frontLineX = ownStatue.x + forwardDir * 480;
+  const colSpacing = 46;
+  const rawX = frontLineX - forwardDir * col * colSpacing;
+  const x = Math.max(70, Math.min(ctx.worldWidth - 70, rawX));
+  const y = FORMATION_LANES[row];
+  return { x, y, row, col };
+}
+
 export function findNearestEnemy(
   ctx: AIUpdateContext,
   unit: BattleUnit,
@@ -561,10 +603,6 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   }
 
   // COMBAT AI (Defend vs Attack)
-  const defendLineX =
-    unit.team === 'player'
-      ? ownStatue.x + (stats.isRanged || stats.role === 'mage' ? 210 : stats.role === 'heavy' || stats.role === 'giant' ? 430 : 340)
-      : ownStatue.x - (stats.isRanged || stats.role === 'mage' ? 210 : stats.role === 'heavy' || stats.role === 'giant' ? 430 : 340);
 
   const searchRange = effectiveCommand === 'defend' ? (stats.isRanged ? 650 : 360) : 2600;
   const enemy = findNearestEnemy(ctx, unit, searchRange);
@@ -734,6 +772,8 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
+  const formSlot = computeFormationSlot(ctx, unit, ownStatue, forwardDir);
+
   // Movement: Defend vs Attack
   if (effectiveCommand === 'defend') {
     const threatClose = enemy && Math.abs(enemy.x - ownStatue.x) < 760;
@@ -742,18 +782,33 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       unit.state = 'move';
       unit.facing = dx >= 0 ? 1 : -1;
       unit.x += Math.sign(dx) * effectiveSpeed * dt;
-      unit.y += Math.sign(enemy.y - unit.y) * Math.min(Math.abs(enemy.y - unit.y), 0.28 * dt);
+      // Keep 4-row phalanx spread while engaging threats
+      const targetY = Math.abs(dx) < 110 ? formSlot.y * 0.65 + enemy.y * 0.35 : formSlot.y;
+      const dy = targetY - unit.y;
+      if (Math.abs(dy) > 0.015) {
+        unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.48 * dt);
+      }
       unit.isBlocking =
         unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton';
     } else {
-      const slotOffset = ((unit.id * 37) % 100) - 50;
-      const desiredX = defendLineX + slotOffset;
-      const dx = desiredX - unit.x;
-      if (Math.abs(dx) > 18) {
+      const dx = formSlot.x - unit.x;
+      const dy = formSlot.y - unit.y;
+      const needMoveX = Math.abs(dx) > 10;
+      const needMoveY = Math.abs(dy) > 0.018;
+      if (needMoveX || needMoveY) {
         unit.state = 'move';
-        unit.facing = dx >= 0 ? 1 : -1;
-        unit.x += Math.sign(dx) * effectiveSpeed * dt;
+        if (needMoveX) {
+          unit.facing = dx >= 0 ? 1 : -1;
+          unit.x += Math.sign(dx) * Math.min(Math.abs(dx), effectiveSpeed * dt);
+        } else {
+          unit.facing = forwardDir;
+        }
+        if (needMoveY) {
+          unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.55 * dt);
+        }
       } else {
+        unit.x = formSlot.x;
+        unit.y = formSlot.y;
         unit.state = 'idle';
         unit.facing = forwardDir;
         unit.isBlocking =
@@ -763,12 +818,13 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
-  // ATTACK COMMAND: march toward nearest enemy, barricade, or enemy statue
+  // ATTACK COMMAND: march in authentic 4-vertical-row phalanx toward enemy/barricade/statue
   let goalX = enemyStatue.hp > 0 ? enemyStatue.x - forwardDir * 40 : ctx.worldWidth * 0.5;
-  let goalY = unit.y;
+  let goalY = formSlot.y;
   if (enemy) {
     goalX = enemy.x;
-    goalY = enemy.y;
+    // Preserve 4-row vertical formation so army never collapses into a single horizontal line
+    goalY = Math.abs(enemy.x - unit.x) < 120 ? formSlot.y * 0.72 + enemy.y * 0.28 : formSlot.y;
   } else if (enemyBarricade) {
     goalX = enemyBarricade.x;
   }
