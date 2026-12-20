@@ -185,7 +185,7 @@ export const ASSETS = {
     swordwrath_rage: '/assets/spells/swordwrath_rage.png',
     archidon_rain: '/assets/spells/archidon_rain.png',
     spearton_madness: '/assets/spells/spearton_madness.png',
-    golden_archidon: '/assets/spells/golden_archidon.jpg',
+    golden_archidon: '/assets/spells/golden_archidon.png',
     golden_spearton: '/assets/spells/golden_spearton.png',
     meric: '/assets/spells/meric.png',
     heal_all: '/assets/spells/heal_all.webp',

@@ -44,6 +44,13 @@ import {
   renderBattleResultModalHTML,
   renderPauseModalHTML,
 } from './ui/BattleHUD';
+import {
+  MultiplayerManager,
+  buildInviteUrl,
+  getInviteRoomFromUrl,
+} from './net/MultiplayerManager';
+import { BiomeId, MultiplayerRuleset } from './types/game';
+import { createUpgradesAtTier } from './data/units';
 
 type ScreenId =
   | 'title'
@@ -56,6 +63,7 @@ type ScreenId =
   | 'endless_hub'
   | 'tournament_hub'
   | 'weekly_hub'
+  | 'multiplayer_hub'
   | 'achievements'
   | 'battle';
 
@@ -90,6 +98,13 @@ class StickWarApp {
   private selectedContestantId: string | undefined = undefined;
   private selectedTournamentAvatar: TournamentAvatarId = 'miner';
   private selectedWeeklyId: string | undefined = undefined;
+  private mp = new MultiplayerManager();
+  private mpTab: 'online' | 'local' = 'online';
+  private mpBiome: BiomeId = 'grass_hills';
+  private mpRuleset: MultiplayerRuleset = 'classic';
+  private mpPlayerName = '秩序指揮官';
+  private mpJoinCode = '';
+  private mpSyncAcc = 0;
   private toastMessage: string | null = null;
   private chestRewardModal: {
     gems: number;
@@ -117,6 +132,13 @@ class StickWarApp {
 
     preloadCoreAssets();
     soundEngine.setVolumes(saveManager.data.musicVolume, saveManager.data.sfxVolume);
+    this.setupMultiplayerCallbacks();
+    const inviteCode = getInviteRoomFromUrl();
+    if (inviteCode) {
+      this.mpJoinCode = inviteCode;
+      this.mpTab = 'online';
+      this.screen = 'multiplayer_hub';
+    }
     this.bindGlobalEvents();
     this.resizeCanvas();
     this.renderUI();
@@ -171,6 +193,9 @@ class StickWarApp {
 
         if (eng.paused) return;
 
+        const isMpGuest = eng.config.mode === 'multiplayer' && eng.config.multiplayerRole === 'guest';
+        const isMpLocal = eng.config.mode === 'multiplayer' && eng.config.multiplayerRole === 'local';
+
         if (e.key >= '1' && e.key <= '6') {
           const idx = Number(e.key) - 1;
           const unitType = ORDER_UNIT_LIST[idx];
@@ -179,14 +204,40 @@ class StickWarApp {
             (eng.config.playerUnlockedUnits.includes(unitType) ||
               (unitType === 'swordwrath' && eng.config.useClubmen))
           ) {
-            eng.queueUnit('player', unitType);
+            if (isMpGuest) this.mp.sendGuestAction({ type: 'train', unit: unitType });
+            else eng.queueUnit('player', unitType);
           }
           return;
         }
 
-        if (e.code === 'KeyQ') eng.setCommand('player', 'garrison');
-        if (e.code === 'KeyW' && !eng.getControlledUnit()) eng.setCommand('player', 'defend');
-        if (e.code === 'KeyE') eng.setCommand('player', 'attack');
+        // Local 1v1 P2 hotkeys: 7/8/9/0/-/= (or Numpad 1-6) train enemy units; U/I/O set enemy command!
+        if (isMpLocal) {
+          const p2KeyMap: Record<string, number> = {
+            Digit7: 0, Digit8: 1, Digit9: 2, Digit0: 3, Minus: 4, Equal: 5,
+            Numpad1: 0, Numpad2: 1, Numpad3: 2, Numpad4: 3, Numpad5: 4, Numpad6: 5,
+          };
+          if (e.code in p2KeyMap) {
+            const uType = ORDER_UNIT_LIST[p2KeyMap[e.code]];
+            if (uType) eng.queueUnit('enemy', uType);
+            return;
+          }
+          if (e.code === 'KeyU') { eng.setCommand('enemy', 'garrison'); return; }
+          if (e.code === 'KeyI') { eng.setCommand('enemy', 'defend'); return; }
+          if (e.code === 'KeyO') { eng.setCommand('enemy', 'attack'); return; }
+        }
+
+        if (e.code === 'KeyQ') {
+          if (isMpGuest) this.mp.sendGuestAction({ type: 'command', cmd: 'garrison' });
+          else eng.setCommand('player', 'garrison');
+        }
+        if (e.code === 'KeyW' && !eng.getControlledUnit()) {
+          if (isMpGuest) this.mp.sendGuestAction({ type: 'command', cmd: 'defend' });
+          else eng.setCommand('player', 'defend');
+        }
+        if (e.code === 'KeyE') {
+          if (isMpGuest) this.mp.sendGuestAction({ type: 'command', cmd: 'attack' });
+          else eng.setCommand('player', 'attack');
+        }
         if (e.code === 'Tab') {
           e.preventDefault();
           e.stopPropagation();
@@ -392,6 +443,13 @@ class StickWarApp {
         }
       }
       this.engine.update(dt);
+      if (this.engine.config.mode === 'multiplayer' && this.engine.config.multiplayerRole === 'host') {
+        this.mpSyncAcc += dt;
+        if (this.mpSyncAcc >= 0.05) {
+          this.mpSyncAcc = 0;
+          this.mp.sendSnapshot(this.engine.exportNetworkSnapshot());
+        }
+      }
       this.renderer.render(this.ctx, this.engine, w, h);
       this.hud.sync(this.engine, saveManager.data);
     } else {
@@ -459,6 +517,9 @@ class StickWarApp {
           this.engine.triggerSpell(spellId);
         }
       },
+      onMultiplayerAction: (action) => {
+        this.mp.sendGuestAction(action);
+      },
     });
 
     // Brief cinematic battle fade-in curtain
@@ -469,6 +530,9 @@ class StickWarApp {
   }
 
   private handleBattleEnd(result: BattleResult): void {
+    if (result.mode === 'multiplayer' && this.engine?.config.multiplayerRole === 'host') {
+      this.mp.sendBattleEnd(result.victory);
+    }
     const newAch = saveManager.recordBattleResult(result);
     const lang = saveManager.data.language;
 
@@ -498,7 +562,10 @@ class StickWarApp {
       else if (result.mode === 'endless_deads') this.screen = 'endless_hub';
       else if (result.mode === 'tournament') this.screen = 'tournament_hub';
       else if (result.mode === 'weekly') this.screen = 'weekly_hub';
-      else this.screen = 'modes';
+      else if (result.mode === 'multiplayer') {
+        this.mp.destroy();
+        this.screen = 'multiplayer_hub';
+      } else this.screen = 'modes';
       this.renderUI();
     });
   }
@@ -715,6 +782,14 @@ class StickWarApp {
                 <img src="${ASSETS.modes.weekly}" alt="Weekly Missions" class="swl-poster-img" />
                 <div class="swl-poster-badge">${lang === 'zh-TW' ? `每週挑戰 · ${save.completedWeeklyMissions.length}/${WEEKLY_MISSIONS.length}` : `${save.completedWeeklyMissions.length}/${WEEKLY_MISSIONS.length} Clear`}</div>
               </button>
+              <button class="swl-mode-poster swl-mode-poster-pvp" id="card-mode-multiplayer" type="button">
+                <div class="swl-pvp-poster-art">
+                  <div class="swl-pvp-emblem">⚔️</div>
+                  <div class="swl-pvp-poster-title">${lang === 'zh-TW' ? '多人對戰' : 'MULTIPLAYER'}</div>
+                  <div class="swl-pvp-poster-sub">${lang === 'zh-TW' ? '1v1 線上聯機 / 本機雙人' : 'Online P2P & Local 1v1'}</div>
+                </div>
+                <div class="swl-poster-badge">${lang === 'zh-TW' ? '🌐 線上房間 · 🎮 同機雙人' : '🌐 Online · 🎮 Local 1v1'}</div>
+              </button>
             </div>
           </div>
         </div>
@@ -794,6 +869,13 @@ class StickWarApp {
         <div class="screen-full">
           ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">📜 ${t(UI_TEXT.weeklyMissions, lang)}</div>`)}
           ${renderWeeklyMissionsHTML(save, this.selectedWeeklyId)}
+        </div>
+      `;
+    } else if (this.screen === 'multiplayer_hub') {
+      html = `
+        <div class="screen-full">
+          ${this.renderWoodenTopBar('modes', `<div class="swl-wood-title-sign">⚔️ ${lang === 'zh-TW' ? '多人對戰大廳 (1v1 PvP)' : 'Multiplayer PvP Lobby'}</div>`)}
+          ${this.renderMultiplayerHubHTML(lang)}
         </div>
       `;
     } else if (this.screen === 'achievements') {
@@ -965,6 +1047,15 @@ class StickWarApp {
       this.screen = 'weekly_hub';
       this.renderUI();
     });
+    document.getElementById('card-mode-multiplayer')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      this.prevMetaScreen = 'multiplayer_hub';
+      this.screen = 'multiplayer_hub';
+      this.renderUI();
+    });
+    if (this.screen === 'multiplayer_hub') {
+      this.bindMultiplayerHubEvents();
+    }
 
     document.getElementById('btn-close-slots')?.addEventListener('click', () => {
       soundEngine.playClick();
@@ -1339,6 +1430,277 @@ class StickWarApp {
           playerStatueTexture: save.equippedStatueTexture,
         });
       });
+    });
+  }
+
+  private setupMultiplayerCallbacks(): void {
+    this.mp.onStatusChange = () => {
+      if (this.screen === 'multiplayer_hub') this.renderUI();
+    };
+    this.mp.onStartMatch = (payload) => {
+      this.startMultiplayerBattle('guest', payload.biome, payload.ruleset, payload.hostName, payload.guestName, payload.hostSkin, payload.guestSkin);
+    };
+    this.mp.onGuestAction = (action) => {
+      if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'host') return;
+      if (action.type === 'train') this.engine.queueUnit('enemy', action.unit);
+      else if (action.type === 'cancel') this.engine.cancelQueuedUnit('enemy', action.unit);
+      else if (action.type === 'command') this.engine.setCommand('enemy', action.cmd);
+    };
+    this.mp.onSnapshot = (data) => {
+      if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'guest') return;
+      this.engine.applyNetworkSnapshot(data);
+    };
+    this.mp.onBattleEnd = (hostWon) => {
+      if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'guest') return;
+      this.engine.finishMultiplayerAsGuest(hostWon);
+    };
+    this.mp.onDisconnect = (reason) => {
+      this.showToast(reason);
+      if (this.screen === 'battle' && this.engine?.config.mode === 'multiplayer') {
+        this.engine.pushBanner(`⚠ ${reason}`, '#ff6b6b');
+      } else if (this.screen === 'multiplayer_hub') {
+        this.renderUI();
+      }
+    };
+  }
+
+  private startMultiplayerBattle(
+    role: 'local' | 'host' | 'guest',
+    biome: BiomeId,
+    ruleset: MultiplayerRuleset,
+    hostName: string,
+    guestName: string,
+    hostSkin: SkinId,
+    guestSkin: SkinId
+  ): void {
+    const save = saveManager.data;
+    const eqSkins: Record<OrderUnitType, SkinId> = {
+      miner: hostSkin,
+      swordwrath: hostSkin,
+      archidon: hostSkin,
+      spearton: hostSkin,
+      magikill: hostSkin,
+      giant: hostSkin,
+    };
+    this.prevMetaScreen = 'multiplayer_hub';
+    this.startBattle({
+      mode: 'multiplayer',
+      difficulty: 'normal',
+      playerUpgrades: createUpgradesAtTier(2),
+      playerUnlockedUnits: [...ORDER_UNIT_LIST],
+      playerEquippedSkins: eqSkins,
+      playerStatueModel: save.equippedStatueModel,
+      playerStatueTexture: 'classic',
+      multiplayerRole: role,
+      multiplayerBiome: biome,
+      multiplayerRuleset: ruleset,
+      multiplayerHostName: hostName,
+      multiplayerGuestName: guestName,
+      multiplayerGuestSkin: guestSkin,
+    });
+  }
+
+  private renderMultiplayerHubHTML(lang: 'zh-TW' | 'en'): string {
+    const biomes: Array<{ id: BiomeId; label: string }> = [
+      { id: 'grass_hills', label: lang === 'zh-TW' ? '🌿 秩序草原' : '🌿 Grass Hills' },
+      { id: 'desert', label: lang === 'zh-TW' ? '🏜️ 烈日沙漠' : '🏜️ Desert' },
+      { id: 'red_highlands', label: lang === 'zh-TW' ? '🌋 赤紅高地' : '🌋 Red Highlands' },
+      { id: 'ice_hills', label: lang === 'zh-TW' ? '❄️ 寒霜冰原' : '❄️ Ice Hills' },
+      { id: 'dark_barrens', label: lang === 'zh-TW' ? '🌑 暗影荒原' : '🌑 Dark Barrens' },
+    ];
+    const rulesets: Array<{ id: MultiplayerRuleset; label: string }> = [
+      { id: 'classic', label: lang === 'zh-TW' ? '經典 (500金)' : 'Classic (500g)' },
+      { id: 'deathmatch', label: lang === 'zh-TW' ? '死鬥 (10000金)' : 'Deathmatch (10000g)' },
+      { id: 'super_deathmatch', label: lang === 'zh-TW' ? '超級死鬥 (4500金)' : 'Super DM (4500g)' },
+    ];
+
+    const isHostWaiting = this.mp.role === 'host' && (this.mp.status === 'waiting' || this.mp.status === 'connected');
+    const isHostReady = this.mp.role === 'host' && this.mp.status === 'connected';
+    const isGuestConnected = this.mp.role === 'guest' && (this.mp.status === 'connecting' || this.mp.status === 'connected');
+
+    return `
+      <div class="swl-mp-hub">
+        <div class="swl-mp-tabs">
+          <button class="swl-mp-tab ${this.mpTab === 'online' ? 'active' : ''}" data-mp-tab="online" type="button">
+            🌐 ${lang === 'zh-TW' ? '線上聯機 1v1 (房間代碼)' : 'Online 1v1 (Room Code)'}
+          </button>
+          <button class="swl-mp-tab ${this.mpTab === 'local' ? 'active' : ''}" data-mp-tab="local" type="button">
+            🎮 ${lang === 'zh-TW' ? '本機雙人同屏 1v1' : 'Local 1v1 (Same Device)'}
+          </button>
+        </div>
+
+        <div class="swl-mp-card">
+          <div class="swl-mp-settings-row">
+            <div class="swl-mp-field">
+              <label>${lang === 'zh-TW' ? '對戰地圖' : 'Battlefield'}</label>
+              <div class="swl-mp-pills">
+                ${biomes.map((b) => `<button type="button" class="swl-mp-pill ${this.mpBiome === b.id ? 'active' : ''}" data-mp-biome="${b.id}">${b.label}</button>`).join('')}
+              </div>
+            </div>
+            <div class="swl-mp-field">
+              <label>${lang === 'zh-TW' ? '對戰規則' : 'Ruleset'}</label>
+              <div class="swl-mp-pills">
+                ${rulesets.map((r) => `<button type="button" class="swl-mp-pill ${this.mpRuleset === r.id ? 'active' : ''}" data-mp-rules="${r.id}">${r.label}</button>`).join('')}
+              </div>
+            </div>
+          </div>
+
+          ${
+            this.mpTab === 'online'
+              ? `
+            <div class="swl-mp-online-grid">
+              <div class="swl-mp-panel">
+                <h3>🏰 ${lang === 'zh-TW' ? '建立房間（秩序方 · 左側）' : 'Host Room (Order · Left)'}</h3>
+                <p class="swl-mp-desc">${lang === 'zh-TW' ? '建立 6 碼房間代碼並分享連結，好友輸入代碼即可直接連線對決。' : 'Create a 6-char room code and share the invite link with a friend.'}</p>
+                ${
+                  isHostWaiting
+                    ? `
+                  <div class="swl-mp-code-box">
+                    <span class="swl-mp-code-label">${lang === 'zh-TW' ? '房間代碼' : 'ROOM CODE'}</span>
+                    <strong class="swl-mp-code-val">${this.mp.roomCode}</strong>
+                    <button type="button" class="swl-mp-btn-sec" id="btn-mp-copy-link">📋 ${lang === 'zh-TW' ? '複製邀請連結' : 'Copy Invite Link'}</button>
+                  </div>
+                  <div class="swl-mp-status ${isHostReady ? 'ready' : ''}">${this.mp.statusMessage}</div>
+                  <div class="swl-mp-actions">
+                    <button type="button" class="swl-mp-btn-primary" id="btn-mp-start-online" ${isHostReady ? '' : 'disabled'}>
+                      ⚔️ ${lang === 'zh-TW' ? (isHostReady ? '開始線上對戰！' : '等待對手加入中...') : (isHostReady ? 'START ONLINE MATCH!' : 'Waiting for Opponent...')}
+                    </button>
+                    <button type="button" class="swl-mp-btn-cancel" id="btn-mp-close-room">${lang === 'zh-TW' ? '關閉房間' : 'Close Room'}</button>
+                  </div>
+                `
+                    : `
+                  <button type="button" class="swl-mp-btn-primary" id="btn-mp-host">
+                    🏰 ${lang === 'zh-TW' ? '建立線上房間' : 'Create Online Room'}
+                  </button>
+                `
+                }
+              </div>
+
+              <div class="swl-mp-panel">
+                <h3>⚔️ ${lang === 'zh-TW' ? '加入房間（紅方 · 右側）' : 'Join Room (Red · Right)'}</h3>
+                <p class="swl-mp-desc">${lang === 'zh-TW' ? '輸入房主提供的 6 碼房間代碼，或直接點開對方的邀請連結。' : 'Enter the 6-character code from the host to connect.'}</p>
+                <div class="swl-mp-join-row">
+                  <input id="inp-mp-code" class="swl-mp-code-input" maxlength="6" placeholder="XXXXXX" value="${this.mpJoinCode}" />
+                  <button type="button" class="swl-mp-btn-primary" id="btn-mp-join" ${isGuestConnected ? 'disabled' : ''}>
+                    ${lang === 'zh-TW' ? '加入房間' : 'Join Room'}
+                  </button>
+                </div>
+                ${
+                  this.mp.status !== 'idle' && this.mp.role !== 'host'
+                    ? `<div class="swl-mp-status ${this.mp.status === 'connected' ? 'ready' : this.mp.status === 'error' ? 'err' : ''}">${this.mp.statusMessage}</div>`
+                    : ''
+                }
+              </div>
+            </div>
+          `
+              : `
+            <div class="swl-mp-local-box">
+              <div class="swl-mp-local-cols">
+                <div class="swl-mp-local-side p1">
+                  <h4>🛡️ P1 秩序帝國（左側雕像）</h4>
+                  <ul>
+                    <li><strong>1 ~ 6</strong>（或點上方圓鈕）：訓練 礦工／劍士／弓手／矛士／巫師／巨人</li>
+                    <li><strong>Q / W / E</strong>：駐守 ／ 防守 ／ 全軍進攻</li>
+                    <li><strong>滑鼠點擊士兵</strong>：手控單兵（WASD 移動、空白鍵攻擊）</li>
+                  </ul>
+                </div>
+                <div class="swl-mp-local-side p2">
+                  <h4>🔥 P2 紅方軍團（右側雕像）</h4>
+                  <ul>
+                    <li><strong>7 / 8 / 9 / 0 / - / =</strong>（或小鍵盤 1~6、右下紅方指揮列）：訓練全部 6 兵種</li>
+                    <li><strong>U / I / O</strong>（或右下紅方按鈕）：駐守 ／ 防守 ／ 全軍進攻</li>
+                    <li><strong>公平對稱開局</strong>：雙方同等級裝備、等量金幣與對稱金礦</li>
+                  </ul>
+                </div>
+              </div>
+              <button type="button" class="swl-mp-btn-primary swl-mp-btn-big" id="btn-mp-start-local">
+                ⚔️ ${lang === 'zh-TW' ? '立即開始本機雙人 1v1 對戰！' : 'START LOCAL 1v1 BATTLE!'}
+              </button>
+            </div>
+          `
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  private bindMultiplayerHubEvents(): void {
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-mp-tab]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.mpTab = el.dataset.mpTab as 'online' | 'local';
+        this.renderUI();
+      });
+    });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-mp-biome]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.mpBiome = el.dataset.mpBiome as BiomeId;
+        this.renderUI();
+      });
+    });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-mp-rules]').forEach((el) => {
+      el.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.mpRuleset = el.dataset.mpRules as MultiplayerRuleset;
+        this.renderUI();
+      });
+    });
+
+    const codeInput = document.getElementById('inp-mp-code') as HTMLInputElement | null;
+    codeInput?.addEventListener('input', () => {
+      this.mpJoinCode = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+      codeInput.value = this.mpJoinCode;
+    });
+
+    document.getElementById('btn-mp-host')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      const hostSkin = saveManager.data.equippedSkins.spearton || 'classic';
+      this.mp.hostRoom(this.mpPlayerName, this.mpBiome, this.mpRuleset, hostSkin);
+    });
+
+    document.getElementById('btn-mp-copy-link')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      const url = buildInviteUrl(this.mp.roomCode);
+      navigator.clipboard?.writeText(url).then(
+        () => this.showToast(`已複製邀請連結（代碼 ${this.mp.roomCode}）！`),
+        () => this.showToast(`房間代碼：${this.mp.roomCode}`)
+      );
+    });
+
+    document.getElementById('btn-mp-close-room')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      this.mp.destroy();
+      this.renderUI();
+    });
+
+    document.getElementById('btn-mp-start-online')?.addEventListener('click', () => {
+      if (this.mp.role !== 'host' || this.mp.status !== 'connected') return;
+      soundEngine.playClick();
+      const hostSkin = saveManager.data.equippedSkins.spearton || 'classic';
+      const guestSkin = this.mp.peerSkin || 'classic';
+      const guestName = this.mp.peerName || '紅方指揮官';
+      this.mp.sendStartMatch({
+        biome: this.mpBiome,
+        ruleset: this.mpRuleset,
+        hostName: this.mpPlayerName,
+        guestName,
+        hostSkin,
+        guestSkin,
+      });
+      this.startMultiplayerBattle('host', this.mpBiome, this.mpRuleset, this.mpPlayerName, guestName, hostSkin, guestSkin);
+    });
+
+    document.getElementById('btn-mp-join')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      const guestSkin = saveManager.data.equippedSkins.spearton || 'classic';
+      this.mp.joinRoom(this.mpJoinCode, '紅方指揮官', guestSkin);
+    });
+
+    document.getElementById('btn-mp-start-local')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      const p1Skin = saveManager.data.equippedSkins.spearton || 'classic';
+      this.startMultiplayerBattle('local', this.mpBiome, this.mpRuleset, 'P1 秩序方', 'P2 紅方', p1Skin, 'classic');
     });
   }
 

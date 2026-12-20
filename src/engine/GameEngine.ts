@@ -306,10 +306,32 @@ export class GameEngine {
         this.enemyGold = diff === 'insane' ? 650 : 500;
       }
       this.pushBanner(`${opp.name}: "${opp.quotes.intro}"`, opp.accentColor);
+    } else if (cfg.mode === 'multiplayer') {
+      const mRules = cfg.multiplayerRuleset || 'classic';
+      this.biome = cfg.multiplayerBiome || 'grass_hills';
+      this.objective = 'destroy_statue';
+      this.enemyColor = '#b32824';
+      this.enemySkin = cfg.multiplayerGuestSkin || 'classic';
+      this.enemyUpgrades = { ...cfg.playerUpgrades };
+      this.enemyAllowedUnits = ['miner', 'swordwrath', 'archidon', 'spearton', 'magikill', 'giant'];
+      enemyStatueHp = computeStatueMaxHp(cfg.playerUpgrades.statueHealth, 'classic', 1800);
+      isSuperDeathmatch = mRules === 'super_deathmatch';
+      if (mRules === 'deathmatch') {
+        this.playerGold = 10000;
+        this.enemyGold = 10000;
+      } else if (mRules === 'super_deathmatch') {
+        this.playerGold = 4500;
+        this.enemyGold = 4500;
+        this.superDeathmatchTimer = 60;
+        this.superDeathmatchDropsDone = 0;
+      } else {
+        this.playerGold = 500;
+        this.enemyGold = 500;
+      }
     }
 
     // Statues
-    const playerMaxHp = computeStatueMaxHp(cfg.playerUpgrades.statueHealth, cfg.playerStatueTexture, 1600);
+    const playerMaxHp = computeStatueMaxHp(cfg.playerUpgrades.statueHealth, cfg.mode === 'multiplayer' ? 'classic' : cfg.playerStatueTexture, cfg.mode === 'multiplayer' ? 1800 : 1600);
     this.playerStatue = {
       team: 'player',
       x: 290,
@@ -484,7 +506,7 @@ export class GameEngine {
     const initialEnemies =
       cfg.stage?.enemyInitialUnits ||
       cfg.weeklyMission?.enemyInitialUnits ||
-      (cfg.mode === 'tournament'
+      (cfg.mode === 'tournament' || cfg.mode === 'multiplayer'
         ? isSuperDeathmatch
           ? {}
           : goldRush
@@ -498,12 +520,23 @@ export class GameEngine {
       }
     }
 
-    // Authentic SW:L Battle Intro: camera starts over mid-field and sweeps smoothly back to your Order base!
-    this.cameraX = Math.min(720, Math.max(0, WORLD_WIDTH * 0.28));
-    this.targetCameraX = 0;
-    this.introPanTimer = 1.15;
+    // Authentic SW:L Battle Intro (Guest in Online PvP starts focused on Right Statue!)
+    if (cfg.mode === 'multiplayer' && cfg.multiplayerRole === 'guest') {
+      this.cameraX = Math.max(0, WORLD_WIDTH - this.viewportWidth);
+      this.targetCameraX = this.cameraX;
+      this.introPanTimer = 0;
+      this.manualCameraControl = true;
+    } else {
+      this.cameraX = Math.min(720, Math.max(0, WORLD_WIDTH * 0.28));
+      this.targetCameraX = 0;
+      this.introPanTimer = 1.15;
+    }
     const bannerTitle =
-      cfg.stage
+      cfg.mode === 'multiplayer'
+        ? cfg.multiplayerRole === 'local'
+          ? '本機雙人 1v1 開戰！'
+          : `${cfg.multiplayerHostName || 'P1'} VS ${cfg.multiplayerGuestName || 'P2'}`
+        : cfg.stage
         ? cfg.stage.name['zh-TW']
         : cfg.tournamentOpponent
         ? `VS ${cfg.tournamentOpponent.name}`
@@ -1069,6 +1102,25 @@ export class GameEngine {
     }
 
     const clampedDt = rawDt;
+
+    // Online Multiplayer Guest: Host is authoritative; Guest smoothly interpolates visuals & camera!
+    if (this.config.mode === 'multiplayer' && this.config.multiplayerRole === 'guest') {
+      for (let i = this.banners.length - 1; i >= 0; i--) {
+        this.banners[i].timer -= clampedDt;
+        if (this.banners[i].timer <= 0) this.banners.splice(i, 1);
+      }
+      if (this.shakeAmount > 0) this.shakeAmount = Math.max(0, this.shakeAmount - clampedDt * 26);
+      for (const u of this.units) {
+        u.animTime += clampedDt;
+        if (u.hitFlashTimer > 0) u.hitFlashTimer = Math.max(0, u.hitFlashTimer - clampedDt);
+      }
+      this.updateParticlesAndTexts(clampedDt);
+      const maxCam = Math.max(0, WORLD_WIDTH - this.viewportWidth);
+      this.targetCameraX = Math.max(0, Math.min(maxCam, this.targetCameraX));
+      this.cameraX += (this.targetCameraX - this.cameraX) * Math.min(1, clampedDt * 8.5);
+      return;
+    }
+
     this.elapsedTime += clampedDt;
 
     // Smooth Battle Intro Pan back to Order base
@@ -1197,8 +1249,8 @@ export class GameEngine {
       this.updateStatue(ctx, this.enemyStatue, clampedDt);
     }
 
-    // Enemy Commander AI
-    if (this.enemyStatue.hp > 0) {
+    // Enemy Commander AI (disabled in PvP Multiplayer!)
+    if (this.enemyStatue.hp > 0 && this.config.mode !== 'multiplayer') {
       this.updateEnemyCommanderAI(ctx, clampedDt);
     }
 
@@ -2369,6 +2421,223 @@ export class GameEngine {
 
     if (this.onBattleEnd) {
       window.setTimeout(() => this.onBattleEnd?.(result), 1450);
+    }
+  }
+
+  public exportNetworkSnapshot(): unknown {
+    return {
+      t: Math.round(this.elapsedTime * 100) / 100,
+      pg: Math.floor(this.playerGold),
+      eg: Math.floor(this.enemyGold),
+      pc: this.playerCommand,
+      ec: this.enemyCommand,
+      pq: this.playerQueue.map((q) => ({ type: q.type, totalTime: q.totalTime, remaining: Math.round(q.remaining * 100) / 100, cost: q.cost })),
+      eq: this.enemyQueue.map((q) => ({ type: q.type, totalTime: q.totalTime, remaining: Math.round(q.remaining * 100) / 100, cost: q.cost })),
+      ps: { hp: Math.round(this.playerStatue.hp), maxHp: this.playerStatue.maxHp, cp: this.playerStatue.crumbleProgress, hs: this.playerStatue.hitShake },
+      es: { hp: Math.round(this.enemyStatue.hp), maxHp: this.enemyStatue.maxHp, cp: this.enemyStatue.crumbleProgress, hs: this.enemyStatue.hitShake },
+      m: this.mines.map((m) => ({ id: m.id, g: Math.round(m.gold) })),
+      u: this.units.map((u) => ({
+        id: u.id,
+        tp: u.type,
+        tm: u.team,
+        sk: u.skin,
+        x: Math.round(u.x * 10) / 10,
+        y: Math.round(u.y * 1000) / 1000,
+        z: Math.round(u.jumpZ * 10) / 10,
+        f: u.facing,
+        hp: Math.round(u.hp),
+        mhp: u.maxHp,
+        st: u.state,
+        at: Math.round(u.animTime * 100) / 100,
+        ap: Math.round(u.attackAnimProgress * 100) / 100,
+        av: u.attackVariant,
+        bl: u.isBlocking ? 1 : 0,
+        sp: u.hasSpear ? 1 : 0,
+        wt: u.weaponTier,
+        arm: u.armorTier,
+        sc: u.sizeScale,
+        ms: u.moveSpeed,
+        gc: Math.round(u.goldCarried),
+        gcap: u.goldCapacity,
+        hf: u.hitFlashTimer > 0 ? 1 : 0,
+        hb: Math.round(u.headbuttCooldown * 100) / 100,
+        eq: Math.round((u.earthquakeAnimTimer || 0) * 100) / 100,
+        dt: Math.round(u.deathTimer * 100) / 100,
+      })),
+      pr: this.projectiles.map((pr) => ({
+        id: pr.id,
+        tm: pr.team,
+        st: pr.shooterType,
+        sk: pr.skin,
+        k: pr.kind,
+        x: Math.round(pr.x),
+        y: Math.round(pr.y * 100) / 100,
+        z: Math.round(pr.z),
+        vx: Math.round(pr.vx),
+        vz: Math.round(pr.vz),
+      })),
+      fin: this.finished ? 1 : 0,
+    };
+  }
+
+  public applyNetworkSnapshot(raw: any): void {
+    if (!raw || typeof raw !== 'object') return;
+    this.elapsedTime = raw.t ?? this.elapsedTime;
+    this.playerGold = raw.pg ?? this.playerGold;
+    this.enemyGold = raw.eg ?? this.enemyGold;
+    this.playerCommand = raw.pc ?? this.playerCommand;
+    this.enemyCommand = raw.ec ?? this.enemyCommand;
+    if (Array.isArray(raw.pq)) this.playerQueue = raw.pq;
+    if (Array.isArray(raw.eq)) this.enemyQueue = raw.eq;
+    if (raw.ps) {
+      this.playerStatue.hp = raw.ps.hp;
+      this.playerStatue.maxHp = raw.ps.maxHp;
+      this.playerStatue.crumbleProgress = raw.ps.cp;
+      this.playerStatue.hitShake = raw.ps.hs;
+    }
+    if (raw.es) {
+      this.enemyStatue.hp = raw.es.hp;
+      this.enemyStatue.maxHp = raw.es.maxHp;
+      this.enemyStatue.crumbleProgress = raw.es.cp;
+      this.enemyStatue.hitShake = raw.es.hs;
+    }
+    if (Array.isArray(raw.m)) {
+      for (const sm of raw.m) {
+        const mine = this.mines.find((m) => m.id === sm.id);
+        if (mine) mine.gold = sm.g;
+      }
+    }
+    if (Array.isArray(raw.u)) {
+      const existing = new Map(this.units.map((u) => [u.id, u]));
+      const nextUnits: BattleUnit[] = [];
+      for (const su of raw.u) {
+        const prev = existing.get(su.id);
+        if (prev) {
+          prev.x = prev.x + (su.x - prev.x) * 0.6;
+          prev.y = prev.y + (su.y - prev.y) * 0.6;
+          prev.jumpZ = prev.jumpZ + (su.z - prev.jumpZ) * 0.6;
+          prev.facing = su.f;
+          prev.hp = su.hp;
+          prev.maxHp = su.mhp;
+          prev.state = su.st;
+          prev.animTime = su.at;
+          prev.attackAnimProgress = su.ap;
+          prev.attackVariant = su.av;
+          prev.isBlocking = !!su.bl;
+          prev.hasSpear = !!su.sp;
+          prev.weaponTier = su.wt;
+          prev.armorTier = su.arm;
+          prev.goldCarried = su.gc;
+          prev.hitFlashTimer = su.hf ? 0.1 : 0;
+          prev.headbuttCooldown = su.hb;
+          prev.earthquakeAnimTimer = su.eq;
+          prev.deathTimer = su.dt;
+          nextUnits.push(prev);
+        } else {
+          nextUnits.push({
+            id: su.id,
+            type: su.tp,
+            team: su.tm,
+            skin: su.sk,
+            x: su.x,
+            y: su.y,
+            vx: 0,
+            vy: 0,
+            facing: su.f,
+            hp: su.hp,
+            maxHp: su.mhp,
+            damage: 10,
+            attackRange: 40,
+            attackCooldown: 1,
+            attackTimer: 0,
+            moveSpeed: su.ms || 90,
+            sizeScale: su.sc || 1,
+            state: su.st,
+            animTime: su.at,
+            attackAnimProgress: su.ap,
+            attackDealtHit: false,
+            attackVariant: su.av,
+            assignedMineId: null,
+            goldCarried: su.gc || 0,
+            goldCapacity: su.gcap || 45,
+            mineProgress: 0,
+            isUserControlled: false,
+            hasSpear: !!su.sp,
+            leapCooldown: 0,
+            headbuttCooldown: su.hb || 0,
+            earthquakeCooldown: 0,
+            earthquakeAnimTimer: su.eq || 0,
+            summonCooldown: 0,
+            pounceCooldown: 0,
+            isBlocking: !!su.bl,
+            blockChance: 0,
+            weaponTier: su.wt || 2,
+            armorTier: su.arm || 2,
+            stunTimer: 0,
+            slowTimer: 0,
+            freezeTimer: 0,
+            burnTimer: 0,
+            burnTickTimer: 0,
+            poisonTimer: 0,
+            poisonTickTimer: 0,
+            rageTimer: 0,
+            madnessTimer: 0,
+            voltaicCharge: 0,
+            pyroTags: 0,
+            hitFlashTimer: su.hf ? 0.1 : 0,
+            deathTimer: su.dt || 2.6,
+            riseProgress: 1,
+            jumpZ: su.z || 0,
+            jumpVz: 0,
+            stuckArrows: [],
+          });
+        }
+      }
+      this.units = nextUnits;
+    }
+    if (Array.isArray(raw.pr)) {
+      this.projectiles = raw.pr.map((sp: any) => ({
+        id: sp.id,
+        team: sp.tm,
+        shooterId: 0,
+        shooterType: sp.st,
+        skin: sp.sk,
+        kind: sp.k,
+        x: sp.x,
+        y: sp.y,
+        z: sp.z,
+        vx: sp.vx,
+        vy: 0,
+        vz: sp.vz,
+        damage: 0,
+        isHeadshotCapable: false,
+        life: 2,
+        fromUserControl: false,
+        hasHit: false,
+      }));
+    }
+  }
+
+  public finishMultiplayerAsGuest(hostWon: boolean): void {
+    if (this.finished) return;
+    this.finished = true;
+    const guestWon = !hostWon;
+    this.pushBanner(guestWon ? '🏆 勝利！摧毀了秩序雕像！' : '💀 戰敗！我方雕像已崩塌！', guestWon ? '#ffe84d' : '#ff5252');
+    const result: BattleResult = {
+      victory: guestWon,
+      mode: 'multiplayer',
+      durationSec: Math.round(this.elapsedTime),
+      kills: 0,
+      headshots: 0,
+      unitsLost: 0,
+      goldMined: 0,
+      starsEarned: guestWon ? 2 : 0,
+      gemsEarned: guestWon ? 45 : 15,
+      upgradePointsEarned: 0,
+      stageTitle: `PvP VS ${this.config.multiplayerHostName || 'Host'}`,
+    };
+    if (this.onBattleEnd) {
+      window.setTimeout(() => this.onBattleEnd?.(result), 1200);
     }
   }
 }

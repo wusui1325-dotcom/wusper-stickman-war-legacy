@@ -71,10 +71,46 @@ export class BattleHUDController {
     callbacks: {
       onPause: () => void;
       onCastSpell: (id: SpellId) => void;
+      onMultiplayerAction?: (
+        action:
+          | { type: 'train'; unit: OrderUnitType }
+          | { type: 'cancel'; unit: OrderUnitType }
+          | { type: 'command'; cmd: 'garrison' | 'defend' | 'attack' }
+      ) => void;
     }
   ): void {
     const lang = save.language;
     const unlocked = engine.config.playerUnlockedUnits;
+    const isMp = engine.config.mode === 'multiplayer';
+    const isMpGuest = isMp && engine.config.multiplayerRole === 'guest';
+    const isMpLocal = isMp && engine.config.multiplayerRole === 'local';
+    const localTeam = isMpGuest ? 'enemy' : 'player';
+    const p2Hotkeys = ['7', '8', '9', '0', '-', '='];
+    const p2DockHtml = isMpLocal
+      ? `
+        <div class="swl-p2-dock hud-interactive" id="hud-p2-dock">
+          <div class="swl-p2-header">
+            <span class="swl-p2-tag">${lang === 'zh-TW' ? 'P2 紅方指揮官' : 'P2 RED'}</span>
+            <span class="swl-p2-res">🪙 <strong id="hud-p2-gold">0</strong> · 👥 <strong id="hud-p2-pop">0</strong>/${MAX_POPULATION}</span>
+            <div class="swl-p2-cmds">
+              <button class="swl-p2-cmd-btn" data-p2-cmd="garrison" id="p2-cmd-garrison" title="U">${lang === 'zh-TW' ? '駐守(U)' : 'Gar(U)'}</button>
+              <button class="swl-p2-cmd-btn active" data-p2-cmd="defend" id="p2-cmd-defend" title="I">${lang === 'zh-TW' ? '防守(I)' : 'Def(I)'}</button>
+              <button class="swl-p2-cmd-btn" data-p2-cmd="attack" id="p2-cmd-attack" title="O">${lang === 'zh-TW' ? '進攻(O)' : 'Atk(O)'}</button>
+            </div>
+          </div>
+          <div class="swl-p2-units">
+            ${ORDER_UNIT_LIST.map((u, idx) => `
+              <button class="swl-p2-unit-btn" data-p2-train="${u}" id="p2-train-${u}" title="${t(UNIT_STATS[u].name, lang)} (${p2Hotkeys[idx]})">
+                <span class="swl-p2-hk">${p2Hotkeys[idx]}</span>
+                ${unitSilhouetteSvg(u, false)}
+                <span class="swl-p2-cost" id="p2-cost-${u}">${engine.getTrainCost('enemy', u)}</span>
+                <span class="swl-p2-q" id="p2-q-${u}" style="display:none;">0</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `
+      : '';
 
     const unitButtons = ORDER_UNIT_LIST.map((u, idx) => {
       const available = unlocked.includes(u) || (u === 'swordwrath' && engine.config.useClubmen);
@@ -120,8 +156,8 @@ export class BattleHUDController {
           </div>
         </div>
 
-        <!-- GOLDEN CIRCULAR LIGHTNING SPELL BUTTON UNDER MINER (exact Battle_to_death.png position!) -->
-        <button class="swl-spell-bolt-btn hud-interactive" id="btn-spell-drawer" title="${t(UI_TEXT.spells, lang)}">
+        <!-- GOLDEN CIRCULAR LIGHTNING SPELL BUTTON UNDER MINER (hidden in fair PvP Multiplayer) -->
+        <button class="swl-spell-bolt-btn hud-interactive" id="btn-spell-drawer" style="${isMp ? 'display:none;' : ''}" title="${t(UI_TEXT.spells, lang)}">
           <svg viewBox="0 0 48 48" width="32" height="32">
             <polygon points="28,4 12,26 23,26 19,44 36,21 25,21" fill="#111"/>
           </svg>
@@ -189,6 +225,7 @@ export class BattleHUDController {
             <canvas id="hud-minimap" width="260" height="36" style="width:100%; height:100%; display:block;"></canvas>
           </div>
         </div>
+        ${p2DockHtml}
       </div>
     `;
 
@@ -209,17 +246,25 @@ export class BattleHUDController {
         e.stopPropagation();
         btn.blur();
         const u = btn.dataset.trainUnit as OrderUnitType;
-        engine.queueUnit('player', u);
+        if (isMpGuest && callbacks.onMultiplayerAction) {
+          callbacks.onMultiplayerAction({ type: 'train', unit: u });
+        } else {
+          engine.queueUnit(localTeam, u);
+        }
       });
     });
 
-    // Bind Red X Cancel Queue buttons (exact Battle_to_death.png feature!)
+    // Bind Red X Cancel Queue buttons
     this.container.querySelectorAll<HTMLButtonElement>('[data-cancel-unit]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         btn.blur();
         const u = btn.dataset.cancelUnit as OrderUnitType;
-        engine.cancelQueuedUnit('player', u);
+        if (isMpGuest && callbacks.onMultiplayerAction) {
+          callbacks.onMultiplayerAction({ type: 'cancel', unit: u });
+        } else {
+          engine.cancelQueuedUnit(localTeam, u);
+        }
       });
     });
 
@@ -229,7 +274,29 @@ export class BattleHUDController {
         e.stopPropagation();
         btn.blur();
         const cmd = btn.dataset.cmd as 'garrison' | 'defend' | 'attack';
-        engine.setCommand('player', cmd);
+        if (isMpGuest && callbacks.onMultiplayerAction) {
+          callbacks.onMultiplayerAction({ type: 'command', cmd });
+        } else {
+          engine.setCommand(localTeam, cmd);
+        }
+      });
+    });
+
+    // Bind Local 1v1 P2 Command Dock
+    this.container.querySelectorAll<HTMLButtonElement>('[data-p2-train]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        btn.blur();
+        const u = btn.dataset.p2Train as OrderUnitType;
+        engine.queueUnit('enemy', u);
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-p2-cmd]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        btn.blur();
+        const cmd = btn.dataset.p2Cmd as 'garrison' | 'defend' | 'attack';
+        engine.setCommand('enemy', cmd);
       });
     });
 
@@ -425,13 +492,29 @@ export class BattleHUDController {
 
   public sync(engine: GameEngine, save: GlobalSaveData): void {
     const lang = save.language;
-    if (this.goldEl) this.goldEl.textContent = String(Math.floor(engine.playerGold));
-    const pop = engine.getPopulation('player');
+    const isMp = engine.config.mode === 'multiplayer';
+    const isMpGuest = isMp && engine.config.multiplayerRole === 'guest';
+    const isMpLocal = isMp && engine.config.multiplayerRole === 'local';
+    const localTeam = isMpGuest ? 'enemy' : 'player';
+    const localGold = localTeam === 'enemy' ? engine.enemyGold : engine.playerGold;
+    const localCmd = localTeam === 'enemy' ? engine.enemyCommand : engine.playerCommand;
+    const localQueue = localTeam === 'enemy' ? engine.enemyQueue : engine.playerQueue;
+
+    if (this.goldEl) this.goldEl.textContent = String(Math.floor(localGold));
+    const pop = engine.getPopulation(localTeam);
     if (this.popEl) this.popEl.textContent = String(pop);
 
-    // Objective / Night readout cleanly tucked under top-right wheel!
+    // Objective / Night / PvP readout cleanly tucked under top-right wheel!
     if (this.objectiveEl) {
-      if (engine.objective === 'survive_sunset') {
+      if (isMp) {
+        if (isMpLocal) {
+          this.objectiveEl.textContent = lang === 'zh-TW' ? '🎮 本機雙人 1v1' : '🎮 Local 1v1 PvP';
+        } else if (isMpGuest) {
+          this.objectiveEl.textContent = lang === 'zh-TW' ? '🌐 線上 PvP · 紅方(右)' : '🌐 Online PvP · RED';
+        } else {
+          this.objectiveEl.textContent = lang === 'zh-TW' ? '🌐 線上 PvP · 秩序方(左)' : '🌐 Online PvP · ORDER';
+        }
+      } else if (engine.objective === 'survive_sunset') {
         const rem = Math.max(0, Math.ceil(engine.surviveDuration - engine.elapsedTime));
         this.objectiveEl.textContent = `${t(UI_TEXT.sunriseTimer, lang)}: ${rem}s`;
       } else if (engine.objective === 'endless_night') {
@@ -450,21 +533,21 @@ export class BattleHUDController {
 
     // Active Army Command glow on wooden quarter-circle wheel
     (['garrison', 'defend', 'attack'] as const).forEach((cmd) => {
-      document.getElementById(`cmd-${cmd}`)?.classList.toggle('active', engine.playerCommand === cmd);
+      document.getElementById(`cmd-${cmd}`)?.classList.toggle('active', localCmd === cmd);
     });
 
     // Golden Circular Unit Buttons radial training progress, centered white queue count & red X cancel button!
     for (const u of ORDER_UNIT_LIST) {
       const btn = document.getElementById(`btn-train-${u}`) as HTMLButtonElement | null;
       if (!btn) continue;
-      const cost = engine.getTrainCost('player', u);
+      const cost = engine.getTrainCost(localTeam, u);
       const popW = UNIT_STATS[u].population;
       const costEl = document.getElementById(`cost-train-${u}`);
       if (costEl && costEl.textContent !== String(cost)) costEl.textContent = String(cost);
 
-      btn.disabled = engine.playerGold < cost || pop + popW > MAX_POPULATION || engine.playerQueue.length >= 8;
+      btn.disabled = localGold < cost || pop + popW > MAX_POPULATION || localQueue.length >= 8;
 
-      const queuedCount = engine.playerQueue.filter((q) => q.type === u).length;
+      const queuedCount = localQueue.filter((q) => q.type === u).length;
       const badge = document.getElementById(`badge-train-${u}`);
       if (badge) {
         badge.style.display = queuedCount > 0 ? 'flex' : 'none';
@@ -477,13 +560,38 @@ export class BattleHUDController {
 
       const fill = document.getElementById(`fill-train-${u}`);
       if (fill) {
-        const active = engine.playerQueue[0];
+        const active = localQueue[0];
         if (active && active.type === u) {
           const deg = Math.max(0, Math.min(360, (1 - active.remaining / active.totalTime) * 360));
           fill.style.background = `conic-gradient(rgba(18,12,4,0.56) ${360 - deg}deg, transparent 0deg)`;
           fill.style.opacity = '1';
         } else {
           fill.style.opacity = '0';
+        }
+      }
+    }
+
+    // Sync Local 1v1 P2 Command Dock
+    if (isMpLocal) {
+      const p2GoldEl = document.getElementById('hud-p2-gold');
+      const p2PopEl = document.getElementById('hud-p2-pop');
+      const p2Pop = engine.getPopulation('enemy');
+      if (p2GoldEl) p2GoldEl.textContent = String(Math.floor(engine.enemyGold));
+      if (p2PopEl) p2PopEl.textContent = String(p2Pop);
+      (['garrison', 'defend', 'attack'] as const).forEach((cmd) => {
+        document.getElementById(`p2-cmd-${cmd}`)?.classList.toggle('active', engine.enemyCommand === cmd);
+      });
+      for (const u of ORDER_UNIT_LIST) {
+        const b = document.getElementById(`p2-train-${u}`) as HTMLButtonElement | null;
+        if (!b) continue;
+        const c = engine.getTrainCost('enemy', u);
+        const popW = UNIT_STATS[u].population;
+        b.disabled = engine.enemyGold < c || p2Pop + popW > MAX_POPULATION || engine.enemyQueue.length >= 8;
+        const qCount = engine.enemyQueue.filter((q) => q.type === u).length;
+        const qEl = document.getElementById(`p2-q-${u}`);
+        if (qEl) {
+          qEl.style.display = qCount > 0 ? 'flex' : 'none';
+          qEl.textContent = String(qCount);
         }
       }
     }

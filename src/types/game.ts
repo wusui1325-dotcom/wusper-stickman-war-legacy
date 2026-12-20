@@ -94,7 +94,9 @@ export type BiomeId =
   | 'dead_forest'
   | 'volcanic';
 
-export type GameModeId = 'campaign' | 'endless_deads' | 'tournament' | 'weekly';
+export type GameModeId = 'campaign' | 'endless_deads' | 'tournament' | 'weekly' | 'multiplayer';
+export type MultiplayerRole = 'local' | 'host' | 'guest';
+export type MultiplayerRuleset = 'classic' | 'deathmatch' | 'super_deathmatch';
 
 export type TournamentMatchType =
   | 'classic'
@@ -631,6 +633,12 @@ export interface BattleConfig {
   initialPlayerStatueHp?: number;
   barricadeLevel?: number;
   barricadeHp?: number;
+  multiplayerRole?: MultiplayerRole;
+  multiplayerBiome?: BiomeId;
+  multiplayerRuleset?: MultiplayerRuleset;
+  multiplayerHostName?: string;
+  multiplayerGuestName?: string;
+  multiplayerGuestSkin?: SkinId;
 }
 
 export interface BattleResult {
