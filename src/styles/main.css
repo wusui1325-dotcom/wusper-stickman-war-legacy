@@ -5901,3 +5901,131 @@ input, textarea {
     padding: 6px 14px;
   }
 }
+
+
+/* =========================================================
+   MOBILE TOUCH SCROLL / SWIPE FIX (v1.11.1)
+   Fixes unscrollable Multiplayer Hub, trapped flex children,
+   iOS momentum scrolling, and Flexbox left-edge clipping!
+   ========================================================= */
+
+/* 1. Multiplayer Hub was directly inside .screen-full (overflow:hidden) with NO scroll! */
+.swl-mp-hub {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 12px max(12px, var(--safe-right)) max(28px, var(--safe-bottom)) max(12px, var(--safe-left));
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
+/* 2. Guarantee EVERY full-screen page & modal container scrolls smoothly on iOS/Android */
+.meta-body,
+.swl-armory-stage,
+.swl-skins-cabinet-wrap,
+.swl-spells-storefront,
+.swl-endless-stage,
+.wm-saga-layout,
+.wm-saga-trail-board,
+.swl-wood-modal,
+.swl-scroll-modal,
+.spell-drawer {
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
+/* Bidirectional scroll areas (mode posters stage & campaign map on small screens) */
+.swl-modes-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  align-items: safe center;
+  justify-content: safe center;
+}
+
+.map-stage-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+}
+
+/* 3. Prevent Flexbox left-edge clipping when horizontal rows overflow on phones */
+.swl-posters-row {
+  justify-content: safe center;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  margin: 0 auto;
+  padding: 6px 14px;
+  touch-action: pan-x pan-y;
+}
+
+.swl-armory-pedestals-row {
+  justify-content: safe center;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+}
+
+.swl-parade-stage,
+.coi-bracket-frame,
+.swl-spellbar-orbs,
+.swl-wood-tabs-rack {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+}
+
+/* 4. Ensure unit train bar in battle allows smooth horizontal swipe on narrow portrait phones */
+@media (max-width: 640px) and (orientation: portrait) {
+  .swl-wood-plank {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+  }
+  .swl-modes-stage {
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 12px max(12px, var(--safe-right)) max(28px, var(--safe-bottom)) max(12px, var(--safe-left));
+  }
+  .swl-posters-row {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+    padding: 4px 0 18px;
+  }
+}
+
+/* 5. Allow scrolling tall overlays/modals safely on short screens */
+.modal-backdrop {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  align-items: safe center;
+  touch-action: pan-y;
+}
+
+/* 6. Make sure buttons inside scroll containers NEVER block browser pan/swipe gestures */
+.swl-mode-poster,
+.swl-arm-pedestal,
+.swl-mp-card,
+.swl-wood-card,
+.swl-orb-slot,
+.swl-parade-slot,
+.wm-star-disc-btn {
+  touch-action: manipulation;
+}
