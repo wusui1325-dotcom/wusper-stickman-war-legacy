@@ -48,6 +48,14 @@ function ucSpecialSvg(unitType: string): string {
   return `<svg viewBox="0 0 44 44" width="30" height="30"><path d="M17,8 L27,8 L29,26 L15,26 Z" fill="#111"/><path d="M6,32 Q14,25 22,32 Q30,25 38,32" fill="none" stroke="#111" stroke-width="3.4" stroke-linecap="round"/><path d="M10,38 L34,38" stroke="#111" stroke-width="3" stroke-linecap="round"/></svg>`;
 }
 
+function mobileHaptic(ms = 10): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(ms);
+    }
+  } catch {}
+}
+
 export class BattleHUDController {
   private container: HTMLElement;
   private spellDrawerOpen = false;
@@ -258,6 +266,7 @@ export class BattleHUDController {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         btn.blur();
+        mobileHaptic(8);
         const u = btn.dataset.trainUnit as OrderUnitType;
         if (isMpGuest && callbacks.onMultiplayerAction) {
           callbacks.onMultiplayerAction({ type: 'train', unit: u });
@@ -286,6 +295,7 @@ export class BattleHUDController {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         btn.blur();
+        mobileHaptic(10);
         const cmd = btn.dataset.cmd as 'garrison' | 'defend' | 'attack';
         if (isMpGuest && callbacks.onMultiplayerAction) {
           callbacks.onMultiplayerAction({ type: 'command', cmd });
@@ -388,6 +398,13 @@ export class BattleHUDController {
     mmBox?.addEventListener('lostpointercapture', () => {
       mmDragging = false;
     });
+  }
+
+  public closeSpellDrawer(): void {
+    if (!this.spellDrawerOpen) return;
+    this.spellDrawerOpen = false;
+    document.getElementById('btn-spell-drawer')?.classList.remove('is-open');
+    if (this.spellDrawerEl) this.spellDrawerEl.style.display = 'none';
   }
 
   private renderSpellDrawer(
@@ -500,6 +517,7 @@ export class BattleHUDController {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         showTip();
+        mobileHaptic(14);
         onCastSpell(sid);
         this.syncSpellDrawerCooldowns(engine, save);
       });
@@ -898,6 +916,7 @@ export class BattleHUDController {
       };
       const resetStick = () => {
         activePointerId = null;
+        joyBase.classList.remove('active');
         joyKnob.style.transform = 'translate(0px, 0px)';
         engine.manualInput.left = false;
         engine.manualInput.right = false;
@@ -908,6 +927,8 @@ export class BattleHUDController {
         e.stopPropagation();
         e.preventDefault();
         activePointerId = e.pointerId;
+        joyBase.classList.add('active');
+        mobileHaptic(6);
         joyBase.setPointerCapture?.(e.pointerId);
         updateStick(e.clientX, e.clientY);
       });
@@ -989,6 +1010,14 @@ export class BattleHUDController {
       };
       atkBtn.addEventListener('pointerup', releaseAtk);
       atkBtn.addEventListener('pointercancel', releaseAtk);
+      atkBtn.addEventListener('lostpointercapture', () => {
+        if (atkPid === null) return;
+        atkPid = null;
+        atkBtn.classList.remove('pressed');
+        if (aimKnob) aimKnob.style.transform = 'translate(0px, 0px)';
+        if (isArchidon) engine.manualInput.isAimingBow = false;
+        else engine.manualInput.attack = false;
+      });
     }
 
     // ---- BLOCK / SHIELD HOLD ----
@@ -1007,6 +1036,7 @@ export class BattleHUDController {
       };
       blkBtn.addEventListener('pointerup', upBlock);
       blkBtn.addEventListener('pointercancel', upBlock);
+      blkBtn.addEventListener('lostpointercapture', upBlock);
     }
 
     // ---- ARCHIDON ARROW-FOLLOW CAMERA TOGGLE ----
@@ -1023,11 +1053,13 @@ export class BattleHUDController {
     document.getElementById('uc-spc')?.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       e.preventDefault();
+      mobileHaptic(14);
       engine.manualInput.special = true;
     });
     document.getElementById('uc-hb')?.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       e.preventDefault();
+      mobileHaptic(14);
       engine.manualInput.headbutt = true;
     });
   }
@@ -1290,6 +1322,11 @@ export function renderPauseModalHTML(save: GlobalSaveData): string {
             <span>${svgIcon('blood', 18)}</span>
             <span>${lang === 'zh-TW' ? '血跡' : 'Blood'}</span>
           </button>
+          ${typeof document !== 'undefined' && document.fullscreenEnabled ? `
+          <button class="swl-quick-pill ${document.fullscreenElement ? 'on' : ''}" id="btn-pause-fullscreen">
+            <span>${svgIcon('fullscreen', 18)}</span>
+            <span>${lang === 'zh-TW' ? '全螢幕' : 'Full'}</span>
+          </button>` : ''}
         </div>
 
         <div class="swl-pause-btn-col">

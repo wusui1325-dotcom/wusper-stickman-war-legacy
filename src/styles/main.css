@@ -5830,3 +5830,74 @@ input, textarea {
     padding: 12px 14px;
   }
 }
+
+
+/* =========================================================
+   MOBILE TOUCH ERGONOMICS & COMPACT SCREEN POLISH (v1.11.0)
+   ========================================================= */
+/* Generous invisible touch hit-slop around Virtual Joystick & Primary Action Button */
+.swl-joystick-base::before,
+.swl-act-main::before {
+  content: '';
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
+}
+.swl-joystick-base.active {
+  border-color: rgba(255, 232, 110, 0.85);
+  box-shadow: 0 0 18px rgba(255, 218, 82, 0.35), inset 0 0 14px rgba(255, 224, 110, 0.2);
+}
+
+/* Crisp immediate touch press feedback on mobile HUD controls */
+.swl-unit-circle:active:not(:disabled),
+.swl-wheel-btn:active,
+.swl-act-circle:active {
+  transform: scale(0.91);
+}
+
+/* Compact Victory / Defeat Scrolls & Endless Loss on Mobile Portrait & Short Landscape */
+@media (max-width: 760px) {
+  .swl-scroll-modal {
+    width: calc(100vw - var(--safe-left) - var(--safe-right) - 20px);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 20px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 18px 16px;
+  }
+  .swl-result-ledger {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 14px;
+    font-size: 13px;
+  }
+  .swl-endless-loss-frame {
+    width: min(94vw, 560px);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 20px);
+  }
+}
+
+@media (max-height: 440px) and (orientation: landscape) {
+  .swl-scroll-modal {
+    padding: 12px 16px;
+    max-height: calc(100dvh - 14px);
+  }
+  .swl-scroll-type-h2 {
+    font-size: 20px;
+    margin-bottom: 4px;
+  }
+  .swl-scroll-subtext {
+    font-size: 12px;
+    margin-bottom: 8px;
+  }
+  .swl-title-right-col {
+    width: 46vw;
+  }
+  .swl-official-logo {
+    width: min(260px, 36vw);
+    margin-bottom: 6px;
+  }
+  .swl-big-candy-btn {
+    font-size: 22px;
+    padding: 6px 14px;
+  }
+}

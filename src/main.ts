@@ -126,6 +126,9 @@ class StickWarApp {
   private dragStartX = 0;
   private dragCamStart = 0;
   private pointerDownTime = 0;
+  private camVelX = 0;
+  private lastDragX = 0;
+  private lastDragTime = 0;
   private keyPanLeft = false;
   private keyPanRight = false;
   private lastFrameTime = performance.now();
@@ -160,8 +163,9 @@ class StickWarApp {
   }
 
   private resizeCanvas(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const { w, h } = this.getViewportSize();
+    const maxDpr = Math.min(w, h) <= 480 ? 1.75 : 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -321,6 +325,8 @@ class StickWarApp {
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.screen !== 'battle' || !this.engine || this.engine.paused) return;
       const eng = this.engine;
+      this.hud?.closeSpellDrawer();
+      this.camVelX = 0;
       eng.introPanTimer = 0;
       if (eng.finalBossQTE.active) {
         eng.tapFinalBossQTE();
@@ -353,9 +359,11 @@ class StickWarApp {
       this.isDraggingCanvas = true;
       this.dragPointerId = e.pointerId;
       this.dragStartX = e.clientX;
+      this.lastDragX = e.clientX;
+      this.lastDragTime = performance.now();
       this.dragCamStart = eng.cameraX;
       eng.targetCameraX = eng.cameraX;
-      this.pointerDownTime = performance.now();
+      this.pointerDownTime = this.lastDragTime;
     });
 
     window.addEventListener('pointermove', (e) => {
@@ -382,6 +390,12 @@ class StickWarApp {
 
       if (this.isDraggingCanvas && e.pointerId === this.dragPointerId) {
         const s = eng.viewScale || 1;
+        const nowMs = performance.now();
+        const stepDt = Math.max(8, nowMs - this.lastDragTime) / 1000;
+        const stepDx = (e.clientX - this.lastDragX) / s;
+        this.camVelX = this.camVelX * 0.45 + (-stepDx / stepDt) * 0.55;
+        this.lastDragX = e.clientX;
+        this.lastDragTime = nowMs;
         const dx = (e.clientX - this.dragStartX) / s;
         if (Math.abs(e.clientX - this.dragStartX) > 6) {
           eng.manualCameraControl = true;
@@ -408,6 +422,7 @@ class StickWarApp {
         this.isDraggingCanvas = false;
         this.dragPointerId = null;
         if (moved < 14 && dt < 360) {
+          this.camVelX = 0;
           const hit = this.hitTestFriendlyUnit(e.clientX, e.clientY);
           if (hit) {
             eng.selectUnitForControl(hit.id);
@@ -467,6 +482,19 @@ class StickWarApp {
           this.engine.manualCameraControl = true;
           this.engine.introPanTimer = 0;
           this.engine.targetCameraX = Math.min(maxCamX, this.engine.targetCameraX + panSpeed * dt);
+        }
+        if (!this.isDraggingCanvas && Math.abs(this.camVelX) > 18) {
+          this.engine.manualCameraControl = true;
+          const nextCam = this.engine.targetCameraX + this.camVelX * dt;
+          if (nextCam <= 0 || nextCam >= maxCamX) {
+            this.engine.targetCameraX = Math.max(0, Math.min(maxCamX, nextCam));
+            this.camVelX = 0;
+          } else {
+            this.engine.targetCameraX = nextCam;
+            this.camVelX *= Math.pow(0.035, dt);
+          }
+        } else if (!this.isDraggingCanvas) {
+          this.camVelX = 0;
         }
       }
       this.engine.update(dt);
@@ -644,6 +672,20 @@ class StickWarApp {
         if (this.engine) this.engine.bloodEnabled = saveManager.data.bloodEnabled;
         soundEngine.playClick();
         this.renderBattleOverlay();
+      });
+      document.getElementById('btn-pause-fullscreen')?.addEventListener('click', async () => {
+        soundEngine.playClick();
+        try {
+          if (document.fullscreenElement) {
+            await document.exitFullscreen();
+          } else if (document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen();
+          }
+        } catch {}
+        window.setTimeout(() => {
+          this.resizeCanvas();
+          this.renderBattleOverlay();
+        }, 120);
       });
 
       document.getElementById('btn-pause-resume')?.addEventListener('click', () => {
