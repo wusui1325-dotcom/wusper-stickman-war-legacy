@@ -233,8 +233,10 @@ class StickWarApp {
             (eng.config.playerUnlockedUnits.includes(unitType) ||
               (unitType === 'swordwrath' && eng.config.useClubmen))
           ) {
-            if (isMpGuest) this.mp.sendGuestAction({ type: 'train', unit: unitType });
-            else eng.queueUnit('player', unitType);
+            if (isMpGuest) {
+              soundEngine.playClick();
+              this.mp.sendGuestAction({ type: 'train', unit: unitType });
+            } else eng.queueUnit('player', unitType);
           }
           return;
         }
@@ -256,16 +258,22 @@ class StickWarApp {
         }
 
         if (e.code === 'KeyQ') {
-          if (isMpGuest) this.mp.sendGuestAction({ type: 'command', cmd: 'garrison' });
-          else eng.setCommand('player', 'garrison');
+          if (isMpGuest) {
+            soundEngine.playWarHorn('garrison');
+            this.mp.sendGuestAction({ type: 'command', cmd: 'garrison' });
+          } else eng.setCommand('player', 'garrison');
         }
         if (e.code === 'KeyW' && !eng.getControlledUnit()) {
-          if (isMpGuest) this.mp.sendGuestAction({ type: 'command', cmd: 'defend' });
-          else eng.setCommand('player', 'defend');
+          if (isMpGuest) {
+            soundEngine.playWarHorn('defend');
+            this.mp.sendGuestAction({ type: 'command', cmd: 'defend' });
+          } else eng.setCommand('player', 'defend');
         }
         if (e.code === 'KeyE') {
-          if (isMpGuest) this.mp.sendGuestAction({ type: 'command', cmd: 'attack' });
-          else eng.setCommand('player', 'attack');
+          if (isMpGuest) {
+            soundEngine.playWarHorn('attack');
+            this.mp.sendGuestAction({ type: 'command', cmd: 'attack' });
+          } else eng.setCommand('player', 'attack');
         }
         if (e.code === 'Tab') {
           e.preventDefault();
@@ -450,7 +458,7 @@ class StickWarApp {
     let best = null;
     let bestDist = s < 0.9 ? 82 : 66; // Extra-generous touch radius on mobile!
     for (const u of this.engine.units) {
-      if (u.team !== 'player' || u.state === 'dead' || u.state === 'garrisoned') continue;
+      if (u.team !== this.engine.getLocalTeam() || u.state === 'dead' || u.state === 'garrisoned') continue;
       if (!UNIT_STATS[u.type].canUserControl) continue;
       const uy = groundStartY + u.y * groundBandH - 32 * u.sizeScale;
       const d = Math.hypot(u.x - worldX, uy - ly);
@@ -541,15 +549,24 @@ class StickWarApp {
 
   private togglePause(): void {
     if (!this.engine || this.engine.finished) return;
-    this.engine.paused = !this.engine.paused;
-    if (this.engine.paused) {
+    const isOnlineMp =
+      this.engine.config.mode === 'multiplayer' &&
+      (this.engine.config.multiplayerRole === 'host' || this.engine.config.multiplayerRole === 'guest');
+    if (isOnlineMp) {
+      // Online PvP never freezes the live simulation; toggle local menu overlay only.
+      this.showPause = !this.showPause;
+      this.engine.paused = false;
+    } else {
+      this.engine.paused = !this.engine.paused;
+      this.showPause = this.engine.paused;
+    }
+    if (this.showPause) {
       this.keyPanLeft = false;
       this.keyPanRight = false;
       this.isDraggingCanvas = false;
       this.dragPointerId = null;
       this.engine.clearManualInput();
     }
-    this.showPause = this.engine.paused;
     this.renderBattleOverlay();
   }
 
@@ -570,6 +587,11 @@ class StickWarApp {
     this.engine.viewportWidth = vp.w / vs;
     this.engine.viewportHeight = vp.h / vs;
     this.engine.onBattleEnd = (result) => this.handleBattleEnd(result);
+    this.engine.onMultiplayerBattleEndImmediate = (hostWon) => {
+      if (this.engine?.config.multiplayerRole === 'host') {
+        this.mp.sendBattleEnd(hostWon);
+      }
+    };
 
     this.hud.mount(this.engine, saveManager.data, {
       onPause: () => this.togglePause(),
@@ -592,9 +614,7 @@ class StickWarApp {
   }
 
   private handleBattleEnd(result: BattleResult): void {
-    if (result.mode === 'multiplayer' && this.engine?.config.multiplayerRole === 'host') {
-      this.mp.sendBattleEnd(result.victory);
-    }
+    // Note: host already sent 'en' immediately in onMultiplayerBattleEndImmediate.
     const newAch = saveManager.recordBattleResult(result);
     const lang = saveManager.data.language;
 
@@ -1554,7 +1574,7 @@ class StickWarApp {
     };
     this.mp.onRequestKeyframe = () => {
       if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'host') return;
-      this.mp.sendSnapshot(this.engine.exportNetworkSnapshot(true));
+      this.mp.sendSnapshot(this.engine.exportNetworkSnapshot(true), true);
     };
     this.mp.onBattleEnd = (hostWon) => {
       if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'guest') return;

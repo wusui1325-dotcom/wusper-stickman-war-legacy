@@ -224,6 +224,7 @@ export class GameEngine {
   public goldMined = 0;
   public banners: BattleBanner[] = [];
   public onBattleEnd?: (result: BattleResult) => void;
+  public onMultiplayerBattleEndImmediate?: (hostWon: boolean) => void;
 
   private nextUnitIdVal = 1;
   private nextProjIdVal = 1;
@@ -233,7 +234,19 @@ export class GameEngine {
   private netFrameCounter = 0;
   private lastNetUnitSig = new Map<number, string>();
   private lastNetMineGold = new Map<number, number>();
+  private lastNetSnapshotHostT = 0;
+  private lastNetSnapshotWallMs = 0;
   private guestInterp = new Map<number, { tx: number; ty: number; tz: number; vx: number; age: number }>();
+
+  public getLocalTeam(): Team {
+    return this.config.mode === 'multiplayer' && this.config.multiplayerRole === 'guest'
+      ? 'enemy'
+      : 'player';
+  }
+
+  public isPerspectiveFlipped(): boolean {
+    return this.config.mode === 'multiplayer' && this.config.multiplayerRole === 'guest';
+  }
 
   constructor(config: BattleConfig, bloodEnabled = true) {
     this.config = config;
@@ -874,11 +887,12 @@ export class GameEngine {
     this.clearManualInput();
     if (unitId === null) return;
 
-    const u = this.units.find((x) => x.id === unitId && x.team === 'player' && x.state !== 'dead');
+    const localTeam = this.getLocalTeam();
+    const u = this.units.find((x) => x.id === unitId && x.team === localTeam && x.state !== 'dead');
     if (u && UNIT_STATS[u.type].canUserControl) {
       if (u.state === 'garrisoned') {
         u.state = 'idle';
-        u.x = this.playerStatue.x + 50;
+        u.x = localTeam === 'enemy' ? this.enemyStatue.x - 50 : this.playerStatue.x + 50;
       }
       u.isUserControlled = true;
       u.ucSelectTimer = 0.48; // Authentic SW:L arm-raise salute & gold ring burst!
@@ -967,7 +981,7 @@ export class GameEngine {
 
   public cycleControlledUnit(): void {
     const candidates = this.units.filter(
-      (u) => u.team === 'player' && u.state !== 'dead' && UNIT_STATS[u.type].canUserControl
+      (u) => u.team === this.getLocalTeam() && u.state !== 'dead' && UNIT_STATS[u.type].canUserControl
     );
     if (candidates.length === 0) return;
     if (this.controlledUnitId === null) {
@@ -1103,7 +1117,10 @@ export class GameEngine {
   }
 
   public update(dt: number): void {
-    if (this.paused) return;
+    const isOnlineMp =
+      this.config.mode === 'multiplayer' &&
+      (this.config.multiplayerRole === 'host' || this.config.multiplayerRole === 'guest');
+    if (this.paused && !isOnlineMp) return;
     const rawDt = Math.min(0.05, dt);
 
     // Dramatic Statue Destruction Slow-Motion Finale (1:1 SW:L crumble & camera pan!)
@@ -1145,6 +1162,7 @@ export class GameEngine {
 
     // Online Multiplayer Guest: Host is authoritative; Guest runs 60fps dead-reckoning + exponential smoothing!
     if (this.config.mode === 'multiplayer' && this.config.multiplayerRole === 'guest') {
+      this.hitStopTimer = 0;
       this.elapsedTime += clampedDt;
       for (let i = this.banners.length - 1; i >= 0; i--) {
         this.banners[i].timer -= clampedDt;
@@ -1152,29 +1170,46 @@ export class GameEngine {
       }
       if (this.shakeAmount > 0) this.shakeAmount = Math.max(0, this.shakeAmount - clampedDt * 26);
 
-      const blend = 1 - Math.exp(-clampedDt * 13);
-      for (const u of this.units) {
+      const blend = 1 - Math.exp(-clampedDt * 15);
+      for (let i = this.units.length - 1; i >= 0; i--) {
+        const u = this.units[i];
         u.animTime += clampedDt;
+        if (u.spawnFade !== undefined && u.spawnFade < 1) {
+          u.spawnFade = Math.min(1, u.spawnFade + clampedDt * 3.2);
+        }
         if (u.hitFlashTimer > 0) u.hitFlashTimer = Math.max(0, u.hitFlashTimer - clampedDt);
+        if (u.ucSelectTimer && u.ucSelectTimer > 0) u.ucSelectTimer = Math.max(0, u.ucSelectTimer - clampedDt);
+        if (u.state === 'dead') {
+          u.deathTimer = Math.max(0, u.deathTimer - clampedDt);
+          continue;
+        }
+        if (u.state === 'rising' && u.riseProgress < 1) {
+          u.riseProgress = Math.min(1, u.riseProgress + clampedDt * 1.1);
+        }
         if (u.state === 'attack' || u.state === 'leap') {
           u.attackAnimProgress = Math.min(0.98, u.attackAnimProgress + clampedDt * 1.45);
+        }
+        if (u.state === 'mine') {
+          u.mineProgress = (u.mineProgress + clampedDt * 0.9) % 1;
         }
         const it = this.guestInterp.get(u.id);
         if (it) {
           it.age += clampedDt;
-          // Bounded dead-reckoning during poor-network jitter (max 0.35s extrapolation)
-          const predX = it.tx + (it.age <= 0.35 && (u.state === 'move' || u.state === 'return_gold') ? it.vx * it.age : 0);
+          // Bounded dead-reckoning during jitter (max 0.22s extrapolation prevents overshoot/rubber-banding!)
+          const canPredict = it.age <= 0.22 && (u.state === 'move' || u.state === 'return_gold');
+          const predX = it.tx + (canPredict ? it.vx * it.age : 0);
           u.x += (predX - u.x) * blend;
           u.y += (it.ty - u.y) * blend;
           u.jumpZ += (it.tz - u.jumpZ) * blend;
         }
       }
-      // Smooth local ballistic extrapolation for arrows/spears between 6Hz-16Hz snapshots
+      // Smooth local ballistic extrapolation matching Host gravity (540 toxic_glob, 480 arrows/spears)
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const pr = this.projectiles[i];
+        const grav = pr.kind === 'toxic_glob' ? 540 : 480;
         pr.x += pr.vx * clampedDt;
         pr.z += pr.vz * clampedDt;
-        pr.vz -= 540 * clampedDt;
+        pr.vz -= grav * clampedDt;
         if (pr.z < -8 || pr.x < -80 || pr.x > WORLD_WIDTH + 80) this.projectiles.splice(i, 1);
       }
       this.updateParticlesAndTexts(clampedDt);
@@ -2388,6 +2423,9 @@ export class GameEngine {
   private finishBattle(victory: boolean): void {
     if (this.finished) return;
     this.finished = true;
+    if (this.config.mode === 'multiplayer' && this.config.multiplayerRole === 'host') {
+      this.onMultiplayerBattleEndImmediate?.(victory);
+    }
     soundEngine.playTrack('none');
     if (victory) soundEngine.playVictory();
     else soundEngine.playDefeat();
@@ -2489,10 +2527,14 @@ export class GameEngine {
 
   public exportNetworkSnapshot(forceKeyframe = false): unknown {
     this.netFrameCounter++;
-    const isKeyframe = forceKeyframe || this.netFrameCounter === 1 || this.netFrameCounter % 10 === 0;
+    const isKeyframe = forceKeyframe || this.netFrameCounter === 1 || this.netFrameCounter % 12 === 0;
+    if (isKeyframe) {
+      this.lastNetUnitSig.clear();
+      this.lastNetMineGold.clear();
+    }
 
-    // Pack units into compact integer tuples (~38 bytes each vs ~260 bytes JSON!)
-    // [id, typeIdx, skinIdx, xInt, yInt, zInt, hp, maxHp, stateIdx, apInt, flags, goldCarried, eqInt]
+    // Pack units into compact integer tuples
+    // [id, typeIdx, skinIdx, xInt, yInt, zInt, hp, maxHp, stateIdx, apInt, flags, goldCarried, eqInt, sFlags, deathTenths, risePct]
     const currentIds = new Set<number>();
     const changedUnits: number[][] = [];
     for (const u of this.units) {
@@ -2506,7 +2548,15 @@ export class GameEngine {
         (u.isBlocking ? 4 : 0) |
         (u.hasSpear ? 8 : 0) |
         (u.hitFlashTimer > 0 ? 16 : 0) |
-        ((u.attackVariant & 3) << 5);
+        ((u.attackVariant & 3) << 5) |
+        (u.isUserControlled ? 128 : 0);
+      const sFlags =
+        (u.stunTimer > 0 ? 1 : 0) |
+        (u.freezeTimer > 0 ? 2 : 0) |
+        (u.burnTimer > 0 ? 4 : 0) |
+        (u.poisonTimer > 0 ? 8 : 0) |
+        (u.rageTimer > 0 ? 16 : 0) |
+        (u.madnessTimer > 0 ? 32 : 0);
       const tup = [
         u.id,
         tIdx,
@@ -2521,6 +2571,9 @@ export class GameEngine {
         flags,
         Math.round(u.goldCarried),
         Math.round((u.earthquakeAnimTimer || 0) * 100),
+        sFlags,
+        u.state === 'dead' ? Math.round(u.deathTimer * 10) : 26,
+        Math.round((u.riseProgress ?? 1) * 100),
       ];
       const sig = tup.join(',');
       if (isKeyframe || this.lastNetUnitSig.get(u.id) !== sig) {
@@ -2537,11 +2590,14 @@ export class GameEngine {
       }
     }
 
-    // Only transmit mines whose gold changed (or all on keyframe)
+    // Only transmit mines whose gold changed (include x/y/maxGold on keyframe for dynamic mines)
     const changedMines: number[][] = [];
     for (const m of this.mines) {
       const g = Math.round(m.gold);
-      if (isKeyframe || this.lastNetMineGold.get(m.id) !== g) {
+      if (isKeyframe) {
+        this.lastNetMineGold.set(m.id, g);
+        changedMines.push([m.id, g, Math.round(m.x), Math.round(m.y * 1000), Math.round(m.maxGold)]);
+      } else if (this.lastNetMineGold.get(m.id) !== g) {
         this.lastNetMineGold.set(m.id, g);
         changedMines.push([m.id, g]);
       }
@@ -2590,9 +2646,19 @@ export class GameEngine {
 
   public applyNetworkSnapshot(raw: any): void {
     if (!raw || typeof raw !== 'object' || raw.v !== 2) return;
-    const prevElapsed = this.elapsedTime;
-    const dtSnap = Math.max(0.05, Math.min(0.45, (raw.t ?? prevElapsed) - prevElapsed || 0.1));
-    this.elapsedTime = raw.t ?? this.elapsedTime;
+    const nowMs = performance.now();
+    const hostT = typeof raw.t === 'number' ? raw.t : this.elapsedTime;
+    let dtSnap = 0.1;
+    if (this.lastNetSnapshotWallMs > 0) {
+      const wallDt = (nowMs - this.lastNetSnapshotWallMs) / 1000;
+      const hostDt = hostT - this.lastNetSnapshotHostT;
+      dtSnap = Math.max(0.04, Math.min(0.45, hostDt > 0.02 ? hostDt : wallDt));
+    }
+    this.lastNetSnapshotHostT = hostT;
+    this.lastNetSnapshotWallMs = nowMs;
+    if (Math.abs(hostT - this.elapsedTime) > 0.35) {
+      this.elapsedTime = hostT;
+    }
     this.playerGold = raw.pg ?? this.playerGold;
     this.enemyGold = raw.eg ?? this.enemyGold;
     this.playerCommand = NET_CMDS[raw.pc] || this.playerCommand;
@@ -2618,10 +2684,23 @@ export class GameEngine {
       this.enemyStatue.maxHp = raw.es[1];
       this.enemyStatue.crumbleProgress = (raw.es[2] || 0) / 100;
     }
-    if (Array.isArray(raw.m)) {
+    if (Array.isArray(raw.m) && raw.m.length > 0) {
+      const mineMap = new Map(this.mines.map((m) => [m.id, m]));
       for (const sm of raw.m) {
-        const mine = this.mines.find((m) => m.id === sm[0]);
-        if (mine) mine.gold = sm[1];
+        const mine = mineMap.get(sm[0]);
+        if (mine) {
+          mine.gold = sm[1];
+        } else if (sm.length >= 5) {
+          this.mines.push({
+            id: sm[0],
+            teamSide: sm[2] < WORLD_WIDTH / 2 ? 'player' : 'enemy',
+            x: sm[2],
+            y: sm[3] / 1000,
+            gold: sm[1],
+            maxGold: sm[4] || 2000,
+            minerIds: [],
+          });
+        }
       }
     }
 
@@ -2656,13 +2735,18 @@ export class GameEngine {
         const hasSpear = Boolean(flags & 8);
         const hitFlash = Boolean(flags & 16);
         const attackVariant = (flags >> 5) & 3;
+        const isUc = Boolean(flags & 128);
         const goldCarried = tu[11] || 0;
         const eqAnim = (tu[12] || 0) / 100;
+        const sFlags = tu[13] || 0;
+        const deathSec = typeof tu[14] === 'number' ? tu[14] / 10 : 2.6;
+        const risePct = typeof tu[15] === 'number' ? tu[15] / 100 : 1;
 
         const prev = byId.get(id);
         if (prev) {
           const prevInterp = this.guestInterp.get(id);
-          const estVx = prevInterp ? Math.max(-220, Math.min(220, (tx - prevInterp.tx) / dtSnap)) : 0;
+          const rawVx = prevInterp ? (tx - prevInterp.tx) / dtSnap : 0;
+          const estVx = Math.max(-220, Math.min(220, prevInterp ? prevInterp.vx * 0.4 + rawVx * 0.6 : rawVx));
           this.guestInterp.set(id, { tx, ty, tz, vx: estVx, age: 0 });
           // Snap only if wildly desynced (>260px), otherwise let 60fps exponential blend handle it!
           if (Math.abs(tx - prev.x) > 260) {
@@ -2670,6 +2754,12 @@ export class GameEngine {
             prev.y = ty;
             prev.jumpZ = tz;
           }
+          if (prev.type !== uType) {
+            prev.type = uType;
+            prev.sizeScale = UNIT_STATS[uType].sizeScale;
+          }
+          prev.team = team;
+          prev.skin = uSkin;
           prev.facing = facing;
           prev.hp = hp;
           prev.maxHp = maxHp;
@@ -2678,9 +2768,20 @@ export class GameEngine {
           prev.attackVariant = attackVariant;
           prev.isBlocking = isBlocking;
           prev.hasSpear = hasSpear;
+          prev.isUserControlled = isUc;
           prev.goldCarried = goldCarried;
           if (hitFlash) prev.hitFlashTimer = 0.1;
           prev.earthquakeAnimTimer = eqAnim;
+          prev.stunTimer = (sFlags & 1) ? 0.25 : 0;
+          prev.freezeTimer = (sFlags & 2) ? 0.25 : 0;
+          prev.burnTimer = (sFlags & 4) ? 0.25 : 0;
+          prev.poisonTimer = (sFlags & 8) ? 0.25 : 0;
+          prev.rageTimer = (sFlags & 16) ? 0.25 : 0;
+          prev.madnessTimer = (sFlags & 32) ? 0.25 : 0;
+          if (st === 'dead' && Math.abs(deathSec - prev.deathTimer) > 0.35) {
+            prev.deathTimer = deathSec;
+          }
+          prev.riseProgress = risePct;
         } else {
           const stats = UNIT_STATS[uType];
           this.guestInterp.set(id, { tx, ty, tz, vx: 0, age: 0 });
@@ -2711,7 +2812,7 @@ export class GameEngine {
             goldCarried,
             goldCapacity: 45,
             mineProgress: 0,
-            isUserControlled: false,
+            isUserControlled: isUc,
             hasSpear,
             leapCooldown: 0,
             headbuttCooldown: 0,
@@ -2723,20 +2824,20 @@ export class GameEngine {
             blockChance: 0,
             weaponTier: 2,
             armorTier: 2,
-            stunTimer: 0,
+            stunTimer: (sFlags & 1) ? 0.25 : 0,
             slowTimer: 0,
-            freezeTimer: 0,
-            burnTimer: 0,
+            freezeTimer: (sFlags & 2) ? 0.25 : 0,
+            burnTimer: (sFlags & 4) ? 0.25 : 0,
             burnTickTimer: 0,
-            poisonTimer: 0,
+            poisonTimer: (sFlags & 8) ? 0.25 : 0,
             poisonTickTimer: 0,
-            rageTimer: 0,
-            madnessTimer: 0,
+            rageTimer: (sFlags & 16) ? 0.25 : 0,
+            madnessTimer: (sFlags & 32) ? 0.25 : 0,
             voltaicCharge: 0,
             pyroTags: 0,
             hitFlashTimer: hitFlash ? 0.1 : 0,
-            deathTimer: 2.6,
-            riseProgress: 1,
+            deathTimer: st === 'dead' ? deathSec : 2.6,
+            riseProgress: risePct,
             jumpZ: tz,
             jumpVz: 0,
             stuckArrows: [],

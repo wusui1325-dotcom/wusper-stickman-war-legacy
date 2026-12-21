@@ -148,10 +148,12 @@ export class BattleRenderer {
     // 3. 2.5D BATTLEFIELD TERRAIN WITH CRISP JAGGED GRASS HORIZON & TUFTS
     this.drawGround(ctx, engine, palette, width, height, groundStartY, groundBandH);
 
+    const flipColors = engine.isPerspectiveFlipped();
+
     // 4. OFFICIAL WOODEN-STAKE GARRISON FORTS & PERCHED CASTLE ARCHIDONS!
-    this.drawCastleStakes(ctx, engine, 'player', 110 - engine.cameraX, groundStartY + groundBandH * 0.44);
+    this.drawCastleStakes(ctx, engine, 'player', 110 - engine.cameraX, groundStartY + groundBandH * 0.44, flipColors);
     if (engine.enemyStatue.hp > 0 || engine.enemyStatue.crumbleProgress > 0) {
-      this.drawCastleStakes(ctx, engine, 'enemy', WORLD_WIDTH - 110 - engine.cameraX, groundStartY + groundBandH * 0.44);
+      this.drawCastleStakes(ctx, engine, 'enemy', WORLD_WIDTH - 110 - engine.cameraX, groundStartY + groundBandH * 0.44, flipColors);
     }
 
     // 5. ENDLESS DEADS MAGIKILL GRAVE EASTER EGG
@@ -169,9 +171,9 @@ export class BattleRenderer {
     }
 
     // 7. OFFICIAL HD SCULPTED STATUES (Player & Enemy)
-    this.drawStatue(ctx, engine.playerStatue, engine.playerStatue.x - engine.cameraX, groundStartY + groundBandH * 0.48, time);
+    this.drawStatue(ctx, engine.playerStatue, engine.playerStatue.x - engine.cameraX, groundStartY + groundBandH * 0.48, time, flipColors);
     if (engine.enemyStatue.maxHp > 1 && (engine.enemyStatue.hp > 0 || engine.enemyStatue.crumbleProgress < 1)) {
-      this.drawStatue(ctx, engine.enemyStatue, engine.enemyStatue.x - engine.cameraX, groundStartY + groundBandH * 0.48, time);
+      this.drawStatue(ctx, engine.enemyStatue, engine.enemyStatue.x - engine.cameraX, groundStartY + groundBandH * 0.48, time, flipColors);
     }
 
     // 8. BARRICADES
@@ -201,7 +203,7 @@ export class BattleRenderer {
       const ux = u.x - engine.cameraX;
       if (ux < -220 || ux > width + 220) continue;
       const uy = groundStartY + u.y * groundBandH;
-      drawStickmanUnit(ctx, u, ux, uy, time);
+      drawStickmanUnit(ctx, u, ux, uy, time, flipColors);
     }
 
     // 11. ARCHIDON PARABOLIC AIMING ARC PREVIEW (instant feedback when holding aim/shoot!)
@@ -734,7 +736,8 @@ export class BattleRenderer {
     engine: GameEngine,
     team: 'player' | 'enemy',
     x: number,
-    groundY: number
+    groundY: number,
+    flipColors = false
   ): void {
     if (x < -220 || x > engine.viewportWidth + 220) return;
     const garrisoned = engine.units.filter((u) => u.team === team && u.state === 'garrisoned').length;
@@ -753,7 +756,8 @@ export class BattleRenderer {
     for (let i = 0; i < archersVisible; i++) {
       const ax = x - dir * 18 + dir * (i * 5);
       const ay = groundY - 38 + i * 22;
-      const bodyCol = team === 'player' ? '#080808' : '#6d2224';
+      const isAlly = flipColors ? team === 'enemy' : team === 'player';
+      const bodyCol = isAlly ? '#080808' : '#6d2224';
       ctx.save();
       ctx.translate(ax, ay);
       ctx.scale(dir * 0.82, 0.82);
@@ -881,7 +885,8 @@ export class BattleRenderer {
     statue: StatueEntity,
     x: number,
     groundY: number,
-    time: number
+    time: number,
+    flipColors = false
   ): void {
     const tex = STATUE_TEXTURES[statue.texture] || STATUE_TEXTURES.classic;
     const sizeMult = 1 + statue.healthLevel * 0.08;
@@ -926,7 +931,7 @@ export class BattleRenderer {
         if (statue.texture === 'golden') ctx.filter = 'sepia(1) saturate(4.2) brightness(1.16) hue-rotate(-8deg)';
         else if (statue.texture === 'glacial') ctx.filter = 'sepia(1) saturate(3.2) hue-rotate(162deg) brightness(1.18)';
         else if (statue.texture === 'burning') ctx.filter = 'sepia(1) saturate(4.8) hue-rotate(-36deg) brightness(0.92)';
-      } else if (statue.team === 'enemy' && statue.texture === 'classic') {
+      } else if ((flipColors ? statue.team === 'player' : statue.team === 'enemy') && statue.texture === 'classic') {
         // Subtle darker stone tint for enemy monuments
         ctx.filter = 'brightness(0.86) contrast(1.08)';
       }
@@ -1001,7 +1006,8 @@ export class BattleRenderer {
       const barY = groundY - 210 * sizeMult;
       ctx.fillStyle = '#111111';
       ctx.fillRect(x - barW / 2 - 2, barY - 2, barW + 4, barH + 4);
-      ctx.fillStyle = statue.team === 'player' ? '#58e324' : '#f02424';
+      const isAllyStatue = flipColors ? statue.team === 'enemy' : statue.team === 'player';
+      ctx.fillStyle = isAllyStatue ? '#58e324' : '#f02424';
       ctx.fillRect(x - barW / 2, barY, barW * hpRatio, barH);
       ctx.strokeStyle = '#f2c53d';
       ctx.lineWidth = 1.6;

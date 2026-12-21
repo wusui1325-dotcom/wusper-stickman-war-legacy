@@ -46,7 +46,8 @@ export function drawStickmanUnit(
   u: BattleUnit,
   screenX: number,
   groundY: number,
-  time: number
+  time: number,
+  flipColors = false
 ): void {
   if (u.state === 'garrisoned') return;
 
@@ -145,11 +146,12 @@ export function drawStickmanUnit(
   ctx.scale(u.facing * s, s);
 
   // AUTHENTIC STICK WAR: LEGACY TEAM BODY COLORS!
-  // Order (Player) = pure jet black (#070707), Enemy factions = dark crimson maroon (#6d2224)!
-  let bodyColor = u.team === 'player' ? '#070707' : '#6d2224';
+  // From each player's own perspective in PvP: OWN team = pure jet black (#070707), OPPONENT = crimson red (#6d2224)!
+  const isAlly = flipColors ? u.team === 'enemy' : u.team === 'player';
+  let bodyColor = isAlly ? '#070707' : '#6d2224';
   let gearColor = skinCfg.secondaryColor;
   let accentColor =
-    u.team === 'player'
+    isAlly
       ? u.skin === 'classic'
         ? '#d12420'
         : skinCfg.accentColor
@@ -180,7 +182,7 @@ export function drawStickmanUnit(
     accentColor = '#ffe44d';
   } else if (u.skin !== 'classic') {
     // Official SW:L keeps pure crisp dark stickman silhouette so vibrant skin armor pops 1:1!
-    if (u.skin === 'vamp') bodyColor = u.team === 'player' ? '#0a070c' : '#5e1424';
+    if (u.skin === 'vamp') bodyColor = isAlly ? '#0a070c' : '#5e1424';
     gearColor = skinCfg.secondaryColor;
     accentColor = skinCfg.accentColor;
   }
@@ -450,7 +452,7 @@ export function drawStickmanUnit(
       shoulderX,
       shoulderY,
       walkCycle,
-      u.type === 'giant' && u.team === 'enemy' ? '#121212' : bodyColor
+      u.type === 'giant' && !isAlly ? '#121212' : bodyColor
     );
   }
 

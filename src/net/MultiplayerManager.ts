@@ -54,7 +54,7 @@ export type MpConnectionStatus =
 export type NetQuality = 'good' | 'fair' | 'poor';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const MAX_BUFFERED_BYTES = 24576; // 24KB WebSocket backpressure guard
+const MAX_BUFFERED_BYTES = 32768; // 32KB WebSocket backpressure guard
 const FALLBACK_RELAY_WS = 'wss://swl-pvp-relay.wusui1325.workers.dev/ws';
 
 function getRelayWsBaseUrl(): string {
@@ -158,11 +158,11 @@ export class MultiplayerManager {
     return Math.max(0, Math.floor((Date.now() - this.matchStartAt) / 1000));
   }
 
-  /** Adaptive snapshot interval: 16Hz on good, 10Hz on fair, 6Hz on poor network! */
+  /** Adaptive snapshot interval: 15Hz on good, 10Hz on fair, 6.6Hz on poor network! */
   public getSnapshotIntervalSec(): number {
-    if (this.quality === 'poor') return 0.166;
+    if (this.quality === 'poor') return 0.15;
     if (this.quality === 'fair') return 0.10;
-    return 0.062;
+    return 0.066;
   }
 
   /** Returns true when WebSocket send buffer is congested */
@@ -428,8 +428,8 @@ export class MultiplayerManager {
     this.send({ k: 'a', q: seq, a: action });
   }
 
-  public sendSnapshot(data: unknown): void {
-    if (this.isCongested()) return;
+  public sendSnapshot(data: unknown, force = false): void {
+    if (!force && this.isCongested()) return;
     this.send({ k: 'sn', d: data });
   }
 
@@ -541,13 +541,18 @@ export class MultiplayerManager {
     } else if (pkt.k === 'h') {
       this.peerName = pkt.n || '紅方指揮官';
       this.peerSkin = pkt.s || 'classic';
-      if (this.isQuickMatch && this.status === 'matching') {
+      if (this.isQuickMatch && (this.status === 'matching' || this.status === 'connecting' || this.status === 'matched')) {
         if (this.matchClockTimer !== null) {
           window.clearInterval(this.matchClockTimer);
           this.matchClockTimer = null;
         }
+        if (this.matchAutoStartTimer !== null) {
+          window.clearTimeout(this.matchAutoStartTimer);
+          this.matchAutoStartTimer = null;
+        }
         this.setStatus('matched', `配對成功！對手「${this.peerName}」，即將自動開戰...`);
         this.matchAutoStartTimer = window.setTimeout(() => {
+          this.matchAutoStartTimer = null;
           if (session !== this.sessionSeq || this.status !== 'matched') return;
           this.onQuickMatchReady?.({
             biome: this.lobbyBiome,
@@ -557,7 +562,7 @@ export class MultiplayerManager {
             hostSkin: this.savedLocalSkin,
             guestSkin: this.peerSkin,
           });
-        }, 900);
+        }, 700);
       } else if (this.status !== 'playing') {
         this.setStatus('connected', `對手「${this.peerName}」已加入房間`);
       }

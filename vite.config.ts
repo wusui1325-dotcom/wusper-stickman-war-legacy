@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 
-const APP_VERSION = '1.12.0';
-const BUILD_TAG = '1.12.0.20261221';
+const APP_VERSION = '1.13.0';
+const BUILD_TAG = '1.13.0.20261221';
 
 export default defineConfig({
   base: '/',

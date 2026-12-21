@@ -1,3 +1,4 @@
+import { soundEngine } from '../audio/SoundEngine';
 import { BattleResult, GlobalSaveData, OrderUnitType, SpellId } from '../types/game';
 import { ORDER_UNIT_LIST, UNIT_STATS } from '../data/units';
 import { SPELL_LIST, SPELLS } from '../data/spells';
@@ -269,6 +270,7 @@ export class BattleHUDController {
         mobileHaptic(8);
         const u = btn.dataset.trainUnit as OrderUnitType;
         if (isMpGuest && callbacks.onMultiplayerAction) {
+          soundEngine.playClick();
           callbacks.onMultiplayerAction({ type: 'train', unit: u });
         } else {
           engine.queueUnit(localTeam, u);
@@ -283,6 +285,7 @@ export class BattleHUDController {
         btn.blur();
         const u = btn.dataset.cancelUnit as OrderUnitType;
         if (isMpGuest && callbacks.onMultiplayerAction) {
+          soundEngine.playClick();
           callbacks.onMultiplayerAction({ type: 'cancel', unit: u });
         } else {
           engine.cancelQueuedUnit(localTeam, u);
@@ -298,6 +301,7 @@ export class BattleHUDController {
         mobileHaptic(10);
         const cmd = btn.dataset.cmd as 'garrison' | 'defend' | 'attack';
         if (isMpGuest && callbacks.onMultiplayerAction) {
+          soundEngine.playWarHorn(cmd);
           callbacks.onMultiplayerAction({ type: 'command', cmd });
         } else {
           engine.setCommand(localTeam, cmd);
@@ -589,10 +593,8 @@ export class BattleHUDController {
       if (isMp) {
         if (isMpLocal) {
           this.objectiveEl.innerHTML = `${svgIcon('gamepad', 14)} ${lang === 'zh-TW' ? '本機雙人 1v1' : 'Local 1v1 PvP'}`;
-        } else if (isMpGuest) {
-          this.objectiveEl.innerHTML = `${svgIcon('globe', 14)} ${lang === 'zh-TW' ? '線上 PvP · 紅方(右)' : 'Online PvP · RED'}`;
         } else {
-          this.objectiveEl.innerHTML = `${svgIcon('globe', 14)} ${lang === 'zh-TW' ? '線上 PvP · 秩序方(左)' : 'Online PvP · ORDER'}`;
+          this.objectiveEl.innerHTML = `${svgIcon('globe', 14)} ${lang === 'zh-TW' ? '線上 PvP · 己方(黑) VS 對手(紅)' : 'Online PvP · YOU(BLK) VS OPP(RED)'}`;
         }
       } else if (engine.objective === 'survive_sunset') {
         const rem = Math.max(0, Math.ceil(engine.surviveDuration - engine.elapsedTime));
@@ -1085,16 +1087,18 @@ export class BattleHUDController {
       }
     }
 
-    ctx.fillStyle = '#58e324';
+    const flip = engine.isPerspectiveFlipped();
+    ctx.fillStyle = flip ? '#f02424' : '#58e324';
     ctx.fillRect(sx(engine.playerStatue.x) - 3, 7, 6, h - 12);
     if (engine.enemyStatue.hp > 0) {
-      ctx.fillStyle = '#f02424';
+      ctx.fillStyle = flip ? '#58e324' : '#f02424';
       ctx.fillRect(sx(engine.enemyStatue.x) - 3, 7, 6, h - 12);
     }
 
     for (const u of engine.units) {
       if (u.state === 'dead' || u.state === 'garrisoned') continue;
-      ctx.fillStyle = u.isUserControlled ? '#ffe53b' : u.team === 'player' ? '#58e324' : '#f02424';
+      const isAlly = flip ? u.team === 'enemy' : u.team === 'player';
+      ctx.fillStyle = u.isUserControlled ? '#ffe53b' : isAlly ? '#58e324' : '#f02424';
       const r = u.sizeScale > 1.5 ? 3 : 1.8;
       ctx.beginPath();
       ctx.arc(sx(u.x), 10 + u.y * (h - 16), r, 0, Math.PI * 2);
