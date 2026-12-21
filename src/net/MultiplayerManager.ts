@@ -117,6 +117,8 @@ export class MultiplayerManager {
   private matchProbeTimer: number | null = null;
   private matchAutoStartTimer: number | null = null;
   private matchClockTimer: number | null = null;
+  private matchRescanTimer: number | null = null;
+  private probeConn: DataConnection | null = null;
   private reconnectAttempts = 0;
   private targetPeerId = '';
   private savedLocalName = '';
@@ -219,6 +221,22 @@ export class MultiplayerManager {
       window.clearInterval(this.matchClockTimer);
       this.matchClockTimer = null;
     }
+    this.stopBackScan();
+  }
+
+  private abortProbeConn(): void {
+    if (this.probeConn) {
+      try { this.probeConn.close(); } catch { /* ignore */ }
+      this.probeConn = null;
+    }
+  }
+
+  private stopBackScan(): void {
+    if (this.matchRescanTimer !== null) {
+      window.clearTimeout(this.matchRescanTimer);
+      this.matchRescanTimer = null;
+    }
+    this.abortProbeConn();
   }
 
   /**
@@ -257,6 +275,7 @@ export class MultiplayerManager {
 
     this.matchSlot = slot;
     const slotId = `${MATCH_PREFIX}${this.lobbyRuleset}-${slot}`;
+    this.stopBackScan();
     this.disposePeerOnly();
 
     const peer = new Peer(slotId, { config: { iceServers: ICE_SERVERS } });
@@ -269,7 +288,13 @@ export class MultiplayerManager {
       this.role = 'host';
       this.targetPeerId = slotId;
       this.lastHostHandledSeq = 0;
-      this.setStatus('matching', `已進入全球配對佇列 #${slot + 1}，等待對手加入...`);
+
+      if (slot > 0) {
+        this.setStatus('matching', `已進入全球配對佇列 #${slot + 1}，並持續回頭配對 #1～#${slot}...`);
+        this.scheduleBackScan(session, slot, 0, 1200);
+      } else {
+        this.setStatus('matching', `已進入全球配對佇列 #1，等待對手加入...`);
+      }
 
       peer.on('connection', (conn) => {
         if (session !== this.matchSessionSeq) {
@@ -288,6 +313,9 @@ export class MultiplayerManager {
           });
           return;
         }
+
+        // Abort any outgoing lower-slot back-scan so we don't double-match!
+        this.stopBackScan();
 
         // If reconnecting mid-match, validate guest token before accepting!
         if (this.status === 'reconnecting') {
@@ -324,14 +352,127 @@ export class MultiplayerManager {
         // Transient network hiccup -> retry next slot after short backoff
         this.matchProbeTimer = window.setTimeout(() => {
           this.tryMatchSlot(session, (slot + 1) % MATCH_SLOTS, wraps + 1);
-        }, 1400);
+        }, 1600);
       }
     });
+  }
+
+  /**
+   * When sitting in queue slot #2+, periodically probe lower slots (#1 .. #slot-1)
+   * using the ALREADY OPEN Peer instance so two waiting players NEVER deadlock!
+   */
+  private scheduleBackScan(session: number, mySlot: number, scanSlot: number, delayMs: number): void {
+    if (this.matchRescanTimer !== null) {
+      window.clearTimeout(this.matchRescanTimer);
+      this.matchRescanTimer = null;
+    }
+    this.matchRescanTimer = window.setTimeout(() => {
+      this.matchRescanTimer = null;
+      if (session !== this.matchSessionSeq || this.status !== 'matching') return;
+      if (this.conn && this.conn.open) return;
+      if (!this.peer || this.peer.destroyed || !this.peer.open) return;
+
+      const targetSlot = scanSlot % mySlot;
+      const targetId = `${MATCH_PREFIX}${this.lobbyRuleset}-${targetSlot}`;
+      let decided = false;
+
+      const nextScan = (waitMs = 3000) => {
+        if (decided || session !== this.matchSessionSeq) return;
+        decided = true;
+        this.abortProbeConn();
+        if (this.status === 'matching') {
+          this.scheduleBackScan(session, mySlot, (targetSlot + 1) % mySlot, waitMs);
+        }
+      };
+
+      const timeoutId = window.setTimeout(() => nextScan(3200), 4800);
+      let conn: DataConnection;
+      try {
+        conn = this.peer.connect(targetId, { reliable: true });
+      } catch {
+        window.clearTimeout(timeoutId);
+        nextScan(3200);
+        return;
+      }
+      this.probeConn = conn;
+
+      conn.on('open', () => {
+        if (decided || session !== this.matchSessionSeq || this.status !== 'matching') {
+          window.clearTimeout(timeoutId);
+          try { conn.close(); } catch { /* ignore */ }
+          return;
+        }
+        try {
+          conn.send({
+            k: 'h',
+            n: this.savedLocalName,
+            s: this.savedLocalSkin,
+            tok: this.guestToken,
+          } as MultiplayerPacket);
+        } catch {
+          window.clearTimeout(timeoutId);
+          nextScan(2600);
+        }
+      });
+
+      conn.on('data', (raw) => {
+        const pkt = raw as MultiplayerPacket;
+        if (!pkt || typeof pkt !== 'object') return;
+        if (!decided) {
+          if (pkt.k === 'mb') {
+            window.clearTimeout(timeoutId);
+            nextScan(2400);
+            return;
+          }
+          if (pkt.k === 'w' && this.status === 'matching') {
+            // MATCH FOUND via back-scan! Switch cleanly to Guest role.
+            decided = true;
+            window.clearTimeout(timeoutId);
+            this.probeConn = null;
+            if (this.matchRescanTimer !== null) {
+              window.clearTimeout(this.matchRescanTimer);
+              this.matchRescanTimer = null;
+            }
+            if (this.matchClockTimer !== null) {
+              window.clearInterval(this.matchClockTimer);
+              this.matchClockTimer = null;
+            }
+            this.conn = conn;
+            this.role = 'guest';
+            this.targetPeerId = targetId;
+            this.reconnectAttempts = 0;
+            this.startHeartbeat();
+            this.handlePacket(pkt);
+            return;
+          }
+        }
+        if (this.conn === conn) {
+          this.handlePacket(pkt);
+        }
+      });
+
+      conn.on('close', () => {
+        window.clearTimeout(timeoutId);
+        if (!decided) {
+          nextScan(2600);
+          return;
+        }
+        if (this.conn === conn) {
+          this.handleGuestConnClose();
+        }
+      });
+
+      conn.on('error', () => {
+        window.clearTimeout(timeoutId);
+        if (!decided) nextScan(2600);
+      });
+    }, delayMs);
   }
 
   private probeOccupiedMatchSlot(session: number, slot: number, slotId: string, wraps: number): void {
     if (session !== this.matchSessionSeq || this.status !== 'matching') return;
     this.disposePeerOnly();
+    this.setStatus('matching', `正在嘗試連線佇列 #${slot + 1} 的對手...`);
 
     const peer = new Peer({ config: { iceServers: ICE_SERVERS } });
     this.peer = peer;
@@ -347,14 +488,14 @@ export class MultiplayerManager {
       this.disposePeerOnly();
       const nextSlot = (slot + 1) % MATCH_SLOTS;
       const nextWraps = nextSlot === 0 ? wraps + 1 : wraps;
-      const delay = nextSlot === 0 ? 1000 : 80;
+      const delay = nextSlot === 0 ? 1200 : 120;
       this.matchProbeTimer = window.setTimeout(() => {
         this.tryMatchSlot(session, nextSlot, nextWraps);
       }, delay);
     };
 
-    // Guard against stale/ghost PeerJS IDs (2.6s probe timeout)
-    this.matchProbeTimer = window.setTimeout(() => advanceSlot(), 2600);
+    // Generous 5.5s timeout so mobile/cross-network WebRTC handshakes complete cleanly!
+    this.matchProbeTimer = window.setTimeout(() => advanceSlot(), 5500);
 
     peer.on('open', () => {
       if (decided || session !== this.matchSessionSeq) return;
