@@ -54,6 +54,21 @@ import {
 } from './UnitAI';
 
 export const WORLD_WIDTH = 3200;
+
+export function getBattleViewScale(screenW: number, screenH: number): number {
+  if (screenW >= 900 && screenH >= 540) return 1;
+  if (screenW >= screenH) {
+    return Math.max(0.60, Math.min(1, screenH / 560));
+  }
+  return Math.max(0.56, Math.min(0.84, screenW / 620));
+}
+
+export function getGroundMetrics(viewportH: number): { groundStartY: number; groundBandH: number } {
+  const h = Math.max(320, viewportH);
+  const groundBandH = Math.min(h * 0.34, 310);
+  const groundStartY = h > 920 ? h * 0.52 : h * 0.56;
+  return { groundStartY, groundBandH };
+}
 export const MAX_POPULATION = 50;
 
 // Compact integer enum tables for v2 low-bandwidth multiplayer tuple/delta compression
@@ -136,6 +151,7 @@ export class GameEngine {
   public targetCameraX = 0;
   public viewportWidth = 1280;
   public viewportHeight = 720;
+  public viewScale = 1;
   public shakeAmount = 0;
   public manualCameraControl = false;
   public introPanTimer = 1.15;
@@ -892,9 +908,7 @@ export class GameEngine {
     power: number;
   } {
     const inp = this.manualInput;
-    const h = Math.max(320, this.viewportHeight);
-    const groundStartY = h * 0.56;
-    const groundBandH = h * 0.34;
+    const { groundStartY, groundBandH } = getGroundMetrics(this.viewportHeight);
     const startZ = 36 * u.sizeScale;
     const bowScreenY = groundStartY + u.y * groundBandH - startZ;
 

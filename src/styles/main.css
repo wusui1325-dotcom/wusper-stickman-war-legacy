@@ -5529,3 +5529,304 @@ button:disabled {
     padding: 2px 5px;
   }
 }
+
+
+/* =========================================================
+   COMPREHENSIVE MOBILE ADAPTATION (v1.10.0)
+   iOS Safari / Android Chrome / Notch Safe-Areas / Portrait & Landscape
+   ========================================================= */
+html, body {
+  -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Allow text selection & crisp typing inside form inputs (e.g. Multiplayer room code / nickname) */
+input, textarea {
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: manipulation;
+}
+
+/* Soft Dismissible Mobile Portrait Landscape Hint (Hidden by default on desktop/landscape) */
+.swl-portrait-hint {
+  display: none;
+  position: fixed;
+  bottom: calc(var(--safe-bottom) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 42;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 999px;
+  background: rgba(24, 14, 5, 0.88);
+  border: 1.5px solid #e0a738;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+}
+.swl-portrait-hint-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  color: #ffe89e;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.swl-portrait-hint-x {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 224, 140, 0.4);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffe89e;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* Safe-area lifting for bottom HUD controls on notched phones */
+.swl-joystick-base {
+  bottom: calc(var(--safe-bottom) + 18px);
+  left: calc(var(--safe-left) + 18px);
+}
+.swl-action-cluster {
+  bottom: calc(var(--safe-bottom) + 16px);
+  right: calc(var(--safe-right) + 16px);
+}
+.swl-minimap-wrap {
+  bottom: calc(var(--safe-bottom) + 8px);
+}
+.swl-p2-dock {
+  right: calc(var(--safe-right) + 10px);
+  bottom: calc(var(--safe-bottom) + 10px);
+}
+
+/* Touch scrolling smoothness on all scrollable panels */
+.swl-wood-modal,
+.swl-armory-pedestals-row,
+.swl-spellbar-orbs,
+.swl-mp-scroll,
+.wm-saga-layout,
+.wm-saga-trail-board,
+.coi-bracket-frame {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* All Modals & Full-Screen Menus Mobile Polish (<= 760px) */
+@media (max-width: 760px) {
+  .swl-wood-modal {
+    width: calc(100vw - var(--safe-left) - var(--safe-right) - 20px);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 20px);
+    padding: 14px;
+  }
+
+  /* Multiplayer Hub full mobile responsiveness */
+  .swl-mp-shell,
+  .swl-mp-panel,
+  .swl-mp-card {
+    padding: 12px !important;
+  }
+  .swl-mp-tabs {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .swl-mp-tab {
+    flex: 1 1 calc(33% - 6px);
+    min-width: 96px;
+    padding: 8px 6px !important;
+    font-size: 12.5px !important;
+    justify-content: center;
+  }
+  .swl-mp-grid,
+  .swl-mp-online-grid,
+  .swl-mp-local-cols {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+  .swl-mp-field-name {
+    min-width: 0;
+    width: 100%;
+  }
+  /* 16px font-size prevents iOS Safari auto-zoom on input focus! */
+  .swl-mp-name-input,
+  .swl-mp-code-input,
+  input[type="text"] {
+    font-size: 16px !important;
+    min-height: 40px;
+  }
+  .swl-mp-btn-primary,
+  .swl-mp-btn-sec,
+  .swl-mp-btn-cancel {
+    min-height: 40px;
+  }
+  .swl-mp-match-box {
+    padding: 14px 12px;
+  }
+
+  /* Local 1v1 P2 Dock compact on mobile */
+  .swl-p2-dock {
+    padding: 6px 7px;
+    gap: 4px;
+    max-width: calc(100vw - 20px);
+  }
+  .swl-p2-unit-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .swl-p2-unit-btn .unit-sil-svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* Official Armory Upgrade Panel legible on small screens */
+  .swl-official-armory-panel {
+    max-width: 100%;
+    margin-left: 0;
+  }
+  .swl-ap-info-board {
+    padding: 4px 7px;
+  }
+}
+
+/* Mobile Portrait Mode (e.g. 360x780, 390x844, 430x932) */
+@media (max-width: 640px) and (orientation: portrait) {
+  .swl-portrait-hint {
+    display: inline-flex;
+  }
+
+  .swl-top-bar {
+    top: calc(var(--safe-top) + 4px);
+    left: calc(var(--safe-left) + 6px);
+    max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 118px);
+    gap: 4px;
+  }
+  .swl-wood-plank {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: visible;
+    scrollbar-width: none;
+    padding: 4px 5px 5px;
+    gap: 4px;
+  }
+  .swl-wood-plank::-webkit-scrollbar {
+    display: none;
+  }
+  .swl-res-tray {
+    margin-top: 14px;
+    padding: 3px 8px;
+    font-size: 13px;
+  }
+  .swl-spell-bolt-btn {
+    top: calc(var(--safe-top) + 104px);
+    left: calc(var(--safe-left) + 8px);
+    width: 44px;
+    height: 44px;
+  }
+
+  /* In portrait, open the official horizontal spell bar full-width cleanly below the lightning button! */
+  .swl-battle-spellbar {
+    top: calc(var(--safe-top) + 154px);
+    left: calc(var(--safe-left) + 8px);
+    right: calc(var(--safe-right) + 8px);
+    max-width: none;
+    padding: 5px 6px 4px;
+  }
+  .swl-orb-slot {
+    flex: 0 0 58px;
+  }
+
+  .swl-joystick-base {
+    width: 108px;
+    height: 108px;
+    bottom: calc(var(--safe-bottom) + 22px);
+    left: calc(var(--safe-left) + 14px);
+  }
+  .swl-action-cluster {
+    bottom: calc(var(--safe-bottom) + 20px);
+    right: calc(var(--safe-right) + 14px);
+  }
+  .swl-act-main {
+    width: 78px;
+    height: 78px;
+  }
+  .swl-act-sm {
+    width: 52px;
+    height: 52px;
+  }
+  .minimap-box {
+    width: min(210px, 56vw);
+    height: 30px;
+  }
+}
+
+/* Mobile Landscape Mode (e.g. 667x375, 844x390, 932x430) */
+@media (max-height: 500px) and (orientation: landscape) {
+  .swl-top-bar {
+    top: calc(var(--safe-top) + 4px);
+    left: calc(var(--safe-left) + 8px);
+    max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 148px);
+  }
+  .swl-wood-plank {
+    padding: 3px 6px 4px;
+    gap: 4px;
+  }
+  .swl-unit-circle {
+    width: 42px;
+    height: 42px;
+  }
+  .swl-res-tray {
+    padding: 2px 8px;
+    font-size: 13px;
+  }
+  .swl-spell-bolt-btn {
+    top: calc(var(--safe-top) + 82px);
+    left: calc(var(--safe-left) + 10px);
+    width: 42px;
+    height: 42px;
+  }
+  .swl-battle-spellbar {
+    top: calc(var(--safe-top) + 76px);
+    left: calc(var(--safe-left) + 58px);
+    max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 196px);
+    padding: 4px 6px 3px;
+  }
+  .swl-cmd-wheel {
+    width: 124px;
+    height: 124px;
+  }
+  .swl-wheel-btn svg {
+    width: 32px;
+  }
+  .swl-joystick-base {
+    width: 96px;
+    height: 96px;
+    bottom: calc(var(--safe-bottom) + 10px);
+    left: calc(var(--safe-left) + 14px);
+  }
+  .swl-action-cluster {
+    bottom: calc(var(--safe-bottom) + 10px);
+    right: calc(var(--safe-right) + 14px);
+  }
+  .swl-act-main {
+    width: 72px;
+    height: 72px;
+  }
+  .swl-act-sm {
+    width: 48px;
+    height: 48px;
+  }
+  .minimap-box {
+    width: min(210px, 34vw);
+    height: 26px;
+  }
+  .swl-wood-modal {
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 12px);
+    padding: 12px 14px;
+  }
+}

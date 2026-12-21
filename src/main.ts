@@ -22,7 +22,7 @@ import { STATUE_TEXTURES } from './data/skins';
 import { SPELLS } from './data/spells';
 import { getContestantById } from './data/tournament';
 import { WEEKLY_MISSIONS } from './data/missions';
-import { GameEngine, WORLD_WIDTH } from './engine/GameEngine';
+import { GameEngine, WORLD_WIDTH, getBattleViewScale, getGroundMetrics } from './engine/GameEngine';
 import { BattleRenderer } from './engine/Renderer';
 import { drawSkinPreviewStickman, drawStatuePreviewCanvas } from './engine/StickmanRenderer';
 import { renderTitleBackground } from './ui/TitleBackground';
@@ -152,21 +152,38 @@ class StickWarApp {
     requestAnimationFrame((now) => this.loop(now));
   }
 
+  private getViewportSize(): { w: number; h: number } {
+    const vv = window.visualViewport;
+    const w = Math.max(320, Math.round(vv ? vv.width : window.innerWidth));
+    const h = Math.max(240, Math.round(vv ? vv.height : window.innerHeight));
+    return { w, h };
+  }
+
   private resizeCanvas(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const { w, h } = this.getViewportSize();
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (this.engine) {
+      const s = getBattleViewScale(w, h);
+      this.engine.viewScale = s;
+      this.engine.viewportWidth = w / s;
+      this.engine.viewportHeight = h / s;
+    }
   }
 
   private bindGlobalEvents(): void {
     window.addEventListener('resize', () => this.resizeCanvas());
+    window.visualViewport?.addEventListener('resize', () => this.resizeCanvas());
     window.addEventListener('beforeunload', () => this.mp.destroy());
     window.addEventListener('orientationchange', () => {
-      window.setTimeout(() => this.resizeCanvas(), 120);
+      window.setTimeout(() => this.resizeCanvas(), 140);
+      window.setTimeout(() => this.resizeCanvas(), 360);
     });
+    // Prevent accidental iOS pinch-zoom & long-press menu on battle canvas
+    document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     const unlockOnce = () => {
       soundEngine.unlock();
@@ -310,9 +327,10 @@ class StickWarApp {
         return;
       }
       const controlled = eng.getControlledUnit();
-      const worldX = e.clientX + eng.cameraX;
+      const s = eng.viewScale || 1;
+      const worldX = e.clientX / s + eng.cameraX;
       eng.manualInput.aimWorldX = worldX;
-      eng.manualInput.aimWorldY = e.clientY;
+      eng.manualInput.aimWorldY = e.clientY / s;
       eng.manualInput.hasPointerAim = true;
 
       if (
@@ -357,13 +375,15 @@ class StickWarApp {
       ) {
         eng.manualInput.aimMode = 'pointer';
         eng.manualInput.hasPointerAim = true;
-        eng.manualInput.aimWorldX = e.clientX + eng.cameraX;
-        eng.manualInput.aimWorldY = e.clientY;
+        const s = eng.viewScale || 1;
+        eng.manualInput.aimWorldX = e.clientX / s + eng.cameraX;
+        eng.manualInput.aimWorldY = e.clientY / s;
       }
 
       if (this.isDraggingCanvas && e.pointerId === this.dragPointerId) {
-        const dx = e.clientX - this.dragStartX;
-        if (Math.abs(dx) > 6) {
+        const s = eng.viewScale || 1;
+        const dx = (e.clientX - this.dragStartX) / s;
+        if (Math.abs(e.clientX - this.dragStartX) > 6) {
           eng.manualCameraControl = true;
           eng.introPanTimer = 0;
           eng.targetCameraX = Math.max(
@@ -406,19 +426,19 @@ class StickWarApp {
 
   private hitTestFriendlyUnit(clientX: number, clientY: number) {
     if (!this.engine) return null;
-    const h = window.innerHeight;
-    // Match Renderer.ts groundStartY & groundBandH exactly!
-    const groundStartY = h * 0.56;
-    const groundBandH = h * 0.34;
-    const worldX = clientX + this.engine.cameraX;
+    const s = this.engine.viewScale || 1;
+    const lx = clientX / s;
+    const ly = clientY / s;
+    const { groundStartY, groundBandH } = getGroundMetrics(this.engine.viewportHeight);
+    const worldX = lx + this.engine.cameraX;
 
     let best = null;
-    let bestDist = 66; // Generous mobile-friendly touch radius!
+    let bestDist = s < 0.9 ? 82 : 66; // Extra-generous touch radius on mobile!
     for (const u of this.engine.units) {
       if (u.team !== 'player' || u.state === 'dead' || u.state === 'garrisoned') continue;
       if (!UNIT_STATS[u.type].canUserControl) continue;
       const uy = groundStartY + u.y * groundBandH - 32 * u.sizeScale;
-      const d = Math.hypot(u.x - worldX, uy - clientY);
+      const d = Math.hypot(u.x - worldX, uy - ly);
       if (d < bestDist * Math.max(1, u.sizeScale * 0.78)) {
         bestDist = d;
         best = u;
@@ -432,13 +452,12 @@ class StickWarApp {
     this.lastFrameTime = now;
     this.animTime += dt;
 
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const { w, h } = this.getViewportSize();
 
     if (this.screen === 'battle' && this.engine) {
       if (!this.engine.paused && !this.engine.getControlledUnit()) {
         const panSpeed = 720;
-        const maxCamX = Math.max(0, WORLD_WIDTH - w);
+        const maxCamX = Math.max(0, WORLD_WIDTH - this.engine.viewportWidth);
         if (this.keyPanLeft) {
           this.engine.manualCameraControl = true;
           this.engine.introPanTimer = 0;
@@ -517,8 +536,11 @@ class StickWarApp {
     this.screen = 'battle';
     this.lastRenderedScreen = 'battle';
     this.engine = new GameEngine(config, saveManager.data.bloodEnabled);
-    this.engine.viewportWidth = window.innerWidth;
-    this.engine.viewportHeight = window.innerHeight;
+    const vp = this.getViewportSize();
+    const vs = getBattleViewScale(vp.w, vp.h);
+    this.engine.viewScale = vs;
+    this.engine.viewportWidth = vp.w / vs;
+    this.engine.viewportHeight = vp.h / vs;
     this.engine.onBattleEnd = (result) => this.handleBattleEnd(result);
 
     this.hud.mount(this.engine, saveManager.data, {

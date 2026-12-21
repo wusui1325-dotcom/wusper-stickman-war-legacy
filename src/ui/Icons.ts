@@ -37,7 +37,9 @@ export type IconName =
   | 'clock'
   | 'chevronRight'
   | 'chevronLeft'
-  | 'close';
+  | 'close'
+  | 'rotate'
+  | 'fullscreen';
 
 const PATHS: Record<IconName, string> = {
   swords: `<path d="M5 19L19 5M14 4h6v6M4 14l6 6M19 19L5 5M10 4H4v6M20 14l-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
@@ -79,6 +81,8 @@ const PATHS: Record<IconName, string> = {
   chevronRight: `<path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
   chevronLeft: `<path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
   close: `<path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>`,
+  rotate: `<rect x="5" y="7" width="14" height="10" rx="2" stroke="currentColor" stroke-width="2" fill="none"/><path d="M16 4l3 2.5L16 9M8 20l-3-2.5L8 15" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
+  fullscreen: `<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
 };
 
 export function svgIcon(name: IconName, size = 16, cls = ''): string {

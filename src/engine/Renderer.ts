@@ -1,7 +1,7 @@
 import { BiomeId, GoldMine, StatueEntity, StatueModelId } from '../types/game';
 import { STATUE_TEXTURES } from '../data/skins';
 import { ASSETS, getLoadedImage, getStatueAssetUrl } from '../assets/AssetLoader';
-import { GameEngine, WORLD_WIDTH } from './GameEngine';
+import { GameEngine, WORLD_WIDTH, getBattleViewScale, getGroundMetrics } from './GameEngine';
 import { drawStickmanUnit } from './StickmanRenderer';
 
 interface BiomePalette {
@@ -113,19 +113,25 @@ export class BattleRenderer {
   public render(
     ctx: CanvasRenderingContext2D,
     engine: GameEngine,
-    width: number,
-    height: number
+    screenWidth: number,
+    screenHeight: number
   ): void {
+    const viewScale = getBattleViewScale(screenWidth, screenHeight);
+    const width = screenWidth / viewScale;
+    const height = screenHeight / viewScale;
+    engine.viewScale = viewScale;
     engine.viewportWidth = width;
     engine.viewportHeight = height;
 
     const palette = BIOME_PALETTES[engine.biome] || BIOME_PALETTES.grass_hills;
-    // Generous Z-depth matching official Stick War: Legacy viewport!
-    const groundStartY = height * 0.56;
-    const groundBandH = height * 0.34;
+    // Responsive Z-depth matching official Stick War: Legacy on desktop & mobile!
+    const { groundStartY, groundBandH } = getGroundMetrics(height);
     const time = engine.elapsedTime;
 
     ctx.save();
+    if (viewScale !== 1) {
+      ctx.scale(viewScale, viewScale);
+    }
 
     if (engine.shakeAmount > 0.2) {
       const sx = (Math.random() - 0.5) * engine.shakeAmount * 1.4;

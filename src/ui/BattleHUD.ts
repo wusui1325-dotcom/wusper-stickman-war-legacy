@@ -215,6 +215,17 @@ export class BattleHUDController {
 
         <div class="hud-banner-stack" id="hud-banners"></div>
 
+        <!-- SOFT MOBILE PORTRAIT ROTATE / FULLSCREEN PILL (Dismissible, portrait-only via CSS) -->
+        <div class="swl-portrait-hint hud-interactive" id="hud-portrait-hint">
+          <button type="button" class="swl-portrait-hint-btn" id="btn-mobile-landscape">
+            ${svgIcon('rotate', 15)}
+            <span>${lang === 'zh-TW' ? '橫屏全螢幕視野更佳' : 'Rotate for Full View'}</span>
+          </button>
+          <button type="button" class="swl-portrait-hint-x" id="btn-dismiss-portrait-hint" aria-label="Dismiss">
+            ${svgIcon('close', 12)}
+          </button>
+        </div>
+
         <!-- OFFICIAL STICK WAR: LEGACY HORIZONTAL WOODEN SPELL BAR -->
         <div class="swl-battle-spellbar hud-interactive" id="hud-spell-drawer" style="display:none;"></div>
 
@@ -306,6 +317,27 @@ export class BattleHUDController {
       e.stopPropagation();
       (e.currentTarget as HTMLElement).blur();
       callbacks.onPause();
+    });
+
+    document.getElementById('btn-dismiss-portrait-hint')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const hint = document.getElementById('hud-portrait-hint');
+      if (hint) hint.style.display = 'none';
+    });
+
+    document.getElementById('btn-mobile-landscape')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        const ori = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+        if (ori?.lock) {
+          await ori.lock('landscape');
+        }
+      } catch {
+        // iOS Safari does not support orientation.lock; keep hint dismissible gracefully
+      }
     });
 
     this.ucExitTabEl?.addEventListener('click', (e) => {
