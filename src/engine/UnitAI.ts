@@ -41,7 +41,7 @@ export interface AIUpdateContext extends CombatContext {
   scheduleNockAnim?: (unit: BattleUnit, delaySec: number) => void;
 }
 
-export const FORMATION_LANES = [0.16, 0.39, 0.62, 0.85] as const;
+export const FORMATION_LANES = [0.20, 0.40, 0.60, 0.80] as const;
 
 /** Canonical SW:L contact progress frame shared identically by AI and User Control. */
 export function getUnitAttackHitFrame(unit: BattleUnit): number {
@@ -115,16 +115,12 @@ export function computeFormationSlot(
   const row = idx % 4;
   const col = colOffset + Math.floor(idx / 4);
   const frontLineX = ownStatue.x + forwardDir * 480;
-  const colSpacing = 58;
+  const colSpacing = 48;
   const rawX = frontLineX - forwardDir * col * colSpacing;
 
-  // Clean organic stagger (±12..20px) that keeps formation columns distinct without overlapping
-  const rowSkew = (row - 1.5) * 9 * forwardDir;
-  const idJitter = (unitHash(unit.id, 1) - 0.5) * 24;
-  const staggerX = rowSkew + idJitter;
-  const x = Math.max(85, Math.min(ctx.worldWidth - 85, rawX + staggerX));
-  const yJitter = (unitHash(unit.id, 7) - 0.5) * 0.05;
-  const y = Math.max(0.12, Math.min(0.88, FORMATION_LANES[row] + yJitter));
+  // Authentic SW:L orderly formation: exact 4 units per vertical column, clean horizontal spacing
+  const x = Math.max(85, Math.min(ctx.worldWidth - 85, rawX));
+  const y = FORMATION_LANES[row];
   return { x, y, row, col };
 }
 
@@ -200,6 +196,54 @@ export function findNearestEnemyBarricade(
         bestD = d;
         best = b;
       }
+    }
+  }
+  return best;
+}
+
+/** Returns the nearest active enemy/neutral barricade strictly between unit.x and targetX. */
+export function findBlockingBarricadeBetween(
+  ctx: AIUpdateContext,
+  unit: BattleUnit,
+  targetX: number
+): BarricadeEntity | null {
+  const dir = targetX - unit.x;
+  if (Math.abs(dir) < 1) return null;
+  let best: BarricadeEntity | null = null;
+  let bestD = Infinity;
+  for (const b of ctx.barricades) {
+    if ((b.team === 'neutral' || b.team !== unit.team) && b.hp > 0) {
+      const toB = b.x - unit.x;
+      if (toB * dir > 0 && Math.abs(toB) < Math.abs(dir) - 18) {
+        const d = Math.abs(toB);
+        if (d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/** Finds nearest enemy that is NOT obscured behind an active barricade (used by Archers). */
+export function findNearestUnblockedEnemy(
+  ctx: AIUpdateContext,
+  unit: BattleUnit,
+  maxDist = Infinity
+): BattleUnit | null {
+  let best: BattleUnit | null = null;
+  let bestD = maxDist;
+  for (const other of ctx.units) {
+    if (other.team === unit.team || other.state === 'dead' || other.state === 'garrisoned' || other.state === 'rising') {
+      continue;
+    }
+    if (findBlockingBarricadeBetween(ctx, unit, other.x)) continue;
+    const d = Math.abs(other.x - unit.x);
+    const priorityPenalty = other.type === 'miner' && d > 130 ? 90 : 0;
+    if (d + priorityPenalty < bestD) {
+      bestD = d + priorityPenalty;
+      best = other;
     }
   }
   return best;
@@ -368,7 +412,7 @@ export function fireProjectileFromUnit(
     y: shooter.y,
     z: launchZ,
     vx,
-    vy: (targetY - shooter.y) * 0.4,
+    vy: kind === 'arrow' || kind === 'fire_arrow' ? 0 : (targetY - shooter.y) * 0.4,
     vz,
     damage: dmg,
     userControlled: shooter.isUserControlled,
@@ -901,15 +945,94 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       return;
     }
   }
-  if (unit.type === 'kai_rider' && unit.summonCooldown <= 0 && unit.state !== 'attack') {
-    // Kai Rider stops mid-field (or near combat) and kneels to summon 4-6 Riser Deads directly beneath itself ignoring pop cap!
-    const nearMidOrEnemy =
-      Math.abs(unit.x - ctx.worldWidth * 0.5) <= 460 || Boolean(findNearestEnemy(ctx, unit, 540));
-    if (nearMidOrEnemy) {
+  // KAI RIDER DEDICATED AI:
+  // Holds position just outside own camp territory, never charges directly into frontline combat,
+  // attacks enemies that approach close, and intermittently summons Riser Deads.
+  if (unit.type === 'kai_rider') {
+    const enemyBarricadeKai = findNearestEnemyBarricade(ctx, unit);
+    if (unit.state === 'attack') {
+      const asMult = (unit.rageTimer > 0 ? 2.0 : 1.0) * (unit.slowTimer > 0 ? 0.65 : 1.0);
+      const animSpeed = getUnitAttackAnimSpeed(unit, false);
+      unit.attackAnimProgress += dt * animSpeed * asMult;
+      const hitFrame = getUnitAttackHitFrame(unit);
+      if (!unit.attackDealtHit && unit.attackAnimProgress >= hitFrame) {
+        unit.attackDealtHit = true;
+        const hitTarget = findNearestEnemy(ctx, unit, unit.attackRange + 50);
+        executeUnitAttackHit(ctx, unit, hitTarget, enemyStatue, enemyBarricadeKai);
+      }
+      if (unit.attackAnimProgress >= 1) {
+        unit.state = 'idle';
+        unit.attackAnimProgress = 0;
+      }
+      return;
+    }
+
+    if (unit.summonCooldown <= 0) {
       unit.summonCooldown = 11.5;
       ctx.startSummonRitual(unit);
       return;
     }
+
+    // Stand just outside own camp defense line (camp frontline is ~480px from own statue)
+    const anchorX = Math.max(120, Math.min(ctx.worldWidth - 120, ownStatue.x + forwardDir * 560));
+    const anchorY = 0.5;
+    const closeEnemy = findNearestEnemy(ctx, unit, 235);
+
+    if (closeEnemy && Math.abs(closeEnemy.x - unit.x) <= unit.attackRange) {
+      unit.facing = closeEnemy.x >= unit.x ? 1 : -1;
+      const dyE = closeEnemy.y - unit.y;
+      if (Math.abs(dyE) > 0.03) {
+        unit.y += Math.sign(dyE) * Math.min(Math.abs(dyE), 0.55 * dt);
+      }
+      if (unit.attackTimer <= 0) {
+        unit.state = 'attack';
+        unit.attackAnimProgress = 0;
+        unit.attackDealtHit = false;
+        unit.attackVariant = (unit.attackVariant + 1) % 2;
+        const cdMult = (unit.rageTimer > 0 ? 0.5 : 1.0) * (unit.slowTimer > 0 ? 1.45 : 1.0);
+        unit.attackTimer = unit.attackCooldown * cdMult * (0.94 + Math.random() * 0.12);
+      } else {
+        unit.state = 'idle';
+      }
+      return;
+    }
+
+    // Intercept enemies approaching near Kai Rider's guard post without marching to the frontline
+    if (closeEnemy && Math.abs(closeEnemy.x - anchorX) <= 280) {
+      const dx = closeEnemy.x - unit.x;
+      const dy = closeEnemy.y - unit.y;
+      unit.state = 'move';
+      unit.facing = dx >= 0 ? 1 : -1;
+      unit.x += Math.sign(dx) * effectiveSpeed * dt;
+      unit.effectiveMoveSpeed = effectiveSpeed;
+      if (Math.abs(dy) > 0.02) {
+        unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.5 * dt);
+      }
+      return;
+    }
+
+    // Return to and hold anchor post outside own camp
+    const dxAnchor = anchorX - unit.x;
+    const dyAnchor = anchorY - unit.y;
+    if (Math.abs(dxAnchor) > 10 || Math.abs(dyAnchor) > 0.025) {
+      unit.state = 'move';
+      if (Math.abs(dxAnchor) > 10) {
+        unit.facing = dxAnchor >= 0 ? 1 : -1;
+        const stepX = Math.min(Math.abs(dxAnchor), effectiveSpeed * dt);
+        unit.x += Math.sign(dxAnchor) * stepX;
+        unit.effectiveMoveSpeed = stepX / Math.max(dt, 1e-4);
+      } else {
+        unit.facing = forwardDir;
+        unit.effectiveMoveSpeed = effectiveSpeed * 0.4;
+      }
+      if (Math.abs(dyAnchor) > 0.025) {
+        unit.y += Math.sign(dyAnchor) * Math.min(Math.abs(dyAnchor), 0.45 * dt);
+      }
+    } else {
+      unit.state = 'idle';
+      unit.facing = forwardDir;
+    }
+    return;
   }
 
   // MERIC HEALER AI (with Projectile Barrier activation & Poison-cure targeting!)
@@ -960,10 +1083,14 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   }
 
   // COMBAT AI (Defend vs Attack)
+  const isArcher =
+    unit.type === 'archidon' || unit.type === 'golden_archidon' || unit.type === 'elite_archidon';
   const searchRange = effectiveCommand === 'defend' ? (stats.isRanged && !unit.isCrawling ? 650 : 360) : 2600;
   const enemy =
     unit.type === 'deadkai'
       ? findDeadkaiReaperTarget(ctx, unit, searchRange)
+      : isArcher
+      ? findNearestUnblockedEnemy(ctx, unit, searchRange)
       : findNearestEnemy(ctx, unit, searchRange);
   const enemyBarricade = findNearestEnemyBarricade(ctx, unit);
 
@@ -1146,16 +1273,19 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
-  // Check if enemy/barricade/statue is in attack range (with subtle per-unit stagger so units don't halt on 1 line!)
-  const rangeJitter = (unitHash(unit.id, 3) - 0.5) * (stats.isRanged && !unit.isCrawling ? 56 : 16);
+  // Check if enemy/barricade/statue is in attack range
+  const rangeJitter = isArcher ? (unitHash(unit.id, 3) - 0.5) * 10 : 0;
   const effRange = Math.max(36, unit.attackRange + rangeJitter);
   const enemyInRange = enemy && Math.abs(enemy.x - unit.x) <= effRange;
   const barricadeInRange =
     effectiveCommand === 'attack' &&
     enemyBarricade &&
     Math.abs(enemyBarricade.x - unit.x) <= effRange + 26;
+  const statueBlockedForArcher =
+    isArcher && Boolean(findBlockingBarricadeBetween(ctx, unit, enemyStatue.x));
   const statueInRange =
     effectiveCommand === 'attack' &&
+    !statueBlockedForArcher &&
     enemyStatue.hp > 0 &&
     Math.abs(enemyStatue.x - unit.x) <= effRange + 55;
 
@@ -1165,10 +1295,22 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       : barricadeInRange
       ? enemyBarricade!.x
       : enemyStatue.x;
+    const targetY = enemyInRange && enemy ? enemy.y : 0.5;
     unit.facing = targetX >= unit.x ? 1 : -1;
 
-    // Smoothly align melee units to their engaged target's depth lane so strikes match visually!
-    if (enemyInRange && enemy && (!stats.isRanged || unit.isCrawling)) {
+    // Archers MUST align on the exact same horizontal line (Y lane) as their shooting target before firing!
+    if (isArcher) {
+      const dyAim = targetY - unit.y;
+      if (Math.abs(dyAim) > 0.012) {
+        unit.y += Math.sign(dyAim) * Math.min(Math.abs(dyAim), 0.95 * dt);
+      }
+      if (Math.abs(targetY - unit.y) > 0.045) {
+        unit.state = 'move';
+        unit.effectiveMoveSpeed = effectiveSpeed * 0.55;
+        return;
+      }
+    } else if (enemyInRange && enemy && (!stats.isRanged || unit.isCrawling)) {
+      // Smoothly align melee units to their engaged target's depth lane so strikes match visually!
       const dyCombat = enemy.y - unit.y;
       if (Math.abs(dyCombat) > 0.03) {
         unit.y += Math.sign(dyCombat) * Math.min(Math.abs(dyCombat), 0.65 * dt);
@@ -1274,8 +1416,8 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     } else {
       const dx = formSlot.x - unit.x;
       const dy = formSlot.y - unit.y;
-      const needMoveX = Math.abs(dx) > 10;
-      const needMoveY = Math.abs(dy) > 0.018;
+      const needMoveX = Math.abs(dx) > 4;
+      const needMoveY = Math.abs(dy) > 0.008;
       if (needMoveX || needMoveY) {
         unit.state = unit.isCrawling ? 'crawling' : 'move';
         if (needMoveX) {
@@ -1305,22 +1447,30 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
-  // ATTACK COMMAND: march in organic staggered 4-row phalanx toward enemy/barricade/statue
+  // ATTACK COMMAND: march in orderly 4-row formation toward enemy/barricade/statue
   let goalX = enemyStatue.hp > 0 ? enemyStatue.x - forwardDir * 40 : ctx.worldWidth * 0.5;
   let goalY = formSlot.y;
   if (enemy) {
     goalX = enemy.x;
-    goalY = Math.abs(enemy.x - unit.x) < 150 ? formSlot.y * 0.25 + enemy.y * 0.75 : formSlot.y;
+    goalY = isArcher
+      ? enemy.y
+      : Math.abs(enemy.x - unit.x) < 150
+      ? formSlot.y * 0.25 + enemy.y * 0.75
+      : formSlot.y;
   } else if (enemyBarricade) {
     goalX = enemyBarricade.x;
+    if (isArcher) goalY = 0.5;
+  } else if (isArcher) {
+    goalY = 0.5;
   }
 
-  // Stop before enemy barricade if melee
-  if (enemyBarricade && (!stats.isRanged || unit.isCrawling)) {
+  // Stop before enemy barricade for both melee AND archers (archers cannot shoot over barricades!)
+  if (enemyBarricade && (!stats.isRanged || unit.isCrawling || isArcher)) {
     const distToBar = (enemyBarricade.x - unit.x) * forwardDir;
     const distToGoal = (goalX - unit.x) * forwardDir;
     if (distToBar > 0 && distToBar < distToGoal) {
       goalX = enemyBarricade.x;
+      if (isArcher) goalY = 0.5;
     }
   }
 

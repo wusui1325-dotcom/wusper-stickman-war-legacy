@@ -2442,6 +2442,7 @@ export class GameEngine {
         userControlled: false,
         active: true,
         trail: [],
+        isArrowRain: true,
       });
     }
   }
@@ -3413,20 +3414,23 @@ export class GameEngine {
     const n = active.length;
     if (n < 2) return;
 
-    const maxPush = 135 * dt;
+    const maxPush = 95 * dt;
     for (let i = 0; i < n; i++) {
       const a = active[i];
       const aGiant = UNIT_STATS[a.type].role === 'giant' || UNIT_STATS[a.type].role === 'boss';
-      const aRad = aGiant ? 26 : 13;
+      const aRad = aGiant ? 28 : 13;
       for (let j = i + 1; j < n; j++) {
         const b = active[j];
-        const dy = b.y - a.y;
-        if (Math.abs(dy) > 0.16) continue;
-        const bGiant = UNIT_STATS[b.type].role === 'giant' || UNIT_STATS[b.type].role === 'boss';
-        const bRad = bGiant ? 26 : 13;
         const sameTeam = a.team === b.team;
-        // Allies keep light breathing room; opposing melee units avoid walking into identical X pixels
-        const minGap = sameTeam ? (aRad + bRad) * 0.72 : (aRad + bRad) * 0.92;
+        // Authentic SW:L crowding: allied soldiers can freely cluster/stack when attacking the same target
+        // and hold crisp 4-per-column formation slots without pushing each other out of alignment.
+        if (sameTeam) continue;
+
+        const dy = b.y - a.y;
+        if (Math.abs(dy) > 0.14) continue;
+        const bGiant = UNIT_STATS[b.type].role === 'giant' || UNIT_STATS[b.type].role === 'boss';
+        const bRad = bGiant ? 28 : 13;
+        const minGap = (aRad + bRad) * 0.58;
         const dx = b.x - a.x;
         const absDx = Math.abs(dx);
         if (absDx >= minGap) continue;
@@ -3438,7 +3442,7 @@ export class GameEngine {
 
         const dir = absDx > 0.5 ? Math.sign(dx) : a.id < b.id ? 1 : -1;
         const overlap = minGap - absDx;
-        const push = Math.min(maxPush, overlap * (sameTeam ? 0.35 : 0.55));
+        const push = Math.min(maxPush, overlap * 0.45);
         if (!aFixed && !bFixed) {
           a.x = Math.max(55, Math.min(WORLD_WIDTH - 55, a.x - dir * push * 0.5));
           b.x = Math.max(55, Math.min(WORLD_WIDTH - 55, b.x + dir * push * 0.5));
@@ -3460,7 +3464,8 @@ export class GameEngine {
         continue;
       }
       p.trail.push({ x: p.x, z: p.z });
-      if (p.trail.length > 7) p.trail.shift();
+      const maxTrailLen = p.isCastleArrow || p.isArrowRain || p.shooterId === -2 ? 13 : 7;
+      if (p.trail.length > maxTrailLen) p.trail.shift();
 
       const prevX = p.x;
       const prevY = p.y;
@@ -3488,6 +3493,29 @@ export class GameEngine {
         }
       }
       if (blockedByBarrier) continue;
+
+      // Archidon arrows (excluding Castle Archers & Arrow Rain spell) CANNOT shoot over/past barricades!
+      const isGroundArrow =
+        (p.kind === 'arrow' || p.kind === 'fire_arrow') &&
+        !p.isCastleArrow &&
+        !p.isArrowRain &&
+        p.shooterId !== -2;
+      if (isGroundArrow && this.barricades.length > 0) {
+        const minSegX = Math.min(prevX, p.x) - 34;
+        const maxSegX = Math.max(prevX, p.x) + 34;
+        let hitBarricade = false;
+        for (const b of this.barricades) {
+          if ((b.team === 'neutral' || b.team === enemyTeam) && b.hp > 0 && b.x >= minSegX && b.x <= maxSegX) {
+            b.hp = Math.max(0, b.hp - Math.round(p.damage * 0.6));
+            spawnParticles(ctx, b.x, p.y, Math.min(82, Math.max(18, p.z)), 4, 'spark', '#c49862', 70, 3, 0.28);
+            soundEngine.playArrowLand();
+            p.active = false;
+            hitBarricade = true;
+            break;
+          }
+        }
+        if (hitBarricade) continue;
+      }
 
       // Swept 4-substep hit check aligned with visual screen-Y projection & crawling hurtbox height!
       for (const u of this.units) {
@@ -3572,16 +3600,16 @@ export class GameEngine {
             spawnParticles(ctx, u.x, u.y, hitZ, 6, 'circle', '#7ae038', 80, 4, 0.45);
           }
 
-          // Stick arrow/spear into unit body OR onto Spearton shield (`onShield: true` — NEVER into body on 0-dmg block!)
-          if (p.kind !== 'toxic_glob' && u.stuckArrows.length < 6) {
+          // Arrows never permanently stay stuck on hit; only thrown spears may briefly lodge if needed
+          if (p.kind === 'spear' && u.stuckArrows.length < 2) {
             const clampedY = Math.max(6, Math.min(58 * s, hitZ - u.jumpZ));
             if (blockedOnShield) {
               u.stuckArrows.push({
                 offsetX: u.facing * (12 + Math.random() * 5),
                 offsetY: Math.max(16, Math.min(42 * s, clampedY)),
                 angle: Math.atan2(-p.vz, p.vx),
-                isFire: p.kind === 'fire_arrow',
-                isSpear: p.kind === 'spear',
+                isFire: false,
+                isSpear: true,
                 onShield: true,
               });
             } else if (dealt > 0) {
@@ -3589,8 +3617,8 @@ export class GameEngine {
                 offsetX: hitX - u.x,
                 offsetY: clampedY,
                 angle: Math.atan2(-p.vz, p.vx),
-                isFire: p.kind === 'fire_arrow',
-                isSpear: p.kind === 'spear',
+                isFire: false,
+                isSpear: true,
                 onShield: false,
               });
             }
@@ -3637,17 +3665,19 @@ export class GameEngine {
             });
           } else if (p.kind === 'arrow' || p.kind === 'fire_arrow' || p.kind === 'spear') {
             spawnParticles(ctx, p.x, p.y, 2, 3, 'smoke', '#8a7a68', 45, 3, 0.3);
-            this.addGroundDecal({
-              kind: p.kind,
-              x: p.x,
-              y: p.y,
-              angle: Math.atan2(-p.vz, p.vx),
-              scale: p.kind === 'spear' ? 1.15 : 1.0,
-              life: 9,
-              maxLife: 9,
-              skin: p.skin,
-              isGolden: p.shooterType === 'golden_archidon' || p.shooterType === 'golden_spearton',
-            });
+            if (p.kind === 'spear') {
+              this.addGroundDecal({
+                kind: p.kind,
+                x: p.x,
+                y: p.y,
+                angle: Math.atan2(-p.vz, p.vx),
+                scale: 1.15,
+                life: 5,
+                maxLife: 5,
+                skin: p.skin,
+                isGolden: p.shooterType === 'golden_spearton',
+              });
+            }
             soundEngine.playArrowLand();
           }
         }
@@ -4029,6 +4059,7 @@ export class GameEngine {
       Math.round(pr.vz),
       Math.max(0, NET_SKINS.indexOf(pr.skin)),
       pr.userControlled ? 1 : 0,
+      (pr.isCastleArrow ? 1 : 0) | (pr.isArrowRain || pr.shooterId === -2 ? 2 : 0),
     ]);
 
     return {
@@ -4318,6 +4349,8 @@ export class GameEngine {
         userControlled: Boolean(sp[9]),
         active: true,
         trail: [],
+        isCastleArrow: Boolean((sp[10] || 0) & 1),
+        isArrowRain: Boolean((sp[10] || 0) & 2),
       }));
     }
   }

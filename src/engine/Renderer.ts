@@ -4088,6 +4088,10 @@ export class BattleRenderer {
       const py = groundStartY + p.y * groundBandH - p.z;
       const angle = Math.atan2(-p.vz, p.vx);
 
+      const isGoldenGlowArrow =
+        (p.kind === 'arrow' || p.kind === 'fire_arrow') &&
+        Boolean(p.isCastleArrow || p.isArrowRain || p.shooterId === -2);
+
       if (p.trail && p.trail.length > 1) {
         if (p.kind === 'toxic_glob') {
           // Dripping green poison trail droplets falling beneath the hurled flesh chunk
@@ -4105,12 +4109,75 @@ export class BattleRenderer {
             ctx.fill();
           }
           ctx.globalAlpha = 1;
+        } else if (isGoldenGlowArrow) {
+          // Golden luminous glow trail for Castle Archers & Arrow Rain spell arrows
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          const pts = p.trail.map((pt) => ({
+            x: pt.x - engine.cameraX,
+            y: groundStartY + p.y * groundBandH - pt.z,
+          }));
+          pts.push({ x: px, y: py });
+
+          // Outer warm golden bloom
+          ctx.shadowColor = 'rgba(255, 196, 28, 0.9)';
+          ctx.shadowBlur = 12;
+          for (let i = 1; i < pts.length; i++) {
+            const ratio = i / (pts.length - 1);
+            ctx.strokeStyle = `rgba(255, 192, 24, ${(0.08 + ratio * 0.34).toFixed(3)})`;
+            ctx.lineWidth = 2.4 + ratio * 5.8;
+            ctx.beginPath();
+            ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
+            ctx.lineTo(pts[i].x, pts[i].y);
+            ctx.stroke();
+          }
+
+          // Mid radiant gold ribbon
+          ctx.shadowBlur = 6;
+          for (let i = 1; i < pts.length; i++) {
+            const ratio = i / (pts.length - 1);
+            ctx.strokeStyle = `rgba(255, 224, 72, ${(0.18 + ratio * 0.65).toFixed(3)})`;
+            ctx.lineWidth = 1.2 + ratio * 2.8;
+            ctx.beginPath();
+            ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
+            ctx.lineTo(pts[i].x, pts[i].y);
+            ctx.stroke();
+          }
+
+          // Inner bright white-gold core streak
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = 'rgba(255, 252, 214, 0.92)';
+          ctx.lineWidth = 1.35;
+          ctx.beginPath();
+          for (let i = Math.max(0, pts.length - 6); i < pts.length; i++) {
+            if (i === Math.max(0, pts.length - 6)) ctx.moveTo(pts[i].x, pts[i].y);
+            else ctx.lineTo(pts[i].x, pts[i].y);
+          }
+          ctx.stroke();
+
+          // Shimmering gold motes along the trail
+          for (let i = 1; i < pts.length - 1; i += 2) {
+            const ratio = i / pts.length;
+            const jitterY = Math.sin(time * 20 + i * 2.7 + p.id) * 2.5;
+            ctx.fillStyle = `rgba(255, 242, 150, ${(ratio * 0.85).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(pts[i].x, pts[i].y + jitterY, 1.0 + ratio * 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
         } else {
+          ctx.save();
+          ctx.lineCap = 'round';
           ctx.strokeStyle =
             p.kind === 'fire_arrow'
-              ? 'rgba(255, 130, 20, 0.65)'
-              : 'rgba(255, 255, 255, 0.32)';
-          ctx.lineWidth = p.kind === 'spear' ? 2.8 : 1.7;
+              ? 'rgba(255, 130, 20, 0.62)'
+              : p.skin === 'ice'
+              ? 'rgba(155, 232, 255, 0.52)'
+              : p.skin === 'voltaic'
+              ? 'rgba(92, 226, 255, 0.55)'
+              : 'rgba(255, 255, 255, 0.30)';
+          ctx.lineWidth = p.kind === 'spear' ? 2.8 : p.kind === 'fire_arrow' ? 2.2 : 1.5;
           ctx.beginPath();
           p.trail.forEach((pt, idx) => {
             const tx = pt.x - engine.cameraX;
@@ -4118,7 +4185,9 @@ export class BattleRenderer {
             if (idx === 0) ctx.moveTo(tx, ty);
             else ctx.lineTo(tx, ty);
           });
+          ctx.lineTo(px, py);
           ctx.stroke();
+          ctx.restore();
         }
       }
 
@@ -4202,23 +4271,138 @@ export class BattleRenderer {
         }
       } else {
         ctx.rotate(angle);
-        ctx.strokeStyle = '#141414';
-        ctx.lineWidth = 2.2;
+        const isGoldenArrow = isGoldenGlowArrow || p.shooterType === 'golden_archidon';
+        const isFire = p.kind === 'fire_arrow';
+        const isIce = p.skin === 'ice';
+        const isVoltaic = p.skin === 'voltaic';
+
+        if (isGoldenGlowArrow) {
+          ctx.shadowColor = 'rgba(255, 206, 48, 0.9)';
+          ctx.shadowBlur = 10;
+        } else if (isFire) {
+          ctx.shadowColor = 'rgba(255, 110, 20, 0.7)';
+          ctx.shadowBlur = 6;
+        }
+
+        // 1. Dual swept-back feather fletching at tail (-19 to -11)
+        const featherFill = isGoldenArrow
+          ? '#fff0a6'
+          : isIce
+          ? '#cef6ff'
+          : isVoltaic
+          ? '#9ef2ff'
+          : isFire
+          ? '#ffd180'
+          : '#ece5d6';
+        const featherEdge = isGoldenArrow ? '#b8860b' : '#2a2118';
+        ctx.fillStyle = featherFill;
+        ctx.strokeStyle = featherEdge;
+        ctx.lineWidth = 0.85;
+        // Upper vane
         ctx.beginPath();
-        ctx.moveTo(-14, 0);
-        ctx.lineTo(10, 0);
-        ctx.stroke();
-        ctx.fillStyle = p.kind === 'fire_arrow' ? '#ff7b1a' : '#141414';
-        ctx.beginPath();
-        ctx.moveTo(7, -3);
-        ctx.lineTo(15, 0);
-        ctx.lineTo(7, 3);
+        ctx.moveTo(-10.5, -0.7);
+        ctx.lineTo(-15.5, -4.4);
+        ctx.lineTo(-19.2, -3.6);
+        ctx.lineTo(-16.8, -0.7);
         ctx.closePath();
         ctx.fill();
-        if (p.kind === 'fire_arrow') {
-          ctx.fillStyle = '#ffe53b';
+        ctx.stroke();
+        // Lower vane
+        ctx.beginPath();
+        ctx.moveTo(-10.5, 0.7);
+        ctx.lineTo(-15.5, 4.4);
+        ctx.lineTo(-19.2, 3.6);
+        ctx.lineTo(-16.8, 0.7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 2. Slender wooden / gilded arrow shaft (-17.5 to +9)
+        const shaftBase = isGoldenArrow ? '#d4a017' : isIce ? '#5aa3c2' : '#4a321c';
+        const shaftHighlight = isGoldenArrow ? '#fff2a8' : isIce ? '#d4f6ff' : '#8d6741';
+        ctx.lineCap = 'butt';
+        ctx.strokeStyle = '#1b140d';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(-17.5, 0);
+        ctx.lineTo(9.2, 0);
+        ctx.stroke();
+
+        ctx.strokeStyle = shaftBase;
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(-17.2, 0);
+        ctx.lineTo(9.0, 0);
+        ctx.stroke();
+
+        // Top specular edge along shaft
+        ctx.strokeStyle = shaftHighlight;
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(-16.5, -0.45);
+        ctx.lineTo(8.5, -0.45);
+        ctx.stroke();
+
+        // Sinew/gold nock & fletching binding wraps
+        ctx.strokeStyle = isGoldenArrow ? '#ffe566' : '#231810';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(-17.2, -1.1);
+        ctx.lineTo(-17.2, 1.1);
+        ctx.moveTo(-10.5, -1.1);
+        ctx.lineTo(-10.5, 1.1);
+        ctx.moveTo(7.4, -1.2);
+        ctx.lineTo(7.4, 1.2);
+        ctx.stroke();
+
+        // 3. Two-tone forged steel / gilded barbed broadhead arrowhead (+7.5 to +17.5)
+        const headLight = isGoldenArrow ? '#fff099' : isIce ? '#e4fbff' : isVoltaic ? '#c4fbff' : '#eef3f8';
+        const headDark = isGoldenArrow ? '#c99312' : isIce ? '#66c4e6' : isVoltaic ? '#33b8e6' : '#7b8794';
+        // Upper lit facet
+        ctx.fillStyle = headLight;
+        ctx.beginPath();
+        ctx.moveTo(17.5, 0);
+        ctx.lineTo(7.0, -3.7);
+        ctx.lineTo(9.2, 0);
+        ctx.closePath();
+        ctx.fill();
+        // Lower shaded facet
+        ctx.fillStyle = headDark;
+        ctx.beginPath();
+        ctx.moveTo(17.5, 0);
+        ctx.lineTo(9.2, 0);
+        ctx.lineTo(7.0, 3.7);
+        ctx.closePath();
+        ctx.fill();
+        // Crisp forged outline
+        ctx.strokeStyle = '#181a1f';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(17.5, 0);
+        ctx.lineTo(7.0, -3.7);
+        ctx.lineTo(9.2, 0);
+        ctx.lineTo(7.0, 3.7);
+        ctx.closePath();
+        ctx.stroke();
+
+        // 4. Layered flickering flame wrap for fire_arrow
+        if (isFire) {
+          const flick = Math.sin(time * 28 + p.id * 1.9) * 1.3;
+          ctx.fillStyle = 'rgba(255, 78, 12, 0.88)';
           ctx.beginPath();
-          ctx.arc(11, 0, 4, 0, Math.PI * 2);
+          ctx.moveTo(16.8, 0);
+          ctx.quadraticCurveTo(11, -5.8 - flick * 0.4, 3.2 - flick, -2.2);
+          ctx.quadraticCurveTo(5.8, 0, 3.2 + flick, 2.2);
+          ctx.quadraticCurveTo(11, 5.8 + flick * 0.4, 16.8, 0);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(255, 226, 78, 0.94)';
+          ctx.beginPath();
+          ctx.moveTo(15.2, 0);
+          ctx.quadraticCurveTo(10.8, -2.8, 6.2, 0);
+          ctx.quadraticCurveTo(10.8, 2.8, 15.2, 0);
+          ctx.closePath();
           ctx.fill();
         }
       }
