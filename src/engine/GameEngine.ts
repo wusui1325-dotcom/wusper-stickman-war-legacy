@@ -1711,7 +1711,7 @@ export class GameEngine {
         this.archidonRainTimer[team] = Math.max(0, this.archidonRainTimer[team] - clampedDt);
         this.archidonRainTick[team] -= clampedDt;
         if (this.archidonRainTick[team] <= 0) {
-          this.archidonRainTick[team] = 0.14;
+          this.archidonRainTick[team] = 0.18;
           this.spawnArchidonRainArrows(ctx, team);
         }
       }
@@ -2309,13 +2309,11 @@ export class GameEngine {
         if (closeTargets.length > 0) {
           statue.turretFireCooldown = 0.32;
           soundEngine.playLightning();
-          const t1 = closeTargets[0];
-          const t2 = closeTargets[1] || t1;
-          const eyes: Array<{ ox: number; target: BattleUnit }> = [
-            { ox: -10, target: t1 },
-            { ox: 10, target: t2 },
-          ];
-          for (const eye of eyes) {
+          const laserTargets = closeTargets.slice(0, 3);
+          const laserDmg = 21; // +50% damage (14 -> 21), up to 3 simultaneous targets
+          for (let i = 0; i < laserTargets.length; i++) {
+            const target = laserTargets[i];
+            const ox = (i - (laserTargets.length - 1) * 0.5) * 8;
             ctx.projectiles.push({
               id: this.nextProjIdVal++,
               team: statue.team,
@@ -2323,18 +2321,19 @@ export class GameEngine {
               shooterType: 'magikill',
               skin: 'classic',
               kind: 'turret_laser',
-              x: statue.x + eye.ox,
+              x: statue.x + ox,
               y: 0.5,
               z: 160,
-              vx: eye.target.x,
-              vy: eye.target.y,
+              vx: target.x,
+              vy: target.y,
               vz: 32,
-              damage: 14,
+              damage: laserDmg,
               userControlled: false,
               active: true,
               trail: [],
+              life: 0.22,
             });
-            applyDamageToUnit(ctx, null, eye.target, 14, { isMagic: true, fromSkinProc: true });
+            applyDamageToUnit(ctx, null, target, laserDmg, { isMagic: true, fromSkinProc: true });
           }
         }
       }
@@ -2407,23 +2406,21 @@ export class GameEngine {
   }
 
   private spawnArchidonRainArrows(ctx: AIUpdateContext, team: Team): void {
-    const enemyTeam: Team = team === 'player' ? 'enemy' : 'player';
-    const enemies = this.units.filter((u) => u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned');
     const dir = team === 'player' ? 1 : -1;
-    // Archidon Statue doubles BOTH duration (20s vs 10s) AND arrow volley count (2x: 8 vs 4)!
-    const count = this.getStatueModel(team) === 'archidon' ? 8 : 4;
+    // Sparse battlefield-wide rain (non-targeted), Archidon Statue doubles duration & arrow count
+    const count = this.getStatueModel(team) === 'archidon' ? 6 : 3;
     const archUpgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
     const archSkin =
       team === 'player'
         ? this.config.playerEquippedSkins.archidon
         : this.getEnemyUnitSkins()?.archidon || this.enemySkin;
-    const rainDmg = Math.round(computeUnitEffectiveStats('archidon', archUpgrades, archSkin).damage * 2.5);
+    // +70% Arrow Rain damage (2.5 * 1.7 = 4.25x archidon base damage)
+    const rainDmg = Math.round(computeUnitEffectiveStats('archidon', archUpgrades, archSkin).damage * 2.5 * 1.7);
 
+    const spanStart = 180;
+    const spanWidth = Math.max(400, WORLD_WIDTH - 360);
     for (let i = 0; i < count; i++) {
-      const target = enemies.length > 0 ? enemies[Math.floor(Math.random() * enemies.length)] : null;
-      const dropX = target
-        ? target.x + (Math.random() - 0.5) * 140
-        : (team === 'player' ? WORLD_WIDTH * 0.65 : WORLD_WIDTH * 0.35) + (Math.random() - 0.5) * 400;
+      const dropX = spanStart + Math.random() * spanWidth;
       // Mark Archidon Rain arrows with shooterId: -2 so they NEVER damage enemy Statue!
       ctx.projectiles.push({
         id: this.nextProjIdVal++,
@@ -2433,8 +2430,8 @@ export class GameEngine {
         skin: archSkin,
         kind: 'fire_arrow',
         x: dropX - dir * 240,
-        y: 0.2 + Math.random() * 0.6,
-        z: 420 + Math.random() * 140,
+        y: 0.1 + Math.random() * 0.8,
+        z: 420 + Math.random() * 160,
         vx: dir * 320,
         vy: 0,
         vz: -380,
@@ -3460,7 +3457,10 @@ export class GameEngine {
     for (const p of this.projectiles) {
       if (!p.active) continue;
       if (p.kind === 'turret_laser') {
-        p.active = false;
+        p.life = (p.life ?? 0) - dt;
+        if (p.life <= 0) {
+          p.active = false;
+        }
         continue;
       }
       p.trail.push({ x: p.x, z: p.z });
@@ -3643,7 +3643,8 @@ export class GameEngine {
       // Hit Enemy Statue (Archidon Rain arrows shooterId === -2 MUST NOT damage enemy Statue!)
       const targetStatue = enemyTeam === 'player' ? this.playerStatue : this.enemyStatue;
       if (p.shooterId !== -2 && targetStatue.hp > 0 && Math.abs(p.x - targetStatue.x) < 55 && p.z < 175) {
-        applyDamageToStatue(ctx, targetStatue, p.damage, true);
+        const isArrow = p.kind === 'arrow' || p.kind === 'fire_arrow';
+        applyDamageToStatue(ctx, targetStatue, isArrow ? p.damage * 4.0 : p.damage, true);
         p.active = false;
         continue;
       }

@@ -70,11 +70,11 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 125,
     population: 1,
     trainTime: 5,
-    baseHp: 80,
-    baseDamage: 12,
+    baseHp: 160,
+    baseDamage: 24,
     attackRange: 50,
-    attackCooldown: 1.33, // Official SW:L DPS: 9 / 10.8 / 12.6 / 14.4
-    moveSpeed: 145,
+    attackCooldown: 0.67, // +100% base stats (2x HP, 2x dmg, 2x move speed, 2x atk speed)
+    moveSpeed: 290,
     sizeScale: 1.0,
     canUserControl: true,
     isOrderUnit: true,
@@ -148,7 +148,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 4,
     trainTime: 20,
     baseHp: 1000,
-    baseDamage: 25, // Fixed 25 base dmg (2.5x vs Giants, 2x vs Statues)
+    baseDamage: 50, // +100% base dmg (2.5x vs Giants, 2x vs Statues)
     attackRange: 115,
     attackCooldown: 2.5,
     moveSpeed: 64,
@@ -222,7 +222,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 0,
     baseHp: 336,
-    baseDamage: 19, // Lv0..3 => 19..25 base, UC headshot ~57-75
+    baseDamage: 45, // +135% dmg (19 * 2.35 ≈ 45 base)
     attackRange: 640,
     attackCooldown: 1.15,
     moveSpeed: 125,
@@ -242,7 +242,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 880, // Lv0 base: scales with Spearton Armory to ~1870 HP at Lv3
     baseDamage: 35, // Lv0 base: scales with Spearton Spear to 56 dmg at Lv3
     attackRange: 72,
-    attackCooldown: 1.67,
+    attackCooldown: 1.11, // +50% attack speed (1.67 / 1.5)
     moveSpeed: 94,
     sizeScale: 1.22,
     isArmored: true,
@@ -258,11 +258,11 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 1,
     trainTime: 0,
-    baseHp: 160,
-    baseDamage: 20,
+    baseHp: 320,
+    baseDamage: 40,
     attackRange: 54,
-    attackCooldown: 0.56,
-    moveSpeed: 156,
+    attackCooldown: 0.42,
+    moveSpeed: 312,
     sizeScale: 1.05,
     canUserControl: true,
     headshotVulnerable: true,
@@ -401,7 +401,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 0,
     baseHp: 2363,
-    baseDamage: 60,
+    baseDamage: 120,
     attackRange: 110,
     attackCooldown: 2.2,
     moveSpeed: 74,
@@ -423,7 +423,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 0,
     baseHp: 3788,
-    baseDamage: 15,
+    baseDamage: 30,
     attackRange: 118,
     attackCooldown: 1.0,
     moveSpeed: 68,
@@ -462,7 +462,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 4,
     trainTime: 0,
     baseHp: 3976,
-    baseDamage: 40,
+    baseDamage: 80,
     attackRange: 118,
     attackCooldown: 2.2,
     moveSpeed: 66,
@@ -485,7 +485,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 0,
     baseHp: 1976,
-    baseDamage: 75,
+    baseDamage: 150,
     attackRange: 128,
     attackCooldown: 2.2,
     moveSpeed: 72,
@@ -508,7 +508,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 4,
     trainTime: 0,
     baseHp: 4976,
-    baseDamage: 50,
+    baseDamage: 100,
     attackRange: 150,
     attackCooldown: 2.5,
     moveSpeed: 64,
@@ -530,7 +530,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 3,
     trainTime: 0,
     baseHp: 5798,
-    baseDamage: 90,
+    baseDamage: 180,
     attackRange: 165,
     attackCooldown: 2.0,
     moveSpeed: 58,
@@ -634,11 +634,10 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'swordwrath': {
-      // Official SW:L: Sword +20% dmg/lv (12 / 14.4 / 16.8 / 19.2 @ 1.33s CD => 9/10.8/12.6/14.4 DPS)
-      // Helmet +20% HP (80/96/112/128) & +10% speed/lv
-      damage = [12, 14.4, 16.8, 19.2][upgrades.swordwrathSword] ?? 12;
+      // +100% all Swordwrath base stats (2x base HP/dmg/speed/atk speed, preserving +20%/lv upgrade scaling)
+      damage = [24, 28.8, 33.6, 38.4][upgrades.swordwrathSword] ?? 24;
       meleeDamage = damage;
-      hp = [80, 96, 112, 128][upgrades.swordwrathHelmet] ?? 80;
+      hp = [160, 192, 224, 256][upgrades.swordwrathHelmet] ?? 160;
       speed *= 1 + upgrades.swordwrathHelmet * 0.1;
       weaponTier = upgrades.swordwrathSword;
       armorTier = upgrades.swordwrathHelmet;
@@ -677,10 +676,10 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'giant': {
-      // Canonical 14-track Armory: giantClub ignored; fixed 25 base dmg (2.5x vs Giants, 2x vs Statues)
+      // Canonical 14-track Armory: giantClub ignored; +100% Giant base dmg (50 base, 2.5x vs Giants, 2x vs Statues)
       // giantGrowth +30%/lv HP (1000 / 1300 / 1600 / 1900)
-      damage = 25;
-      meleeDamage = 25;
+      damage = 50;
+      meleeDamage = 50;
       hp = [1000, 1300, 1600, 1900][upgrades.giantGrowth] ?? 1000;
       sizeScale = base.sizeScale * (1 + upgrades.giantGrowth * 0.08);
       weaponTier = 0;

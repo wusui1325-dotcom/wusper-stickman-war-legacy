@@ -263,7 +263,7 @@ export function applyDamageToUnit(
           opts.onBlockedByShield?.(true);
           return 0;
         }
-        dmg *= 0.3; // 70% damage reduction in Shield Wall!
+        dmg *= 0.51; // 49% damage reduction in Shield Wall (30% nerf from 70% DR)
         spawnParticles(ctx, target.x + target.facing * 12, target.y, 26, 4, 'spark', '#ffe680', 90, 3, 0.3);
         opts.onBlockedByShield?.(false);
       } else if (

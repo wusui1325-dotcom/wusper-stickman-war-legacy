@@ -618,6 +618,7 @@ export interface Projectile {
   trail: Array<{ x: number; z: number }>;
   isCastleArrow?: boolean;
   isArrowRain?: boolean;
+  life?: number;
 }
 
 export interface Particle {

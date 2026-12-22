@@ -4053,18 +4053,27 @@ export class BattleRenderer {
         const ty = groundStartY + p.vy * groundBandH - p.vz;
 
         ctx.save();
-        // Twin eye laser beams (offset left/right eye at statue head converging onto target!)
+        const beamAlpha = clamp((p.life ?? 0.22) / 0.22, 0.25, 1);
+        ctx.globalAlpha = beamAlpha;
+        // Twin red laser beams from statue eyes converging onto target!
         for (const eyeOff of [-4.5 * sizeMult, 4.5 * sizeMult]) {
-          ctx.strokeStyle = 'rgba(255, 42, 62, 0.85)';
-          ctx.lineWidth = 6.2;
+          ctx.strokeStyle = 'rgba(255, 24, 42, 0.45)';
+          ctx.lineWidth = 9.5;
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(sx + eyeOff, sy);
           ctx.lineTo(tx, ty);
           ctx.stroke();
 
-          ctx.strokeStyle = '#fff3f5';
-          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = 'rgba(255, 32, 48, 0.96)';
+          ctx.lineWidth = 4.6;
+          ctx.beginPath();
+          ctx.moveTo(sx + eyeOff, sy);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#ffe5e8';
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.moveTo(sx + eyeOff, sy);
           ctx.lineTo(tx, ty);

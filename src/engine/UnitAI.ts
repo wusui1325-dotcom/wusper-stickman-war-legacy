@@ -1366,6 +1366,22 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
         UNIT_STATS[enemy!.type].role === 'heavy');
 
     if (unit.attackTimer <= 0) {
+      // 20% chance for Speartons to trigger Headbutt in melee combat!
+      if (
+        isSpeartonUnit &&
+        enemyInRange &&
+        enemy &&
+        Math.abs(enemy.x - unit.x) <= 95 &&
+        unit.headbuttCooldown <= 0 &&
+        Math.random() < 0.2
+      ) {
+        unit.headbuttCooldown = 4.0;
+        unit.headbuttAnimTimer = 0.45;
+        unit.headbuttHitApplied = false;
+        unit.isBlocking = false;
+        unit.attackTimer = Math.max(0.65, unit.attackCooldown * 0.65);
+        return;
+      }
       unit.isBlocking = keepShieldWall;
       unit.state = 'attack';
       unit.attackAnimProgress = 0;
