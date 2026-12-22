@@ -1035,7 +1035,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
-  // MERIC HEALER AI (with Projectile Barrier activation & Poison-cure targeting!)
+  // MERIC HEALER AI (with Projectile Barrier activation & reliable auto-heal!)
   if (unit.type === 'meric') {
     const incomingProj = ctx.projectiles.some(
       (p) => p.active && p.team !== unit.team && p.kind !== 'turret_laser' && Math.abs(p.x - unit.x) < 220 && p.z < 120
@@ -1044,14 +1044,20 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       ctx.tryActivateMericBarrier(unit);
     }
 
+    // Do NOT interrupt an in-progress heal cast animation before its hit frame resolves!
+    if (unit.state === 'attack') {
+      return;
+    }
+
     let wounded: BattleUnit | null = null;
     let bestScore = Infinity;
     for (const a of ctx.units) {
-      if (a.team === unit.team && a.id !== unit.id && a.state !== 'dead' && a.state !== 'garrisoned' && a.type !== 'miner') {
+      if (a.team === unit.team && a.id !== unit.id && a.state !== 'dead' && a.state !== 'garrisoned') {
         const r = a.hp / a.maxHp;
         const poisoned = a.poisonTimer > 0;
-        if (r < 0.96 || poisoned) {
-          const score = r - (poisoned ? 0.25 : 0);
+        if (r < 0.99 || poisoned) {
+          const minerBias = a.type === 'miner' ? 0.15 : 0;
+          const score = r - (poisoned ? 0.25 : 0) + minerBias;
           if (score < bestScore) {
             bestScore = score;
             wounded = a;
@@ -1060,7 +1066,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       }
     }
     const anchorX = wounded
-      ? wounded.x - forwardDir * 110
+      ? wounded.x - forwardDir * 105
       : ownStatue.x + forwardDir * (effectiveCommand === 'attack' ? 700 : 320);
     const dx = anchorX - unit.x;
     if (wounded && Math.abs(wounded.x - unit.x) <= unit.attackRange && unit.attackTimer <= 0) {

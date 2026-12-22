@@ -70,7 +70,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 125,
     population: 1,
     trainTime: 5,
-    baseHp: 160,
+    baseHp: 104,
     baseDamage: 28.8,
     attackRange: 50,
     attackCooldown: 1.33, // Restored attack speed & move speed; +20% further base damage (24 -> 28.8)
@@ -107,8 +107,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 500,
     population: 2,
     trainTime: 12,
-    baseHp: 400,
-    baseDamage: 15,
+    baseHp: 620,
+    baseDamage: 18,
     attackRange: 64,
     attackCooldown: 1.67,
     moveSpeed: 98,
@@ -258,7 +258,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 1,
     trainTime: 0,
-    baseHp: 320,
+    baseHp: 208,
     baseDamage: 48,
     attackRange: 54,
     attackCooldown: 0.56,
@@ -275,8 +275,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 2,
     trainTime: 0,
-    baseHp: 832,
-    baseDamage: 28,
+    baseHp: 1290,
+    baseDamage: 34,
     attackRange: 66,
     attackCooldown: 1.67,
     moveSpeed: 108,
@@ -634,10 +634,10 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'swordwrath': {
-      // 2x base HP (160) & 2.4x base dmg (28.8), restored moveSpeed & attackCooldown (+20%/lv scaling)
+      // Swordwrath HP -35% (104 base), dmg 28.8 base (+20%/lv scaling)
       damage = [28.8, 34.56, 40.32, 46.08][upgrades.swordwrathSword] ?? 28.8;
       meleeDamage = damage;
-      hp = [160, 192, 224, 256][upgrades.swordwrathHelmet] ?? 160;
+      hp = [104, 125, 146, 166][upgrades.swordwrathHelmet] ?? 104;
       speed *= 1 + upgrades.swordwrathHelmet * 0.1;
       weaponTier = upgrades.swordwrathSword;
       armorTier = upgrades.swordwrathHelmet;
@@ -653,10 +653,10 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'spearton': {
-      // Official SW:L Wiki: Spear +25% dmg/lv (15/18.75/22.5/26.25), Helmet (+20%/lv) x Shield (+10%/lv) => 400..832 HP
-      damage = [15, 18.75, 22.5, 26.25][upgrades.speartonSpear] ?? 15;
+      // Spearton HP +55% (620 base) & Damage +20% (18 base), preserving +25%/lv spear & helmet x shield scaling
+      damage = [18, 22.5, 27, 31.5][upgrades.speartonSpear] ?? 18;
       meleeDamage = damage;
-      hp = Math.round(400 * (1 + upgrades.speartonHelmet * 0.2) * (1 + upgrades.speartonShield * 0.1));
+      hp = Math.round(620 * (1 + upgrades.speartonHelmet * 0.2) * (1 + upgrades.speartonShield * 0.1));
       blockChance = upgrades.speartonShield * 0.1;
       weaponTier = upgrades.speartonSpear;
       armorTier = upgrades.speartonHelmet;

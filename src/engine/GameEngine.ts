@@ -615,7 +615,7 @@ export class GameEngine {
     // - Full Gold Rush (Tournament Gold Rush & Bonus 4): 28 center mines ONLY (no extra base mines!)
     // - Endless Deads: 2 infinite gold mines (optimal 4 miners!)
     // - Standard: 4 mines per side (+ 6 center mines on weekly goldRushCenter)
-    const mineGold = cfg.mode === 'endless_deads' ? 99999 : 2200;
+    const mineGold = cfg.mode === 'endless_deads' ? 99999 : 8800; // +300% mine durability (2200 -> 8800)
     if (fullGoldRush) {
       for (let i = 0; i < 28; i++) {
         const col = i % 7;
@@ -627,8 +627,8 @@ export class GameEngine {
           teamSide: 'neutral',
           x: cx,
           y: Math.max(0.16, Math.min(0.84, cy)),
-          gold: 900,
-          maxGold: 900,
+          gold: 3600,
+          maxGold: 3600,
           minerIds: [],
         });
       }
@@ -678,8 +678,8 @@ export class GameEngine {
             teamSide: 'neutral',
             x: WORLD_WIDTH * 0.5 - 250 + i * 100,
             y: i % 2 === 0 ? 0.3 : 0.7,
-            gold: 3000,
-            maxGold: 3000,
+            gold: 12000,
+            maxGold: 12000,
             minerIds: [],
           });
         }
@@ -1591,8 +1591,8 @@ export class GameEngine {
           teamSide: team,
           x: baseX + (Math.random() - 0.5) * 110,
           y: 0.45 + (Math.random() - 0.5) * 0.3,
-          gold: 5000,
-          maxGold: 5000,
+          gold: 20000,
+          maxGold: 20000,
           minerIds: [],
         });
       },
@@ -2560,15 +2560,14 @@ export class GameEngine {
 
   private spawnArchidonRainArrows(ctx: AIUpdateContext, team: Team): void {
     const dir = team === 'player' ? 1 : -1;
-    // Sparse battlefield-wide rain (non-targeted), Archidon Statue doubles duration & arrow count
-    const count = this.getStatueModel(team) === 'archidon' ? 6 : 3;
+    // Battlefield-wide rain (+200% arrow count: 9 / 18 w/ Archidon Statue; +40% further damage: 5.95x)
+    const count = this.getStatueModel(team) === 'archidon' ? 18 : 9;
     const archUpgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
     const archSkin =
       team === 'player'
         ? this.config.playerEquippedSkins.archidon
         : this.getEnemyUnitSkins()?.archidon || this.enemySkin;
-    // +70% Arrow Rain damage (2.5 * 1.7 = 4.25x archidon base damage)
-    const rainDmg = Math.round(computeUnitEffectiveStats('archidon', archUpgrades, archSkin).damage * 2.5 * 1.7);
+    const rainDmg = Math.round(computeUnitEffectiveStats('archidon', archUpgrades, archSkin).damage * 2.5 * 1.7 * 1.4);
 
     const spanStart = 180;
     const spanWidth = Math.max(400, WORLD_WIDTH - 360);

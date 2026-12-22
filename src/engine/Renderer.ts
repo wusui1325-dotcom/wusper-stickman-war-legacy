@@ -2586,6 +2586,9 @@ export class BattleRenderer {
     ctx.save();
     ctx.translate(x + shakeX, y + shakeY);
 
+    // Compact Gold Mine model (~0.72x scale for cleaner battlefield proportions)
+    ctx.save();
+    ctx.scale(0.72, 0.72);
     // Soft ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
     ctx.beginPath();
@@ -2655,6 +2658,8 @@ export class BattleRenderer {
         this.drawFourPointSparkle(ctx, sx, sy, sr, twinkle);
       }
     }
+
+    ctx.restore();
 
     // Gold count label
     if (!mine.infinite && ratio > 0) {
