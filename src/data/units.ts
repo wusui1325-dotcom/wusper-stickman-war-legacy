@@ -1,4 +1,11 @@
-import { ArmoryUpgrades, OrderUnitType, SkinId, UnitStatsConfig, UnitType } from '../types/game';
+import {
+  ArmoryUpgrades,
+  OrderUnitType,
+  SkinId,
+  Team,
+  UnitStatsConfig,
+  UnitType,
+} from '../types/game';
 import { SKINS } from './skins';
 
 export const ORDER_UNIT_LIST: OrderUnitType[] = [
@@ -9,6 +16,15 @@ export const ORDER_UNIT_LIST: OrderUnitType[] = [
   'magikill',
   'giant',
 ];
+
+/** Official SW:L Magikill staff melee bonk damage (separate from Blast damage). */
+export const MAGIKILL_MELEE_DAMAGE = 5;
+
+/** Official SW:L Magikill Blast stun duration scaling (+15%/lv on magikillStaff). */
+export function getMagikillStunDuration(staffLevel: number): number {
+  const lv = Math.max(0, Math.min(3, Math.floor(staffLevel)));
+  return [1.0, 1.15, 1.3, 1.45][lv] ?? 1.0;
+}
 
 export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
   miner: {
@@ -37,10 +53,10 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 125,
     population: 1,
     trainTime: 5,
-    baseHp: 56,
-    baseDamage: 12,
+    baseHp: 85,
+    baseDamage: 8,
     attackRange: 46,
-    attackCooldown: 1.0,
+    attackCooldown: 1.33,
     moveSpeed: 126,
     sizeScale: 0.98,
     canUserControl: true,
@@ -57,7 +73,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     baseHp: 80,
     baseDamage: 12,
     attackRange: 50,
-    attackCooldown: 1.0,
+    attackCooldown: 1.33, // Official SW:L DPS: 9 / 10.8 / 12.6 / 14.4
     moveSpeed: 145,
     sizeScale: 1.0,
     canUserControl: true,
@@ -132,7 +148,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 4,
     trainTime: 20,
     baseHp: 1000,
-    baseDamage: 25,
+    baseDamage: 25, // Fixed 25 base dmg (2.5x vs Giants, 2x vs Statues)
     attackRange: 96,
     attackCooldown: 3.63,
     moveSpeed: 64,
@@ -152,7 +168,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     tagline: { 'zh-TW': '沙漠伏擊者。', en: 'Desert ambushers.' },
     role: 'melee',
     cost: 150,
-    population: 1,
+    population: 2,
     trainTime: 6,
     baseHp: 116,
     baseDamage: 15,
@@ -160,6 +176,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     attackCooldown: 1.67,
     moveSpeed: 120,
     sizeScale: 1.0,
+    isArmored: true,
+    blockChance: 0.25,
     headshotVulnerable: true,
   },
   minion: {
@@ -193,7 +211,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     moveSpeed: 98,
     sizeScale: 1.02,
     canUserControl: true,
-    headshotVulnerable: true,
+    headshotVulnerable: false,
   },
   golden_archidon: {
     id: 'golden_archidon',
@@ -204,7 +222,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 0,
     baseHp: 336,
-    baseDamage: 35,
+    baseDamage: 19, // Lv0..3 => 19..25 base, UC headshot ~57-75
     attackRange: 640,
     attackCooldown: 1.15,
     moveSpeed: 125,
@@ -221,8 +239,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 2,
     trainTime: 0,
-    baseHp: 1870,
-    baseDamage: 56,
+    baseHp: 880, // Lv0 base: scales with Spearton Armory to ~1870 HP at Lv3
+    baseDamage: 35, // Lv0 base: scales with Spearton Spear to 56 dmg at Lv3
     attackRange: 72,
     attackCooldown: 1.67,
     moveSpeed: 94,
@@ -346,7 +364,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 1,
     trainTime: 0,
-    baseHp: 56,
+    baseHp: 100,
     baseDamage: 8,
     attackRange: 44,
     attackCooldown: 0.55,
@@ -361,7 +379,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     tagline: { 'zh-TW': '重甲亡靈前鋒。', en: 'Armored undead frontline.' },
     role: 'heavy',
     cost: 0,
-    population: 2,
+    population: 1,
     trainTime: 0,
     baseHp: 476,
     baseDamage: 6,
@@ -380,7 +398,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     tagline: { 'zh-TW': '巨型亡靈，免疫暈眩！', en: 'Colossal undead immune to stun!' },
     role: 'giant',
     cost: 0,
-    population: 4,
+    population: 1,
     trainTime: 0,
     baseHp: 2363,
     baseDamage: 60,
@@ -402,7 +420,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     tagline: { 'zh-TW': '身披巨盾的亡靈泰坦。', en: 'Massive shielded undead giant.' },
     role: 'giant',
     cost: 0,
-    population: 4,
+    population: 1,
     trainTime: 0,
     baseHp: 3788,
     baseDamage: 15,
@@ -424,7 +442,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     tagline: { 'zh-TW': '召喚亡靈大軍！', en: 'Necromancer summoning Riser Deads!' },
     role: 'mage',
     cost: 0,
-    population: 4,
+    population: 1,
     trainTime: 0,
     baseHp: 576,
     baseDamage: 0,
@@ -455,7 +473,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     isDead: true,
     stunImmune: true,
     knockbackResist: 1.0,
-    canUserControl: true,
+    canUserControl: false,
     headshotVulnerable: false,
   },
   kai_rider: {
@@ -464,7 +482,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     tagline: { 'zh-TW': '騎乘亡靈巨人的死靈統領！', en: 'Necromantic leader mounted on a Giant Dead!' },
     role: 'boss',
     cost: 0,
-    population: 5,
+    population: 1,
     trainTime: 0,
     baseHp: 1976,
     baseDamage: 75,
@@ -472,13 +490,13 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     attackCooldown: 2.2,
     moveSpeed: 72,
     sizeScale: 2.12,
-    isSplash: true,
-    maxSplashTargets: 4,
+    isSplash: false,
+    maxSplashTargets: 1,
     isArmored: true,
     isDead: true,
     stunImmune: true,
     knockbackResist: 1.0,
-    canUserControl: true,
+    canUserControl: false,
     headshotVulnerable: false,
   },
   griffon: {
@@ -509,7 +527,7 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     tagline: { 'zh-TW': '伊納莫塔的遠古巨神！', en: 'The Colossus of Inamorta!' },
     role: 'boss',
     cost: 0,
-    population: 0,
+    population: 3,
     trainTime: 0,
     baseHp: 5798,
     baseDamage: 90,
@@ -526,25 +544,28 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
   },
 };
 
+/** Canonical 14-track Armory baseline (deprecated archidonHelmet & giantClub remain 0). */
+export const DEFAULT_ARMORY: Readonly<ArmoryUpgrades> = Object.freeze({
+  minerPickaxe: 0,
+  minerBag: 0,
+  swordwrathSword: 0,
+  swordwrathHelmet: 0,
+  archidonBow: 0,
+  archidonHelmet: 0,
+  speartonSpear: 0,
+  speartonShield: 0,
+  speartonHelmet: 0,
+  magikillStaff: 0,
+  magikillMinions: 0,
+  giantClub: 0,
+  giantGrowth: 0,
+  statueHealth: 0,
+  statueCrown: 0,
+  castleArchidon: 0,
+});
+
 export function createDefaultUpgrades(): ArmoryUpgrades {
-  return {
-    minerPickaxe: 0,
-    minerBag: 0,
-    swordwrathSword: 0,
-    swordwrathHelmet: 0,
-    archidonBow: 0,
-    archidonHelmet: 0,
-    speartonSpear: 0,
-    speartonShield: 0,
-    speartonHelmet: 0,
-    magikillStaff: 0,
-    magikillMinions: 0,
-    giantClub: 0,
-    giantGrowth: 0,
-    statueHealth: 0,
-    statueCrown: 0,
-    castleArchidon: 0,
-  };
+  return { ...DEFAULT_ARMORY };
 }
 
 export function createUpgradesAtTier(tier: number): ArmoryUpgrades {
@@ -555,13 +576,13 @@ export function createUpgradesAtTier(tier: number): ArmoryUpgrades {
     swordwrathSword: t,
     swordwrathHelmet: t,
     archidonBow: t,
-    archidonHelmet: t,
+    archidonHelmet: 0, // Canonical 14-track Armory: Archidon has no helmet upgrade track
     speartonSpear: t,
     speartonShield: t,
     speartonHelmet: t,
     magikillStaff: t,
     magikillMinions: t,
-    giantClub: t,
+    giantClub: 0, // Canonical 14-track Armory: Giant has no club damage track
     giantGrowth: t,
     statueHealth: t,
     statueCrown: t,
@@ -573,17 +594,20 @@ export function computeUnitEffectiveStats(
   type: UnitType,
   upgrades: ArmoryUpgrades,
   skin: SkinId,
-  statueGiantBonus = false
+  statueGiantBonus = false,
+  team?: Team
 ) {
   const base = UNIT_STATS[type];
   const skinCfg = SKINS[skin] || SKINS.classic;
 
   let hp = base.baseHp;
   let damage = base.baseDamage;
+  let meleeDamage = base.baseDamage;
+  let blastStunDuration = 1.0;
   let speed = base.moveSpeed;
-  let attackCooldown = base.attackCooldown;
+  const attackCooldown = base.attackCooldown;
   let sizeScale = base.sizeScale;
-  let blockChance = 0;
+  let blockChance = base.blockChance ?? 0;
   let goldCapacity = 100;
   let mineSpeedMult = 1;
   let weaponTier = 0;
@@ -592,24 +616,27 @@ export function computeUnitEffectiveStats(
 
   switch (type) {
     case 'miner': {
-      // Official SW:L Armory: Pickaxe +20% mining speed/lv (0.5 -> 0.6 -> 0.7 -> 0.8/s), Bag +20%/lv (100/120/140/160)
+      // Official SW:L Armory: Pickaxe +20% mining speed/lv, Bag +20%/lv (100/120/140/160)
       mineSpeedMult = 1 + upgrades.minerPickaxe * 0.2;
       goldCapacity = [100, 120, 140, 160][upgrades.minerBag] ?? 100;
       weaponTier = upgrades.minerPickaxe;
       armorTier = upgrades.minerBag;
+      // Non-Classic & non-Vamp skins grant Miner +30 HP bonus
       if (skin !== 'classic' && skin !== 'vamp') hp += 30;
       break;
     }
     case 'clubman': {
-      // Official SW:L Clubman: HP 56 / 67 / 78 / 90
-      hp = [56, 67, 78, 90][upgrades.swordwrathHelmet] ?? 56;
-      damage = base.baseDamage * (1 + upgrades.swordwrathSword * 0.2);
-      speed *= 1 + upgrades.swordwrathHelmet * 0.1;
+      // Weaker primitive Clubman (85 HP, 8 dmg); does not scale with Swordwrath Sword
+      hp = base.baseHp;
+      damage = base.baseDamage;
+      meleeDamage = base.baseDamage;
       break;
     }
     case 'swordwrath': {
-      // Official SW:L: Sword +20% dmg/lv (12 / 14.4 / 16.8 / 19.2), Helmet +20% HP (80/96/112/128) & +10% speed/lv
+      // Official SW:L: Sword +20% dmg/lv (12 / 14.4 / 16.8 / 19.2 @ 1.33s CD => 9/10.8/12.6/14.4 DPS)
+      // Helmet +20% HP (80/96/112/128) & +10% speed/lv
       damage = [12, 14.4, 16.8, 19.2][upgrades.swordwrathSword] ?? 12;
+      meleeDamage = damage;
       hp = [80, 96, 112, 128][upgrades.swordwrathHelmet] ?? 80;
       speed *= 1 + upgrades.swordwrathHelmet * 0.1;
       weaponTier = upgrades.swordwrathSword;
@@ -617,16 +644,18 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'archidon': {
-      // Official SW:L Wiki: Quiver +20% base dmg/lv (10 / 12 / 14 / 16), DPS 5/6/7/8
+      // Canonical 14-track Armory: Archidon HP fixed at 70 (archidonHelmet ignored); Quiver +20%/lv dmg (10/12/14/16)
       damage = [10, 12, 14, 16][upgrades.archidonBow] ?? 10;
-      hp = [70, 84, 98, 112][upgrades.archidonHelmet] ?? 70;
+      meleeDamage = damage;
+      hp = 70;
       weaponTier = upgrades.archidonBow;
-      armorTier = upgrades.archidonHelmet;
+      armorTier = 0;
       break;
     }
     case 'spearton': {
       // Official SW:L Wiki: Spear +25% dmg/lv (15/18.75/22.5/26.25), Helmet (+20%/lv) x Shield (+10%/lv) => 400..832 HP
       damage = [15, 18.75, 22.5, 26.25][upgrades.speartonSpear] ?? 15;
+      meleeDamage = damage;
       hp = Math.round(400 * (1 + upgrades.speartonHelmet * 0.2) * (1 + upgrades.speartonShield * 0.1));
       blockChance = upgrades.speartonShield * 0.1;
       weaponTier = upgrades.speartonSpear;
@@ -634,50 +663,84 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'magikill': {
-      // Official SW:L: Staff +15% stun dmg/lv (50 / 57.5 / 65 / 72.5) & +5% speed/lv, Hat +1 max Minions/lv (2..5)
+      // Official SW:L: Staff scales Blast dmg (50 / 57.5 / 65 / 72.5) & stun duration (NO moveSpeed bonus); melee bonk = 5
+      // Hat +1 max Minions/lv (2..5)
       damage = [50, 57.5, 65, 72.5][upgrades.magikillStaff] ?? 50;
+      meleeDamage = MAGIKILL_MELEE_DAMAGE;
+      blastStunDuration = getMagikillStunDuration(upgrades.magikillStaff);
       hp = 144;
-      speed *= 1 + upgrades.magikillStaff * 0.05;
       maxMinions = 2 + upgrades.magikillMinions; // 2..5
       weaponTier = upgrades.magikillStaff;
       armorTier = upgrades.magikillMinions;
       break;
     }
     case 'giant': {
-      // Official SW:L: Growth +30% HP/lv (1000 / 1300 / 1600 / 1900), base damage 25 (2.5x vs Giants, 2x vs Statues)
-      damage = [25, 30, 35, 42][upgrades.giantClub] ?? 25;
+      // Canonical 14-track Armory: giantClub ignored; fixed 25 base dmg (2.5x vs Giants, 2x vs Statues)
+      // giantGrowth +30%/lv HP (1000 / 1300 / 1600 / 1900)
+      damage = 25;
+      meleeDamage = 25;
       hp = [1000, 1300, 1600, 1900][upgrades.giantGrowth] ?? 1000;
       sizeScale = base.sizeScale * (1 + upgrades.giantGrowth * 0.08);
-      weaponTier = upgrades.giantClub;
+      weaponTier = 0;
       armorTier = upgrades.giantGrowth;
       if (statueGiantBonus) {
         hp *= 1.2;
         damage *= 1.2;
-        sizeScale *= 1.12;
+        meleeDamage *= 1.2;
+        sizeScale *= 1.2;
       }
       break;
     }
     case 'griffon': {
-      // Official SW:L Wiki: Griffon gains +10% / +20% / +30% HP from Giant Growth!
+      // Official SW:L Wiki: Griffon gains +10% / +20% / +30% HP from Giant Growth & +20% HP/size/dmg from Giant Statue
       hp = base.baseHp * (1 + upgrades.giantGrowth * 0.1);
       if (statueGiantBonus) {
         hp *= 1.2;
         damage *= 1.2;
+        meleeDamage *= 1.2;
+        sizeScale *= 1.2;
       }
       break;
     }
+    case 'stone_giant': {
+      if (statueGiantBonus) {
+        hp *= 1.2;
+        damage *= 1.2;
+        meleeDamage *= 1.2;
+        sizeScale *= 1.2;
+      }
+      break;
+    }
+    case 'final_boss': {
+      // Statue Giant Model bonus applies to friendly Final Boss only (never enemy Stage 12 Final Boss)
+      if (statueGiantBonus && team === 'player') {
+        hp *= 1.2;
+        damage *= 1.2;
+        meleeDamage *= 1.2;
+        sizeScale *= 1.2;
+      }
+      break;
+    }
+    case 'native_spearman': {
+      blockChance = base.blockChance ?? 0.25;
+      break;
+    }
     case 'golden_spearton': {
-      // Official SW:L Wiki: Golden Spearton scales with Spearton Armory upgrades!
-      hp = base.baseHp * (1 + upgrades.speartonHelmet * 0.12 + upgrades.speartonShield * 0.06);
-      damage = base.baseDamage * (1 + upgrades.speartonSpear * 0.15);
+      // Official SW:L: Lv0 base 880 HP / 35 dmg scales with Spearton Armory to 1870 HP / 56 dmg at Lv3!
+      hp = Math.round(
+        base.baseHp * (1 + upgrades.speartonHelmet * 0.25 + upgrades.speartonShield * 0.125)
+      );
+      damage = +(base.baseDamage * (1 + upgrades.speartonSpear * 0.2)).toFixed(2);
+      meleeDamage = damage;
       blockChance = 0.25 + upgrades.speartonShield * 0.1;
       weaponTier = 3;
       armorTier = 3;
       break;
     }
     case 'golden_archidon': {
-      // Official SW:L Wiki: Golden Archidon base 336 HP / 35 dmg (scales with Archidon upgrades)
+      // Official SW:L: Lv0 base 19 dmg -> Lv3 25 dmg (UC headshot ~57-75)
       damage = Math.round(base.baseDamage * (1 + upgrades.archidonBow * 0.1));
+      meleeDamage = damage;
       weaponTier = 3;
       armorTier = 3;
       break;
@@ -691,16 +754,17 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'minion': {
-      // Official SW:L Wiki: Minion stats fixed at 46 HP, 14 damage!
+      // Official SW:L Wiki: Minion stats fixed at 46 HP, 14 damage
       hp = 46;
       damage = 14;
+      meleeDamage = 14;
       break;
     }
     default:
       break;
   }
 
-  // Skin multipliers (only apply to standard/order units or skinned enemies)
+  // Skin multipliers
   hp = Math.round(hp * (1 + skinCfg.hpBonusPct));
   speed = speed * (1 + skinCfg.speedBonusPct);
 
@@ -710,6 +774,8 @@ export function computeUnitEffectiveStats(
   return {
     hp,
     damage,
+    meleeDamage,
+    blastStunDuration,
     speed,
     attackCooldown,
     sizeScale,
@@ -735,8 +801,15 @@ export function computeStatueMaxHp(
   return Math.round(baseHp * mult * texMult);
 }
 
-export function computePassiveGoldPerSec(crownLevel: number, fullSkinSet: boolean): number {
-  // Official SW:L Armory: Statue Crown gives +2 gold/second per level; Full Skin Set gives +0.5 gold/s (+4 per 8s)!
-  const base = 0.5 + Math.max(0, Math.min(3, crownLevel)) * 2.0;
+/**
+ * Official SW:L Statue passive Gold/sec:
+ * - Statue Crown Lv0 returns 0 base passive gold (only +0.5/s if Full Skin Set is active)
+ * - Statue Crown Lv1..3 adds +2 / +4 / +6 gold/sec
+ */
+export function getStatuePassiveGold(crownLevel: number, fullSkinSet: boolean): number {
+  const lv = Math.max(0, Math.min(3, Math.floor(crownLevel)));
+  const base = lv === 0 ? 0 : lv * 2.0;
   return base + (fullSkinSet ? 0.5 : 0);
 }
+
+export const computePassiveGoldPerSec = getStatuePassiveGold;

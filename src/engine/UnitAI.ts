@@ -15,6 +15,7 @@ import {
   CombatContext,
   performEarthquake,
   spawnParticles,
+  unitHasSkin,
 } from './Combat';
 import { soundEngine } from '../audio/SoundEngine';
 
@@ -29,7 +30,14 @@ export interface AIUpdateContext extends CombatContext {
   playerUpgradesMinerSpeed: number;
   enemyUpgradesMinerSpeed: number;
   maxMinionsPerMagikill: Record<Team, number>;
+  humanControlledUnitId: number | null;
   onGoldMined: (team: Team, amount: number) => void;
+  startSpearThrow: (unit: BattleUnit, tx: number, ty: number) => void;
+  startSummonRitual: (unit: BattleUnit) => void;
+  getMagikillMeleeCd: (unitId: number) => number;
+  setMagikillMeleeCd: (unitId: number, cd: number) => void;
+  tryActivateMericBarrier: (unit: BattleUnit) => boolean;
+  onRiserEmergenceHit?: (riser: BattleUnit) => void;
 }
 
 export const FORMATION_LANES = [0.16, 0.39, 0.62, 0.85] as const;
@@ -41,9 +49,16 @@ function getFormationTier(type: UnitType): number {
   return 1;
 }
 
+/** Deterministic per-unit organic hash (0..1) so armies stagger naturally instead of rigid vertical ladders. */
+function unitHash(id: number, salt = 0): number {
+  const h = (((id + salt * 31) * 2654435761) >>> 0) % 1000;
+  return h / 1000;
+}
+
 /**
  * Authentic Stick War: Legacy formation:
- * Strictly 4 units per vertical column (豎4個為一排), expanding horizontally infinitely (橫無限地站).
+ * 4 depth rows with natural organic horizontal stagger (±22..45px jitter by unit ID & row)
+ * so armies look alive rather than stacked on identical vertical X lines!
  */
 export function computeFormationSlot(
   ctx: AIUpdateContext,
@@ -67,10 +82,16 @@ export function computeFormationSlot(
   const row = idx % 4;
   const col = colOffset + Math.floor(idx / 4);
   const frontLineX = ownStatue.x + forwardDir * 480;
-  const colSpacing = 46;
+  const colSpacing = 54;
   const rawX = frontLineX - forwardDir * col * colSpacing;
-  const x = Math.max(70, Math.min(ctx.worldWidth - 70, rawX));
-  const y = FORMATION_LANES[row];
+
+  // Organic horizontal stagger (±22..45px across unit ID & row echelon) + subtle depth offset
+  const rowSkew = (row - 1.5) * 14 * forwardDir;
+  const idJitter = (unitHash(unit.id, 1) - 0.5) * 56;
+  const staggerX = rowSkew + idJitter;
+  const x = Math.max(85, Math.min(ctx.worldWidth - 85, rawX + staggerX));
+  const yJitter = (unitHash(unit.id, 7) - 0.5) * 0.06;
+  const y = Math.max(0.12, Math.min(0.88, FORMATION_LANES[row] + yJitter));
   return { x, y, row, col };
 }
 
@@ -94,6 +115,43 @@ export function findNearestEnemy(
     }
   }
   return best;
+}
+
+/** Deadkai Reaper target priority: Archidons -> Miners -> frontline enemies. */
+export function findDeadkaiReaperTarget(
+  ctx: AIUpdateContext,
+  unit: BattleUnit,
+  maxDist: number
+): BattleUnit | null {
+  let bestArchidon: BattleUnit | null = null;
+  let bestArchD = maxDist;
+  let bestMiner: BattleUnit | null = null;
+  let bestMinerD = maxDist;
+  let bestAny: BattleUnit | null = null;
+  let bestAnyD = maxDist;
+
+  for (const other of ctx.units) {
+    if (other.team === unit.team || other.state === 'dead' || other.state === 'garrisoned' || other.state === 'rising') {
+      continue;
+    }
+    const d = Math.abs(other.x - unit.x);
+    if (d > maxDist) continue;
+    if (
+      (other.type === 'archidon' || other.type === 'golden_archidon' || other.type === 'elite_archidon') &&
+      d < bestArchD
+    ) {
+      bestArchD = d;
+      bestArchidon = other;
+    } else if (other.type === 'miner' && d < bestMinerD) {
+      bestMinerD = d;
+      bestMiner = other;
+    }
+    if (d < bestAnyD) {
+      bestAnyD = d;
+      bestAny = other;
+    }
+  }
+  return bestArchidon || bestMiner || bestAny;
 }
 
 export function findNearestEnemyBarricade(
@@ -152,6 +210,73 @@ export function assignMineToMiner(ctx: AIUpdateContext, miner: BattleUnit): Gold
   return null;
 }
 
+/**
+ * Shared Swordwrath Leap Slam impact handler used identically by BOTH AI Leap AND User-Controlled Leap!
+ * Calibrated to authentic ~2.2x total damage including UC (NOT 2.5 x 2.0 = 5.0x!).
+ */
+export function executeSwordwrathLeapSlam(
+  ctx: AIUpdateContext,
+  u: BattleUnit,
+  enemyStatue: StatueEntity,
+  enemyBarricade: BarricadeEntity | null
+): void {
+  const rageMult = u.rageTimer > 0 ? 1.2 : 1.0;
+  // UC units get 2.0x in applyDamageToUnit, so pass 1.1x pre-UC -> 2.2x total! AI passes 2.2x directly!
+  const unitHitDmg = u.isUserControlled ? u.damage * 1.1 * rageMult : u.damage * 2.2 * rageMult;
+  const structHitDmg = u.damage * 2.2 * rageMult;
+  const maxTargets = unitHasSkin(u, 'vamp') ? 3 : 2;
+  let hits = 0;
+
+  const candidates = ctx.units
+    .filter((e) => {
+      if (e.team === u.team || e.state === 'dead' || e.state === 'garrisoned' || e.state === 'rising') return false;
+      const relX = (e.x - u.x) * u.facing;
+      return relX >= -36 && relX <= 96;
+    })
+    .sort((a, b) => Math.abs(a.x - u.x) - Math.abs(b.x - u.x));
+
+  for (const t of candidates) {
+    if (hits >= maxTargets) break;
+    applyDamageToUnit(ctx, u, t, unitHitDmg, {
+      knockback: 135,
+      stunDuration: 0.45,
+      deathCause: 'melee',
+    });
+    hits++;
+  }
+
+  if (hits === 0) {
+    if (enemyBarricade && Math.abs(enemyBarricade.x - u.x) <= 105) {
+      enemyBarricade.hp = Math.max(0, enemyBarricade.hp - Math.round(structHitDmg));
+    } else if (enemyStatue.hp > 0 && Math.abs(enemyStatue.x - u.x) <= 125) {
+      applyDamageToStatue(ctx, enemyStatue, structHitDmg, false);
+    }
+  }
+
+  soundEngine.playSwordSlash();
+  const slamX = u.x + u.facing * 26;
+  ctx.particles.push({
+    x: slamX,
+    y: u.y,
+    z: 6,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    size: 62,
+    color: '#ffe548',
+    alpha: 0.9,
+    life: 0.28,
+    maxLife: 0.28,
+    gravity: 0,
+    kind: 'ring',
+  });
+  spawnParticles(ctx, slamX, u.y, 16, 10, 'spark', '#ffe252', 145, 4, 0.36);
+  if (u.id === ctx.humanControlledUnitId) {
+    ctx.shakeCamera(4.8);
+    if (hits > 0) ctx.onHitStop?.(0.032);
+  }
+}
+
 export function fireProjectileFromUnit(
   ctx: AIUpdateContext,
   shooter: BattleUnit,
@@ -180,16 +305,20 @@ export function fireProjectileFromUnit(
     vz = 0.5 * gravity * flightTime + (Math.random() - 0.5) * 18;
   }
 
-  let dmg = shooter.damage;
-  if (kind === 'spear') {
-    // Official SW:L: Spearton Spear Throw deals massive 400 flat damage (200 pre-UC -> 400 under UC, or 400 flat for AI Madness)!
-    dmg = shooter.isUserControlled ? 200 : 400;
-    if (shooter.type === 'golden_spearton') dmg *= 1.5;
-    if (shooter.madnessTimer > 0) dmg *= 2;
-  } else if (kind === 'fire_arrow') {
-    dmg *= 1.15;
+  // Store real launch angle on BOTH AI and UC Archidons + trigger quiver-reach nock anim!
+  if (kind === 'arrow' || kind === 'fire_arrow') {
+    shooter.aimAngle = Math.max(-0.22, Math.min(1.18, Math.atan2(vz, Math.max(1, Math.abs(vx)))));
+    shooter.nockAnimTimer = 0.28;
   }
 
+  let dmg = shooter.damage;
+  if (kind === 'spear') {
+    // Official SW:L: Spearton Spear Throw deals 400 flat damage (200 pre-UC -> 400 UC, 400 flat AI — NEVER double-multiplied by Madness!)
+    dmg = shooter.isUserControlled ? 200 : 400;
+    if (shooter.type === 'golden_spearton') dmg *= 1.5;
+  }
+
+  const scale = shooter.sizeScale * (shooter.unitScaleOverride ?? 1);
   ctx.projectiles.push({
     id: ctx.nextProjectileId(),
     team: shooter.team,
@@ -199,7 +328,7 @@ export function fireProjectileFromUnit(
     kind,
     x: shooter.x + shooter.facing * 15,
     y: shooter.y,
-    z: 36 * shooter.sizeScale,
+    z: 36 * scale,
     vx,
     vy: (targetY - shooter.y) * 0.4,
     vz,
@@ -213,44 +342,58 @@ export function fireProjectileFromUnit(
   else soundEngine.playBowShoot();
 }
 
-export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, target: BattleUnit | null, enemyStatue: StatueEntity, enemyBarricade: BarricadeEntity | null): void {
+export function executeUnitAttackHit(
+  ctx: AIUpdateContext,
+  unit: BattleUnit,
+  target: BattleUnit | null,
+  enemyStatue: StatueEntity,
+  enemyBarricade: BarricadeEntity | null
+): void {
   const stats = UNIT_STATS[unit.type];
   const dmgMult =
     (unit.rageTimer > 0 ? 1.2 : 1) *
-    (unit.madnessTimer > 0 ? 2.0 : 1) *
-    (unit.state === 'leap' ? 2.5 : 1);
+    (unit.madnessTimer > 0 ? 2.0 : 1);
   const dmg = unit.damage * dmgMult;
 
-  // Healer (Meric) — Official SW:L doubles healing when User Controlled!
+  // Healer (Meric) — Official SW:L flat 30 HP (45 UC) & cures Poison (NOT Burn)!
   if (unit.type === 'meric') {
     let bestAlly: BattleUnit | null = null;
-    let lowestRatio = 0.99;
+    let bestScore = Infinity;
     for (const a of ctx.units) {
       if (a.team === unit.team && a.state !== 'dead' && a.state !== 'garrisoned' && a.id !== unit.id) {
         if (Math.abs(a.x - unit.x) <= unit.attackRange) {
-          const r = a.hp / a.maxHp;
-          if (r < lowestRatio) {
-            lowestRatio = r;
-            bestAlly = a;
+          const hpRatio = a.hp / a.maxHp;
+          const poisoned = a.poisonTimer > 0;
+          if (hpRatio < 0.99 || poisoned) {
+            const score = hpRatio - (poisoned ? 0.25 : 0);
+            if (score < bestScore) {
+              bestScore = score;
+              bestAlly = a;
+            }
           }
         }
       }
     }
     if (bestAlly) {
-      const baseHeal = 35 + bestAlly.maxHp * 0.08;
-      const heal = Math.round(baseHeal * (unit.isUserControlled ? 2.0 : 1.0));
+      const heal = unit.isUserControlled ? 45 : 30;
+      const before = bestAlly.hp;
       bestAlly.hp = Math.min(bestAlly.maxHp, bestAlly.hp + heal);
-      bestAlly.poisonTimer = 0;
-      bestAlly.burnTimer = 0;
+      const curedPoison = bestAlly.poisonTimer > 0;
+      bestAlly.poisonTimer = 0; // Cures Poison ONLY, NOT Burn!
       soundEngine.playMericHeal();
-      spawnParticles(ctx, bestAlly.x, bestAlly.y, 26, 6, 'circle', '#72f0a8', 65, 4, 0.55);
-      addFloatingText(ctx, bestAlly.x, bestAlly.y, 48, `+${heal}`, '#66ff9e', 0.9, 0.7);
+      spawnParticles(ctx, bestAlly.x, bestAlly.y, 26, 6, 'circle', curedPoison ? '#ffe866' : '#72f0a8', 65, 4, 0.55);
+      const actualHeal = Math.round(bestAlly.hp - before);
+      if (actualHeal > 0) {
+        addFloatingText(ctx, bestAlly.x, bestAlly.y, 48, `+${actualHeal}`, '#66ff9e', 0.9, 0.7);
+      } else if (curedPoison) {
+        addFloatingText(ctx, bestAlly.x, bestAlly.y, 48, 'CURED!', '#ffe866', 0.85, 0.65);
+      }
     }
     return;
   }
 
-  // Ranged units
-  if (stats.isRanged) {
+  // Ranged units (crawling toxic_dead switches to melee without Poison!)
+  if (stats.isRanged && !unit.isCrawling) {
     const kind =
       unit.type === 'toxic_dead'
         ? 'toxic_glob'
@@ -267,11 +410,28 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
     return;
   }
 
-  // Magikill Blast! (Official SW:L: hits max 3 enemy units per blast, ignores shield guard!)
+  // Magikill: close-range 5 dmg melee attack when Blast is on cooldown (attackVariant === 2) vs Explosive Blast!
   if (unit.type === 'magikill') {
+    if (unit.attackVariant === 2) {
+      soundEngine.playSwordSlash();
+      if (target && Math.abs(target.x - unit.x) <= 72) {
+        applyDamageToUnit(ctx, unit, target, 5, { knockback: 28, deathCause: 'melee' });
+      }
+      return;
+    }
+
     const blastX = target ? target.x : unit.x + unit.facing * 160;
     soundEngine.playMagicBlast();
     ctx.shakeCamera(5);
+    ctx.addGroundDecal({
+      kind: 'scorch',
+      x: blastX,
+      y: unit.y,
+      angle: Math.random() * Math.PI * 2,
+      scale: 1.15,
+      life: 14,
+      maxLife: 14,
+    });
     ctx.particles.push({
       x: blastX,
       y: unit.y,
@@ -289,11 +449,26 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
     });
     spawnParticles(ctx, blastX, unit.y, 20, 14, 'spark', '#ffad33', 165, 4.5, 0.5);
     let hits = 0;
-    const stunDur = 1.0;
+    // Scale Blast stun duration with magikillStaff (1.0 + staffLv * 0.35s, including stunning Giants longer!)
+    const staffLv = Math.max(0, Math.min(3, unit.weaponTier || 0));
+    const stunDur = 1.0 + staffLv * 0.35;
     for (const u of ctx.units) {
       if (u.team !== unit.team && u.state !== 'dead' && u.state !== 'garrisoned') {
         if (Math.abs(u.x - blastX) <= 115 && hits < 3) {
-          applyDamageToUnit(ctx, unit, u, dmg, { isMagic: true, knockback: 185, stunDuration: stunDur });
+          // Launch blasted enemies radially BOTH horizontally AND vertically!
+          const radialDir = u.x === blastX ? unit.facing : Math.sign(u.x - blastX);
+          if ((UNIT_STATS[u.type].knockbackResist ?? 0) < 1) {
+            u.jumpVz = Math.max(u.jumpVz, 230 + Math.random() * 90);
+            u.jumpZ = Math.max(u.jumpZ, 4);
+          }
+          applyDamageToUnit(ctx, unit, u, dmg, {
+            isMagic: true,
+            knockback: 215,
+            knockbackDir: radialDir,
+            stunDuration: stunDur,
+            canStunGiants: true,
+            deathCause: 'magic_blast',
+          });
           hits++;
         }
       }
@@ -307,28 +482,96 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
     return;
   }
 
-  // Deadkai dark orb / Reaper burst
+  // Deadkai Reaper: 0 damage! Prioritizes Archidons -> Miners -> frontline and pulls them forward!
   if (unit.type === 'deadkai') {
-    if (target) {
-      soundEngine.playMagicBlast();
-      spawnParticles(ctx, target.x, target.y, 28, 10, 'smoke', '#6d30a6', 110, 5, 0.5);
-      applyDamageToUnit(ctx, unit, target, dmg, { isMagic: true, knockback: -130, stunDuration: 0.7 });
+    const reaperTarget = findDeadkaiReaperTarget(ctx, unit, unit.attackRange + 80) || target;
+    if (reaperTarget) {
+      soundEngine.playDeadkaiReaper();
+      spawnParticles(ctx, reaperTarget.x, reaperTarget.y, 28, 10, 'smoke', '#6d30a6', 110, 5, 0.55);
+      const pullDir = Math.sign(unit.x - reaperTarget.x) || -unit.facing;
+      applyDamageToUnit(ctx, unit, reaperTarget, 0, {
+        isMagic: true,
+        knockback: 245,
+        knockbackDir: pullDir,
+        stunDuration: 0.7,
+      });
+      addFloatingText(ctx, reaperTarget.x, reaperTarget.y, 54, 'REAPED!', '#b066ff', 0.9, 0.65);
     }
     return;
   }
 
-  // Giants / Boss / Griffon / Kai Rider AoE smash!
-  if (stats.isSplash) {
+  // Stone Giant Shield Push (80 dmg + Savage-piercing stun on alternating attackVariant === 1!)
+  if (unit.type === 'stone_giant' && unit.attackVariant === 1) {
+    soundEngine.playShieldBlock();
     soundEngine.playGiantSmash();
-    ctx.shakeCamera(unit.type === 'final_boss' || unit.type === 'griffon' ? 11 : 6);
+    ctx.shakeCamera(8);
+    const pushX = unit.x + unit.facing * (unit.attackRange * 0.8);
+    const pushDmg = unit.isUserControlled ? 40 : 80; // 80 total dmg!
+    spawnParticles(ctx, pushX, unit.y, 28, 12, 'spark', '#c8d6e5', 150, 4.5, 0.45);
+    let count = 0;
+    for (const u of ctx.units) {
+      if (u.team !== unit.team && u.state !== 'dead' && u.state !== 'garrisoned') {
+        if (Math.abs(u.x - pushX) <= 105 && count < 4) {
+          if ((UNIT_STATS[u.type].knockbackResist ?? 0) < 1) {
+            u.jumpVz = Math.max(u.jumpVz, 170);
+          }
+          applyDamageToUnit(ctx, unit, u, pushDmg, {
+            knockback: 270,
+            knockbackDir: unit.facing,
+            stunDuration: 1.6,
+            pierceSavageStun: true,
+            deathCause: 'giant_smash',
+          });
+          count++;
+        }
+      }
+    }
+    if (count > 0) {
+      addFloatingText(ctx, pushX, unit.y, 68, 'SHIELD PUSH!', '#d5e2f0', 1.05, 0.75);
+    }
+    if (enemyBarricade && Math.abs(enemyBarricade.x - pushX) <= 105) {
+      enemyBarricade.hp = Math.max(0, enemyBarricade.hp - Math.round(pushDmg * 1.5));
+    }
+    if (enemyStatue.hp > 0 && Math.abs(enemyStatue.x - pushX) <= 125) {
+      applyDamageToStatue(ctx, enemyStatue, pushDmg * 1.5, false);
+    }
+    return;
+  }
+
+  // Giants / Boss / Griffon / Kai Rider smash!
+  if (stats.isSplash || unit.type === 'kai_rider') {
+    if (unit.type === 'kai_rider') {
+      soundEngine.playKaiAttack();
+    } else {
+      soundEngine.playGiantAttack();
+      soundEngine.playGiantSmash();
+    }
+    ctx.shakeCamera(unit.type === 'final_boss' || unit.type === 'griffon' ? 11 : 6.5);
     const smashX = unit.x + unit.facing * (unit.attackRange * 0.75);
     spawnParticles(ctx, smashX, unit.y, 8, 12, 'smoke', '#9c8671', 125, 6, 0.5);
+    ctx.addGroundDecal({
+      kind: 'crater',
+      x: smashX,
+      y: unit.y,
+      angle: 0,
+      scale: unit.type === 'final_boss' || unit.type === 'griffon' ? 1.45 : 1.15,
+      life: 14,
+      maxLife: 14,
+    });
     let count = 0;
-    const maxT = stats.maxSplashTargets || 3;
+    const maxT = stats.maxSplashTargets || (unit.type === 'kai_rider' ? 1 : 3);
     for (const u of ctx.units) {
       if (u.team !== unit.team && u.state !== 'dead' && u.state !== 'garrisoned') {
         if (Math.abs(u.x - smashX) <= 95 && count < maxT) {
-          applyDamageToUnit(ctx, unit, u, dmg, { knockback: 210, stunDuration: 1.05 });
+          if ((UNIT_STATS[u.type].knockbackResist ?? 0) < 1) {
+            u.jumpVz = Math.max(u.jumpVz, 180 + Math.random() * 70);
+            u.jumpZ = Math.max(u.jumpZ, 3);
+          }
+          applyDamageToUnit(ctx, unit, u, dmg, {
+            knockback: 210,
+            stunDuration: 1.05,
+            deathCause: 'giant_smash',
+          });
           count++;
         }
       }
@@ -343,30 +586,33 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
     return;
   }
 
-  // Standard Melee (Swordwrath, Spearton, Clubman, Dead, Pouncer, Minion, Miner)
+  // Standard Melee (Swordwrath, Spearton, Clubman, Dead, Crawling Dead, Pouncer, Minion, Miner)
   soundEngine.playSwordSlash();
-  const isVampCleave = unit.skin === 'vamp' && unit.isUserControlled;
+  const isVampCleave = unitHasSkin(unit, 'vamp') && unit.isUserControlled;
   const maxMeleeHits = isVampCleave ? 3 : 1;
   let meleeHits = 0;
 
   if (target && Math.abs(target.x - unit.x) <= unit.attackRange + 26) {
     applyDamageToUnit(ctx, unit, target, dmg, {
-      knockback: unit.state === 'leap' ? 110 : 35,
+      knockback: 35,
       stunDuration: unit.type === 'pouncer_dead' ? 0.5 : 0,
+      deathCause: 'melee',
     });
-    if (unit.type === 'pouncer_dead' && target.skin !== 'vamp') {
+    // Pouncer Dead inflicts Poison (NOT crawling toxic_dead!); Vamp skin is immune!
+    if (unit.type === 'pouncer_dead' && !unitHasSkin(target, 'vamp')) {
       target.poisonTimer = Math.max(target.poisonTimer, 4.0);
     }
     meleeHits++;
   }
 
   // Official SW:L Vamp UC: single-target melee gains 20% splash damage to nearby enemies!
+  // Pass fromSkinProc: true so splash NEVER lifesteals, NEVER double-multiplies by 2x UC, and NEVER triggers Lava reflect!
   if (isVampCleave) {
     for (const u of ctx.units) {
       if (meleeHits >= maxMeleeHits) break;
       if (u.team !== unit.team && u !== target && u.state !== 'dead' && u.state !== 'garrisoned') {
         if (Math.abs(u.x - unit.x) <= unit.attackRange + 32) {
-          applyDamageToUnit(ctx, unit, u, dmg * 0.2, { knockback: 25 });
+          applyDamageToUnit(ctx, unit, u, dmg * 0.2, { knockback: 25, fromSkinProc: true, deathCause: 'melee' });
           meleeHits++;
         }
       }
@@ -384,15 +630,30 @@ export function executeUnitAttackHit(ctx: AIUpdateContext, unit: BattleUnit, tar
 }
 
 export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number): void {
-  if (unit.state === 'dead' || unit.isUserControlled) return;
+  if (unit.state === 'dead' || unit.id === ctx.humanControlledUnitId) return;
 
-  // Riser Dead rising out of earth
+  // Riser Dead / Summoned Minion rising out of earth or arcane portal
   if (unit.state === 'rising') {
+    const prevP = unit.riseProgress;
     unit.riseProgress += dt * 1.1;
+    if (unit.type === 'riser_dead' && prevP < 0.55 && unit.riseProgress >= 0.55) {
+      ctx.onRiserEmergenceHit?.(unit);
+    }
     if (unit.riseProgress >= 1) {
       unit.riseProgress = 1;
-      unit.state = 'idle';
+      unit.state = unit.isCrawling ? 'crawling' : 'idle';
     }
+    return;
+  }
+
+  // Pause normal AI movement/attack during active windup animations (Spear Throw, Summon Ritual, Headbutt, Stomp)
+  if (
+    (unit.spearThrowAnim && unit.spearThrowAnim > 0) ||
+    (unit.summonAnim && unit.summonAnim > 0) ||
+    (unit.headbuttAnimTimer && unit.headbuttAnimTimer > 0) ||
+    (unit.earthquakeAnimTimer && unit.earthquakeAnimTimer > 0)
+  ) {
+    unit.isBlocking = false;
     return;
   }
 
@@ -407,15 +668,24 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   const enemyStatue = unit.team === 'player' ? ctx.enemyStatue : ctx.playerStatue;
   const command = unit.team === 'player' ? ctx.playerCommand : ctx.enemyCommand;
   const forwardDir: 1 | -1 = unit.team === 'player' ? 1 : -1;
+  const isEnemyUc = unit.isUserControlled && unit.team === 'enemy';
+  const ucSpeedBoost = isEnemyUc
+    ? (unitHasSkin(unit, 'classic') && unit.type === 'swordwrath' ? 1.2 : 1.0) *
+      (unitHasSkin(unit, 'leaf') && unit.type !== 'giant' ? 1.2 : 1.0) *
+      (unitHasSkin(unit, 'savage') ? 1.25 : 1.0)
+    : 1.0;
+
   const speedMult =
     (unit.slowTimer > 0 ? 0.55 : 1.0) *
-    (unit.rageTimer > 0 ? 1.55 : 1.0) *
-    (unit.type === 'miner' && ctx.minerHustleTimer[unit.team] > 0 ? 1.5 : 1.0);
+    (unit.rageTimer > 0 ? 1.18 : 1.0) *
+    (unit.isCrawling ? 0.42 : 1.0) *
+    (unit.type === 'miner' && ctx.minerHustleTimer[unit.team] > 0 ? 1.5 : 1.0) *
+    ucSpeedBoost;
   const effectiveSpeed = unit.moveSpeed * speedMult;
 
-  // Summoned Undead-skin deads always march forward!
+  // Summoned Undead-skin deads (BOTH player AND enemy!) always march forward!
   const effectiveCommand: ArmyCommand =
-    stats.isDead && unit.team === 'player' && unit.isSummonedSpell && unit.type !== 'kai_rider' && unit.type !== 'stone_giant'
+    (stats.isDead && unit.isSummonedSpell && unit.type !== 'kai_rider' && unit.type !== 'stone_giant') || unit.isCrawling
       ? 'attack'
       : command;
 
@@ -440,7 +710,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     unit.x = unit.team === 'player' ? ownStatue.x + 30 : ownStatue.x - 30;
   }
 
-  // MINER ECONOMY AI (with authentic danger fleeing when enemies get close!)
+  // MINER ECONOMY AI (with danger fleeing, Ice slow on mining, and gold deposit animation + sparkle!)
   if (unit.type === 'miner') {
     const closeThreat = findNearestEnemy(ctx, unit, 115);
     if (closeThreat && Math.abs(unit.x - ownStatue.x) > 85) {
@@ -452,9 +722,11 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     }
 
     const cap = unit.goldCapacity * (ctx.minerHustleTimer[unit.team] > 0 ? 2 : 1);
+    const iceSlowMult = unit.slowTimer > 0 ? 0.55 : 1.0;
     const mineSpeed =
       (unit.team === 'player' ? ctx.playerUpgradesMinerSpeed : ctx.enemyUpgradesMinerSpeed) *
-      (ctx.minerHustleTimer[unit.team] > 0 ? 2 : 1);
+      (ctx.minerHustleTimer[unit.team] > 0 ? 2 : 1) *
+      iceSlowMult;
 
     if (unit.goldCarried >= cap) {
       unit.state = 'return_gold';
@@ -469,6 +741,8 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
         const deposited = Math.round(unit.goldCarried * bonusMult);
         ctx.addGold(unit.team, deposited);
         ctx.onGoldMined(unit.team, deposited);
+        unit.depositAnimTimer = 0.35;
+        spawnParticles(ctx, ownStatue.x + forwardDir * 18, unit.y, 34, 9, 'gold', '#ffe14d', 105, 3.8, 0.5);
         if (unit.team === 'player') {
           soundEngine.playGoldClink();
           addFloatingText(ctx, ownStatue.x, 0.5, 90, `+${deposited}g`, '#ffd84d', 1.05, 1.0);
@@ -509,8 +783,8 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       unit.state = 'mine';
       unit.facing = mine.x >= unit.x ? 1 : -1;
       unit.mineProgress += dt * mineSpeed;
-      // Official SW:L: Miner yields 15 gold per pickaxe cycle (~2.0s base, faster with Pickaxe Lv1-3 +20%/lv!)
-      if (unit.mineProgress >= 2.0) {
+      // Official SW:L: Miner yields 15 gold per pickaxe cycle (~1.6s base, faster with Pickaxe Lv1-3 +20%/lv & Hustle!)
+      if (unit.mineProgress >= 1.6) {
         unit.mineProgress = 0;
         const chunk = Math.min(15, cap - unit.goldCarried, mine.infinite ? 15 : mine.gold);
         if (chunk > 0) {
@@ -527,7 +801,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
-  // MAGIKILL / DEADKAI / KAI RIDER SUMMONING
+  // MAGIKILL / DEADKAI / KAI RIDER SUMMON RITUALS (0.75s summonAnim + rising emergence!)
   if (unit.type === 'magikill' && unit.summonCooldown <= 0 && unit.state !== 'attack') {
     const activeMinions = ctx.units.filter(
       (u) => u.team === unit.team && u.type === 'minion' && u.summonerId === unit.id && u.state !== 'dead'
@@ -535,48 +809,50 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     const cap = ctx.maxMinionsPerMagikill[unit.team];
     if (activeMinions < cap) {
       unit.summonCooldown = 6.5;
-      // Official Tournament Magikill Avatar: summons 2 Minions at once!
-      const summonCount = unit.team === 'player' && ctx.tournamentAvatar === 'magikill' ? Math.min(2, cap - activeMinions) : 1;
-      for (let s = 0; s < summonCount; s++) {
-        ctx.spawnUnit(
-          'minion',
-          unit.team,
-          unit.x + unit.facing * (24 + s * 14),
-          Math.max(0.15, Math.min(0.85, unit.y + (Math.random() - 0.5) * 0.22)),
-          {
-            skin: unit.skin,
-            summonerId: unit.id,
-          }
-        );
-      }
-      spawnParticles(ctx, unit.x + unit.facing * 26, unit.y, 16, 10, 'smoke', '#9d6bff', 80, 5, 0.5);
+      ctx.startSummonRitual(unit);
+      return;
     }
   }
-  if ((unit.type === 'deadkai' || unit.type === 'kai_rider') && unit.summonCooldown <= 0) {
+  if (unit.type === 'deadkai' && unit.summonCooldown <= 0 && unit.state !== 'attack') {
     const ownRisers = ctx.units.filter((u) => u.team === unit.team && u.type === 'riser_dead' && u.state !== 'dead').length;
     if (ownRisers < 6) {
-      unit.summonCooldown = unit.type === 'kai_rider' ? 7.0 : 9.0;
-      const targetEnemy = findNearestEnemy(ctx, unit, 900);
-      const spawnX = targetEnemy
-        ? Math.max(260, Math.min(ctx.worldWidth - 260, targetEnemy.x - forwardDir * 110))
-        : unit.x + forwardDir * 120;
-      const riser = ctx.spawnUnit('riser_dead', unit.team, spawnX, 0.25 + Math.random() * 0.5, { isSummonedSpell: true });
-      riser.state = 'rising';
-      riser.riseProgress = 0;
-      spawnParticles(ctx, spawnX, riser.y, 6, 10, 'smoke', '#4b3b2f', 90, 5, 0.55);
+      unit.summonCooldown = 9.0;
+      ctx.startSummonRitual(unit);
+      return;
+    }
+  }
+  if (unit.type === 'kai_rider' && unit.summonCooldown <= 0 && unit.state !== 'attack') {
+    // Kai Rider stops mid-field (or near combat) and kneels to summon 4-6 Riser Deads directly beneath itself ignoring pop cap!
+    const nearMidOrEnemy =
+      Math.abs(unit.x - ctx.worldWidth * 0.5) <= 460 || Boolean(findNearestEnemy(ctx, unit, 540));
+    if (nearMidOrEnemy) {
+      unit.summonCooldown = 11.5;
+      ctx.startSummonRitual(unit);
+      return;
     }
   }
 
-  // MERIC HEALER AI
+  // MERIC HEALER AI (with Projectile Barrier activation & Poison-cure targeting!)
   if (unit.type === 'meric') {
+    const incomingProj = ctx.projectiles.some(
+      (p) => p.active && p.team !== unit.team && p.kind !== 'turret_laser' && Math.abs(p.x - unit.x) < 220 && p.z < 120
+    );
+    if (incomingProj) {
+      ctx.tryActivateMericBarrier(unit);
+    }
+
     let wounded: BattleUnit | null = null;
-    let lowestRatio = 0.96;
+    let bestScore = Infinity;
     for (const a of ctx.units) {
       if (a.team === unit.team && a.id !== unit.id && a.state !== 'dead' && a.state !== 'garrisoned' && a.type !== 'miner') {
         const r = a.hp / a.maxHp;
-        if (r < lowestRatio) {
-          lowestRatio = r;
-          wounded = a;
+        const poisoned = a.poisonTimer > 0;
+        if (r < 0.96 || poisoned) {
+          const score = r - (poisoned ? 0.25 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            wounded = a;
+          }
         }
       }
     }
@@ -603,15 +879,17 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   }
 
   // COMBAT AI (Defend vs Attack)
-
-  const searchRange = effectiveCommand === 'defend' ? (stats.isRanged ? 650 : 360) : 2600;
-  const enemy = findNearestEnemy(ctx, unit, searchRange);
+  const searchRange = effectiveCommand === 'defend' ? (stats.isRanged && !unit.isCrawling ? 650 : 360) : 2600;
+  const enemy =
+    unit.type === 'deadkai'
+      ? findDeadkaiReaperTarget(ctx, unit, searchRange)
+      : findNearestEnemy(ctx, unit, searchRange);
   const enemyBarricade = findNearestEnemyBarricade(ctx, unit);
 
-  // Authentic Swordwrath AI Leap Attack when closing into melee (target-calibrated landing!)
+  // Authentic Swordwrath AI Leap Attack when closing into melee (with takeoff dust & unified slam!)
   if (
     (unit.type === 'swordwrath' || unit.type === 'elite_swordwrath') &&
-    effectiveCommand === 'attack' &&
+    (effectiveCommand === 'attack' || isEnemyUc) &&
     unit.leapCooldown <= 0 &&
     unit.state !== 'attack' &&
     unit.state !== 'leap' &&
@@ -622,7 +900,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     const airTime = (2 * 350) / 1240;
     const dist = Math.abs(enemy.x - unit.x);
     const travel = Math.max(18, Math.min(175, dist - 26));
-    unit.leapCooldown = 5.5;
+    unit.leapCooldown = isEnemyUc ? 4.8 : 5.5;
     unit.state = 'leap';
     unit.isBlocking = false;
     unit.attackAnimProgress = 0;
@@ -633,29 +911,38 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     unit.vx = unit.facing * (travel / airTime) * 1.05;
     unit.jumpVz = 350;
     unit.jumpZ = 2;
+    spawnParticles(ctx, unit.x - unit.facing * 10, unit.y, 2, 6, 'smoke', '#b8a890', 85, 4, 0.35);
     soundEngine.playSwordSlash();
     return;
   }
 
-  // Spearton Madness auto Spear Throw!
+  // Spearton Madness (or Enemy UC Spearton micro) Spear Throw with 0.42s windup!
   if (
-    unit.madnessTimer > 0 &&
+    (unit.madnessTimer > 0 || isEnemyUc) &&
     unit.hasSpear &&
     (unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton') &&
     enemy &&
     Math.abs(enemy.x - unit.x) <= 460 &&
-    Math.abs(enemy.x - unit.x) >= 90
+    Math.abs(enemy.x - unit.x) >= 110
   ) {
-    unit.hasSpear = false;
-    fireProjectileFromUnit(ctx, unit, enemy.x, enemy.y, 'spear');
+    unit.facing = enemy.x >= unit.x ? 1 : -1;
+    ctx.startSpearThrow(unit, enemy.x, enemy.y);
+    return;
   }
 
-  // Official SW:L: Griffon, Final Boss, and Skinned Giants perform Earthquake Stomp!
+  // Official SW:L Earthquake Stomp AI:
+  // ONLY Griffon, Stone Giant, and Final Boss cast AI Earthquake (plus Enemy UC skinned Giant)!
+  // Normal AI-controlled skinned Giants NEVER cast Earthquake!
+  const canAiEarthquake =
+    unit.type === 'griffon' ||
+    unit.type === 'stone_giant' ||
+    unit.type === 'final_boss' ||
+    (isEnemyUc && unit.type === 'giant' && unit.skin !== 'classic');
   if (
-    (unit.type === 'griffon' || unit.type === 'final_boss' || (unit.type === 'giant' && unit.skin !== 'classic')) &&
+    canAiEarthquake &&
     unit.earthquakeCooldown <= 0 &&
     enemy &&
-    Math.abs(enemy.x - unit.x) <= 360 &&
+    Math.abs(enemy.x - unit.x) <= (unit.type === 'final_boss' ? 620 : 420) &&
     Math.abs(enemy.x - unit.x) >= 75
   ) {
     unit.facing = enemy.x >= unit.x ? 1 : -1;
@@ -665,30 +952,51 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
-  // Pouncer Dead leap onto backline!
+  // Pouncer Dead calibrated parabolic leap onto target (preferring backline within 80..280px!)
   if (
     unit.type === 'pouncer_dead' &&
     unit.pounceCooldown <= 0 &&
-    enemy &&
-    Math.abs(enemy.x - unit.x) > 80 &&
-    Math.abs(enemy.x - unit.x) < 280
+    unit.state !== 'pouncing' &&
+    enemy
   ) {
-    unit.pounceCooldown = 5.0;
-    unit.state = 'pouncing';
-    unit.facing = enemy.x >= unit.x ? 1 : -1;
-    unit.vx = unit.facing * 420;
-    unit.jumpVz = 280;
-    return;
+    let leapTarget: BattleUnit | null = null;
+    for (const other of ctx.units) {
+      if (other.team === unit.team || other.state === 'dead' || other.state === 'garrisoned' || other.state === 'rising') {
+        continue;
+      }
+      const d = Math.abs(other.x - unit.x);
+      if (d > 80 && d < 280) {
+        const ost = UNIT_STATS[other.type];
+        if (ost.isRanged || ost.role === 'mage' || ost.role === 'healer') {
+          leapTarget = other;
+          break;
+        }
+        if (!leapTarget) leapTarget = other;
+      }
+    }
+    if (leapTarget) {
+      const airTime = (2 * 280) / 980; // exact parabolic hang time (~0.571s)
+      const rawVx = (leapTarget.x - unit.x) / airTime;
+      const clampedVx = Math.max(-460, Math.min(460, rawVx));
+      unit.pounceCooldown = 5.0;
+      unit.state = 'pouncing';
+      unit.facing = leapTarget.x >= unit.x ? 1 : -1;
+      unit.vx = Math.abs(clampedVx) < 110 ? unit.facing * 110 : clampedVx;
+      unit.jumpVz = 280;
+      unit.jumpZ = 2;
+      spawnParticles(ctx, unit.x, unit.y, 2, 5, 'smoke', '#5a6e4c', 70, 3.5, 0.35);
+      return;
+    }
   }
 
-  // Synced AI Swordwrath Leap state (lands cleanly before finishing!)
+  // Synced AI Swordwrath Leap state (uses unified executeSwordwrathLeapSlam!)
   if (unit.state === 'leap') {
     unit.leapElapsed = (unit.leapElapsed || 0) + dt;
     const total = unit.leapTotalTime || 0.64;
     unit.attackAnimProgress = Math.min(1, unit.leapElapsed / total);
     if (!unit.attackDealtHit && ((unit.jumpVz < 0 && unit.jumpZ <= 18) || unit.attackAnimProgress >= 0.78)) {
       unit.attackDealtHit = true;
-      executeUnitAttackHit(ctx, unit, enemy, enemyStatue, enemyBarricade);
+      executeSwordwrathLeapSlam(ctx, unit, enemyStatue, enemyBarricade);
     }
     if (unit.attackAnimProgress >= 1 && unit.jumpZ <= 0) {
       unit.state = 'idle';
@@ -699,35 +1007,53 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
 
   // Currently playing standard attack animation?
   if (unit.state === 'attack') {
-    const asMult = (unit.rageTimer > 0 ? 1.85 : 1.0) * (unit.slowTimer > 0 ? 0.65 : 1.0);
-    const animSpeed =
-      stats.role === 'giant' || stats.role === 'boss'
-        ? 1.1
-        : stats.isRanged
-        ? 1.45
-        : 2.55;
+    const asMult = (unit.rageTimer > 0 ? 2.0 : 1.0) * (unit.slowTimer > 0 ? 0.65 : 1.0);
+    const isGiantOrBoss = stats.role === 'giant' || stats.role === 'boss';
+    const isEffectiveRanged = Boolean(stats.isRanged && !unit.isCrawling);
+    const animSpeed = isGiantOrBoss ? 1.1 : isEffectiveRanged ? 1.45 : 2.55;
     unit.attackAnimProgress += dt * animSpeed * asMult;
-    if (!unit.attackDealtHit && unit.attackAnimProgress >= 0.48) {
+
+    // Smooth AI Archidon bow draw & aim angle preview during windup!
+    if (isEffectiveRanged && unit.type !== 'toxic_dead') {
+      unit.bowDraw =
+        unit.attackAnimProgress < 0.44
+          ? Math.min(1, unit.attackAnimProgress / 0.44)
+          : Math.max(0, 1 - (unit.attackAnimProgress - 0.44) * 3.5);
+      if (enemy) {
+        const dist = Math.max(40, Math.abs(enemy.x - unit.x));
+        const flightTime = Math.max(0.18, Math.min(1.15, dist / 760));
+        const vzEst = 0.5 * 480 * flightTime;
+        const targetAngle = Math.max(-0.22, Math.min(1.18, Math.atan2(vzEst, dist / flightTime)));
+        unit.aimAngle = (unit.aimAngle ?? targetAngle) + (targetAngle - (unit.aimAngle ?? targetAngle)) * Math.min(1, dt * 12);
+      }
+    }
+
+    // Exact visual-hit timing sync: Giants/Bosses 0.62, Ranged 0.44, Standard Melee 0.48!
+    const hitFrame = isGiantOrBoss ? 0.62 : isEffectiveRanged ? 0.44 : 0.48;
+    if (!unit.attackDealtHit && unit.attackAnimProgress >= hitFrame) {
       unit.attackDealtHit = true;
       executeUnitAttackHit(ctx, unit, enemy, enemyStatue, enemyBarricade);
     }
     if (unit.attackAnimProgress >= 1) {
-      unit.state = 'idle';
+      unit.state = unit.isCrawling ? 'crawling' : 'idle';
       unit.attackAnimProgress = 0;
+      unit.bowDraw = 0;
     }
     return;
   }
 
-  // Check if enemy/barricade/statue is in attack range
-  const enemyInRange = enemy && Math.abs(enemy.x - unit.x) <= unit.attackRange;
+  // Check if enemy/barricade/statue is in attack range (with subtle per-unit stagger so units don't halt on 1 line!)
+  const rangeJitter = (unitHash(unit.id, 3) - 0.5) * (stats.isRanged && !unit.isCrawling ? 56 : 16);
+  const effRange = Math.max(36, unit.attackRange + rangeJitter);
+  const enemyInRange = enemy && Math.abs(enemy.x - unit.x) <= effRange;
   const barricadeInRange =
     effectiveCommand === 'attack' &&
     enemyBarricade &&
-    Math.abs(enemyBarricade.x - unit.x) <= unit.attackRange + 26;
+    Math.abs(enemyBarricade.x - unit.x) <= effRange + 26;
   const statueInRange =
     effectiveCommand === 'attack' &&
     enemyStatue.hp > 0 &&
-    Math.abs(enemyStatue.x - unit.x) <= unit.attackRange + 55;
+    Math.abs(enemyStatue.x - unit.x) <= effRange + 55;
 
   if (enemyInRange || barricadeInRange || statueInRange) {
     const targetX = enemyInRange
@@ -740,14 +1066,32 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     // Archidon AI slight back-step kiting when melee enemies press close during reload!
     if (
       stats.isRanged &&
+      !unit.isCrawling &&
       enemy &&
       !UNIT_STATS[enemy.type].isRanged &&
-      Math.abs(enemy.x - unit.x) < 135 &&
+      Math.abs(enemy.x - unit.x) < (isEnemyUc ? 175 : 135) &&
       unit.attackTimer > 0.35 &&
       Math.abs(unit.x - ownStatue.x) > 95
     ) {
       unit.state = 'move';
-      unit.x -= forwardDir * effectiveSpeed * 0.72 * dt;
+      unit.x -= forwardDir * effectiveSpeed * (isEnemyUc ? 0.88 : 0.72) * dt;
+      return;
+    }
+
+    // Magikill close-range 5 dmg melee attack when enemy is right in front and Blast is on cooldown!
+    if (
+      unit.type === 'magikill' &&
+      enemy &&
+      Math.abs(enemy.x - unit.x) <= 64 &&
+      unit.attackTimer > 0.35 &&
+      ctx.getMagikillMeleeCd(unit.id) <= 0
+    ) {
+      unit.isBlocking = false;
+      unit.state = 'attack';
+      unit.attackAnimProgress = 0;
+      unit.attackDealtHit = false;
+      unit.attackVariant = 2; // Close-range 5 dmg staff whack!
+      ctx.setMagikillMeleeCd(unit.id, 1.15);
       return;
     }
 
@@ -757,17 +1101,24 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
         unit.attackTimer > 0.25) ||
       ((unit.type === 'swordwrath' || unit.type === 'elite_swordwrath') &&
         unit.attackTimer > 0.35 &&
-        !!enemy &&
-        UNIT_STATS[enemy.type].role === 'heavy');
+        Boolean(enemy) &&
+        UNIT_STATS[enemy!.type].role === 'heavy');
 
     if (unit.attackTimer <= 0) {
       unit.isBlocking = false;
       unit.state = 'attack';
       unit.attackAnimProgress = 0;
       unit.attackDealtHit = false;
-      unit.attackVariant = unit.type === 'giant' || unit.type === 'giant_dead' ? (unit.attackVariant + 1) % 2 : (unit.attackVariant + 1) % 3;
-      const cdMult = (unit.rageTimer > 0 ? 0.52 : 1.0) * (unit.slowTimer > 0 ? 1.45 : 1.0);
-      unit.attackTimer = unit.attackCooldown * cdMult;
+      if (unit.type === 'magikill') {
+        unit.attackVariant = 0; // Explosive Blast
+      } else if (unit.type === 'giant' || unit.type === 'giant_dead' || unit.type === 'stone_giant' || unit.type === 'final_boss') {
+        unit.attackVariant = (unit.attackVariant + 1) % 2;
+      } else {
+        unit.attackVariant = (unit.attackVariant + 1) % 3;
+      }
+      const cdMult = (unit.rageTimer > 0 ? 0.5 : 1.0) * (unit.slowTimer > 0 ? 1.45 : 1.0);
+      const phaseJitter = 0.94 + Math.random() * 0.12;
+      unit.attackTimer = unit.attackCooldown * cdMult * phaseJitter;
     }
     return;
   }
@@ -779,10 +1130,9 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     const threatClose = enemy && Math.abs(enemy.x - ownStatue.x) < 760;
     if (threatClose && enemy) {
       const dx = enemy.x - unit.x;
-      unit.state = 'move';
+      unit.state = unit.isCrawling ? 'crawling' : 'move';
       unit.facing = dx >= 0 ? 1 : -1;
       unit.x += Math.sign(dx) * effectiveSpeed * dt;
-      // Keep 4-row phalanx spread while engaging threats
       const targetY = Math.abs(dx) < 110 ? formSlot.y * 0.65 + enemy.y * 0.35 : formSlot.y;
       const dy = targetY - unit.y;
       if (Math.abs(dy) > 0.015) {
@@ -796,7 +1146,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       const needMoveX = Math.abs(dx) > 10;
       const needMoveY = Math.abs(dy) > 0.018;
       if (needMoveX || needMoveY) {
-        unit.state = 'move';
+        unit.state = unit.isCrawling ? 'crawling' : 'move';
         if (needMoveX) {
           unit.facing = dx >= 0 ? 1 : -1;
           unit.x += Math.sign(dx) * Math.min(Math.abs(dx), effectiveSpeed * dt);
@@ -809,7 +1159,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       } else {
         unit.x = formSlot.x;
         unit.y = formSlot.y;
-        unit.state = 'idle';
+        unit.state = unit.isCrawling ? 'crawling' : 'idle';
         unit.facing = forwardDir;
         unit.isBlocking =
           unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton';
@@ -818,19 +1168,18 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
-  // ATTACK COMMAND: march in authentic 4-vertical-row phalanx toward enemy/barricade/statue
+  // ATTACK COMMAND: march in organic staggered 4-row phalanx toward enemy/barricade/statue
   let goalX = enemyStatue.hp > 0 ? enemyStatue.x - forwardDir * 40 : ctx.worldWidth * 0.5;
   let goalY = formSlot.y;
   if (enemy) {
     goalX = enemy.x;
-    // Preserve 4-row vertical formation so army never collapses into a single horizontal line
     goalY = Math.abs(enemy.x - unit.x) < 120 ? formSlot.y * 0.72 + enemy.y * 0.28 : formSlot.y;
   } else if (enemyBarricade) {
     goalX = enemyBarricade.x;
   }
 
   // Stop before enemy barricade if melee
-  if (enemyBarricade && !stats.isRanged) {
+  if (enemyBarricade && (!stats.isRanged || unit.isCrawling)) {
     const distToBar = (enemyBarricade.x - unit.x) * forwardDir;
     const distToGoal = (goalX - unit.x) * forwardDir;
     if (distToBar > 0 && distToBar < distToGoal) {
@@ -838,8 +1187,8 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     }
   }
 
-  // Swordwrath & Minions raise sword block when marching under incoming arrow fire!
-  if (unit.type === 'swordwrath' || unit.type === 'elite_swordwrath' || unit.type === 'minion') {
+  // Swordwrath raise sword block when marching under incoming arrow fire (NEVER Minions!)
+  if (unit.type === 'swordwrath' || unit.type === 'elite_swordwrath') {
     const incomingArrow = ctx.projectiles.some(
       (p) => p.active && p.team !== unit.team && Math.abs(p.x - unit.x) < 160 && p.z < 95
     );
@@ -853,7 +1202,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
 
   const dx = goalX - unit.x;
   if (Math.abs(dx) > 12) {
-    unit.state = 'move';
+    unit.state = unit.isCrawling ? 'crawling' : 'move';
     unit.facing = dx >= 0 ? 1 : -1;
     unit.x += Math.sign(dx) * effectiveSpeed * dt;
     const dy = goalY - unit.y;
@@ -861,6 +1210,6 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.28 * dt);
     }
   } else {
-    unit.state = 'idle';
+    unit.state = unit.isCrawling ? 'crawling' : 'idle';
   }
 }

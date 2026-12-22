@@ -85,6 +85,35 @@ export const UI_TEXT = {
   sfxVol: { 'zh-TW': '戰鬥音效音量', en: 'SFX VOLUME' },
   language: { 'zh-TW': '語言 / Language', en: 'Language / 語言' },
   controlsGuide: { 'zh-TW': '操作指南', en: 'CONTROLS' },
+  // Final Boss QTE dialogue & prompts
+  qteThisEndsNow: { 'zh-TW': '這一切到此為止！', en: 'This ends now!' },
+  qteIWillEndThis: { 'zh-TW': '我將親手終結這一切！', en: 'I will end this!' },
+  qtePuny: { 'zh-TW': '渺小的螻蟻！', en: 'PUNY!' },
+  qteTapPrompt: { 'zh-TW': '狂按點擊或空白鍵反擊！', en: 'TAP / PRESS SPACE RAPIDLY!' },
+  // Save Slot flows
+  emptySlot: { 'zh-TW': '空白存檔位', en: 'EMPTY SLOT' },
+  newCampaign: { 'zh-TW': '開啟新戰役', en: 'NEW CAMPAIGN' },
+  confirmDeleteSlot: { 'zh-TW': '確定要刪除並重置這個存檔位嗎？', en: 'Delete and reset this save slot?' },
+  selectDifficulty: { 'zh-TW': '選擇難度', en: 'SELECT DIFFICULTY' },
+  // Full-Set Skins progress
+  fullSetProgress: { 'zh-TW': '全套皮膚進度：{n}/6', en: 'FULL SET PROGRESS: {n}/6' },
+  equipAllSkipped: { 'zh-TW': '已套用至已擁有的兵種（尚有 {n} 個兵種未解鎖此皮膚）', en: 'Equipped on owned units ({n} unowned skipped)' },
+  // Endless Deads
+  buyBarricadeTonight: { 'zh-TW': '購買今晚防禦路障', en: 'BUY BARRICADE FOR TONIGHT' },
+  barricadeNightBonus: { 'zh-TW': '今晚限定消耗型路障，阻擋亡靈推進', en: 'Single-night consumable barricade to hold back the horde' },
+  startNextNight: { 'zh-TW': '迎戰下一個黑夜', en: 'START NEXT NIGHT' },
+  watchIntro: { 'zh-TW': '重看序章', en: 'WATCH INTRO' },
+  // Weekly Missions
+  missionBudget: { 'zh-TW': '任務升級點預算：{n}', en: 'MISSION BUDGET: {n}' },
+  // Settings
+  sandboxGems: { 'zh-TW': '沙盒無限寶石模式', en: 'SANDBOX INFINITE GEMS' },
+  haptics: { 'zh-TW': '觸覺震動回饋', en: 'HAPTIC FEEDBACK' },
+  invertAim: { 'zh-TW': '反轉弓箭手瞄準方向', en: 'INVERT ARCHIDON AIM' },
+  resetSave: { 'zh-TW': '重置全部存檔', en: 'RESET ALL SAVE DATA' },
+  // Battle HUD alerts
+  statueUnderAttack: { 'zh-TW': '警告！我方雕像正遭受攻擊！', en: 'YOUR STATUE IS UNDER ATTACK!' },
+  newEnemySpotted: { 'zh-TW': '偵測到新敵軍單位！', en: 'NEW ENEMY SPOTTED!' },
+  bonusRewardUnlocked: { 'zh-TW': '解鎖首通隱藏獎勵！', en: 'FIRST-CLEAR BONUS REWARD UNLOCKED!' },
   storyIntroLines: [
     {
       'zh-TW': '在一個名為「伊納莫塔（Inamorta）」的世界裡，你被一群沉迷於各自武器的狂熱國度包圍著……',

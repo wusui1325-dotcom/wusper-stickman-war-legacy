@@ -119,6 +119,26 @@ export type StageObjective =
   | 'survive_wave'
   | 'endless_night';
 
+export type AIStyle =
+  | 'passive'
+  | 'balanced'
+  | 'rush'
+  | 'turtle'
+  | 'ambush'
+  | 'giant_push'
+  | 'archer_spam'
+  | 'mage_army'
+  | 'hacker'
+  | 'boss';
+
+export type DeathKind =
+  | 'collapse'
+  | 'kneel'
+  | 'headshot_front'
+  | 'headshot_back'
+  | 'ragdoll'
+  | 'smoke';
+
 export interface LocalizedText {
   'zh-TW': string;
   en: string;
@@ -130,12 +150,14 @@ export interface ArmoryUpgrades {
   swordwrathSword: number;   // 0..3
   swordwrathHelmet: number;  // 0..3
   archidonBow: number;       // 0..3
+  /** @deprecated Always 0 in canonical 14-track SW:L Armory */
   archidonHelmet: number;    // 0..3
   speartonSpear: number;     // 0..3
   speartonShield: number;    // 0..3
   speartonHelmet: number;    // 0..3
   magikillStaff: number;     // 0..3
   magikillMinions: number;   // 0..3
+  /** @deprecated Always 0 in canonical 14-track SW:L Armory */
   giantClub: number;         // 0..3
   giantGrowth: number;       // 0..3
   statueHealth: number;      // 0..3
@@ -161,6 +183,7 @@ export interface UnitStatsConfig {
   isSplash?: boolean;
   maxSplashTargets?: number;
   isArmored?: boolean;
+  blockChance?: number;
   isDead?: boolean;
   stunImmune?: boolean;
   knockbackResist?: number;
@@ -221,6 +244,14 @@ export interface EnemyWaveEvent {
   champion?: boolean;
 }
 
+export interface FirstClearReward {
+  type: 'skin' | 'spell' | 'chest';
+  id: string;
+  unitType?: UnitType;
+  labelZh: string;
+  labelEn: string;
+}
+
 export interface StageConfig {
   id: string;
   index: number; // 1..12 main, 101..106 bonus
@@ -241,13 +272,20 @@ export interface StageConfig {
   playerStartingGold: number;
   enemyColor: string;
   enemySkin: SkinId;
+  enemyCosmeticSkin?: SkinId; // e.g. Stage 5 Leaf-Sword visual look with zero skin perks
   enemyUpgradeTier: number; // 0..3
   enemyAllowedUnits: UnitType[];
   enemyInitialUnits: Partial<Record<UnitType, number>>;
+  enemyInitialAllies?: Partial<Record<UnitType, number>>; // e.g. Bonus 6 initial Deadkai
   enemyReinforcements: Partial<Record<UnitType, number>>;
   enemyWaves?: EnemyWaveEvent[];
-  aiStyle: 'passive' | 'balanced' | 'rush' | 'turtle' | 'ambush' | 'boss';
+  aiStyle: AIStyle;
   useClubmenInsteadOfSwordwrath?: boolean;
+  banPlayerUnits?: UnitType[]; // e.g. Bonus 1 Magikill refuse to fight brethren
+  enemyHasStatueTurret?: boolean; // e.g. Bonus 1 enemy statue activates Statue Turret on reinforcements
+  firstClearReward?: FirstClearReward;
+  isGoldRush?: boolean; // e.g. Bonus 4 full Gold Rush mode
+  ambushMode?: 'clubmen_giants' | 'sunset_wave' | 'standard';
   hasFinalBoss?: boolean;
   goldRushCenter?: boolean;
   hasBarricades?: boolean;
@@ -266,11 +304,15 @@ export interface TournamentContestant {
   avatarColor: string;
   accentColor: string;
   preferredSkin: SkinId;
+  unitSkins?: Partial<Record<UnitType, SkinId>>; // per-unit mixed skins (Cyrus, Ruthless, CrazyJay, Hacker.exe)
   statueModel: StatueModelId;
   statueTexture: StatueTextureId;
-  aiStyle: 'rush' | 'balanced' | 'turtle' | 'giant_push' | 'archer_spam' | 'mage_army' | 'hacker';
+  aiStyle: AIStyle;
   favoriteUnits: OrderUnitType[];
   spells: SpellId[];
+  reinforcements?: Partial<Record<UnitType, number>>; // signature 50% HP reinforcements
+  usesUserControl?: boolean;
+  hasFinalBossAt50?: boolean; // Hacker.exe spawns Final Boss only at 50% HP
   insaneOnly?: boolean;
   quotes: {
     intro: string;
@@ -298,10 +340,11 @@ export interface WeeklyMissionConfig {
   enemyInitialUnits: Partial<Record<UnitType, number>>;
   enemyReinforcements: Partial<Record<UnitType, number>>;
   enemyWaves?: EnemyWaveEvent[];
-  aiStyle: 'balanced' | 'rush' | 'turtle' | 'ambush' | 'boss';
+  aiStyle: AIStyle;
   allowedPlayerUnits: OrderUnitType[];
   rewardGems: number;
   rewardStars: number;
+  upgradeBudget?: number;
   hasFinalBoss?: boolean;
   hasBarricades?: boolean;
   goldRushCenter?: boolean;
@@ -342,10 +385,15 @@ export interface EndlessDeadsSave {
   statueHp: number;
   barricadeLevel: number; // 0..3
   barricadeHp: number;
+  barricadeActiveTonight?: boolean; // single-night consumable barricade in official SW:L
+  nightsSurvived?: number;
+  endlessKills?: number;
   upgradePoints: number;
   upgrades: ArmoryUpgrades;
   survivingArmy: SurvivingUnitEntry[];
 }
+
+export type EndlessRunState = EndlessDeadsSave;
 
 export interface TournamentBracketMatch {
   p1: string; // 'player' or contestantId
@@ -375,6 +423,13 @@ export interface GlobalSaveData {
   bloodEnabled: boolean;
   musicVolume: number;
   sfxVolume: number;
+  sandboxInfiniteGems?: boolean; // default true for sandbox; toggleable to authentic Gem economy
+  hapticsEnabled?: boolean;
+  invertArchidonAim?: boolean;
+  campaignIntroSeen?: boolean;
+  endlessIntroSeen?: boolean;
+  claimedDailyRewards?: number[];
+  firstClearClaimed?: string[]; // tracks claimed Bonus Stage first-clear rewards
   ownedSkins: Record<OrderUnitType, SkinId[]>;
   equippedSkins: Record<OrderUnitType, SkinId>;
   ownedStatueModels: StatueModelId[];
@@ -392,12 +447,15 @@ export interface GlobalSaveData {
   completedWeeklyMissions: string[];
   unlockedAchievements: string[];
   totalKills: number;
+  endlessKills?: number;
   totalHeadshots: number;
   totalGoldMined: number;
   dailyRewardStreak: number;
   lastDailyClaimDate: string;
   storySeen: boolean;
 }
+
+export type SaveData = GlobalSaveData;
 
 // Runtime Battle Entities
 export interface StuckArrow {
@@ -406,6 +464,7 @@ export interface StuckArrow {
   angle: number;
   isFire: boolean;
   isSpear?: boolean;
+  onShield?: boolean; // arrows stuck on Spearton shield move with shield
 }
 
 export interface BattleUnit {
@@ -413,6 +472,8 @@ export interface BattleUnit {
   type: UnitType;
   team: Team;
   skin: SkinId;
+  cosmeticSkin?: SkinId; // visual-only skin override (e.g. Stage 5 Leaf-Sword with zero skin perks)
+  multiSkins?: SkinId[]; // Hacker.exe multi-skin perk stacking
   x: number;
   y: number; // depth lane: 0..1 normalized within ground band
   vx: number;
@@ -426,6 +487,7 @@ export interface BattleUnit {
   attackTimer: number;
   moveSpeed: number;
   sizeScale: number;
+  unitScaleOverride?: number; // Hacker.exe size hacks & Giant Statue +20% scale
   state:
     | 'idle'
     | 'move'
@@ -451,13 +513,17 @@ export interface BattleUnit {
   mineProgress: number;
   // Abilities & Status
   isUserControlled: boolean;
+  isCrawling?: boolean; // persistent Crawling Dead flag (prevents stand-up bug)
   hasSpear: boolean; // Spearton spear throw
-  spearRegenTimer?: number; // Spearton Tournament Avatar: auto-regenerates thrown spear in 10s
+  spearRegenTimer?: number; // Golden Spearton (all modes) & Spearton Avatar 10s spear regen
   hitsTakenCount?: number; // Giant Tournament Avatar: blocks every 3rd hit
   leapCooldown: number;
   headbuttCooldown: number;
+  headbuttAnimTimer?: number; // decouples Headbutt from spear-stab attack state
+  headbuttHitApplied?: boolean;
   earthquakeCooldown: number;
   earthquakeAnimTimer?: number;
+  stompHitApplied?: boolean; // syncs Giant Earthquake shockwave to visual stomp touchdown
   summonCooldown: number;
   pounceCooldown: number;
   isBlocking: boolean;
@@ -470,6 +536,8 @@ export interface BattleUnit {
   freezeTimer: number;
   burnTimer: number;
   burnTickTimer: number;
+  lavaBurnDmg?: number; // SW:L exact 62.5% atk dmg every 4s for 13s
+  lavaBurnTickTimer?: number;
   poisonTimer: number;
   poisonTickTimer: number;
   rageTimer: number;
@@ -478,6 +546,8 @@ export interface BattleUnit {
   pyroTags: number; // 0..5
   hitFlashTimer: number;
   deathTimer: number;
+  deathKind?: DeathKind;
+  deathDir?: 1 | -1; // direction struck from for headshot front/back death
   riseProgress: number; // Riser dead emergence
   // Leap / Pounce physics
   jumpZ: number;
@@ -487,6 +557,15 @@ export interface BattleUnit {
   // Live Archidon aiming & SW:L animation juice
   aimAngle?: number; // local elevation rad (-0.22..1.18)
   bowDraw?: number; // 0..1 string pullback
+  nockAnimTimer?: number; // Archidon quiver-reach & nock animation after shot
+  shieldRecoilTimer?: number; // Spearton shield kickback when deflecting arrow
+  mineAnimTimer?: number; // keeps UC Miner mining swing animating smoothly
+  depositAnimTimer?: number; // Miner gold-bag heave/deposit animation
+  spearThrowAnim?: number; // 0..1 windup/hurl animation timer for Spearton Spear Throw
+  summonAnim?: number; // 0..1 ritual timer for Magikill / Deadkai / Kai Rider summoning
+  haltClangTimer?: number; // Spearton spear-against-shield halt clang
+  idleTime?: number;
+  idleFlourish?: 'none' | 'pushup' | 'inspect' | 'shield_roll';
   ucSelectTimer?: number; // 0.45..0 arm-raise & gold ring burst on UC select
   spawnFade?: number; // 0..1 smooth walk-out from behind statue
   // Visual flair
@@ -565,6 +644,36 @@ export interface ScrapPickup {
   life: number;
 }
 
+export interface GroundDecal {
+  id: number;
+  kind: 'blood' | 'undead_blood' | 'arrow' | 'spear' | 'fire_arrow' | 'scorch' | 'crater';
+  x: number;
+  y: number;
+  angle: number;
+  scale: number;
+  life: number;
+  maxLife: number;
+  skin?: SkinId;
+  isGolden?: boolean;
+}
+
+export interface EarthquakeWave {
+  id: number;
+  team: Team;
+  casterId: number;
+  startX: number;
+  dir: 1 | -1;
+  progress: number;
+  maxDist: number;
+  speed: number;
+  damage: number;
+  skin: SkinId;
+  isUserControlled: boolean;
+  hitUnitIds: number[];
+  life: number;
+  maxLife: number;
+}
+
 export interface StatueEntity {
   team: Team;
   x: number;
@@ -633,6 +742,17 @@ export interface BattleConfig {
   initialPlayerStatueHp?: number;
   barricadeLevel?: number;
   barricadeHp?: number;
+  barricadeActiveTonight?: boolean;
+  enemyUnitSkins?: Partial<Record<UnitType, SkinId>>;
+  enemyCosmeticSkin?: SkinId;
+  enemyHasStatueTurret?: boolean;
+  banPlayerUnits?: UnitType[];
+  enemyReinforcementsOverride?: Partial<Record<UnitType, number>>;
+  enemyUsesUserControl?: boolean;
+  hasFinalBossAt50?: boolean;
+  isGoldRush?: boolean;
+  ambushMode?: 'clubmen_giants' | 'sunset_wave' | 'standard';
+  enemyInitialAllies?: Partial<Record<UnitType, number>>;
   multiplayerRole?: MultiplayerRole;
   multiplayerBiome?: BiomeId;
   multiplayerRuleset?: MultiplayerRuleset;
@@ -653,6 +773,7 @@ export interface BattleResult {
   gemsEarned: number;
   upgradePointsEarned: number;
   unlockedUnit?: OrderUnitType;
+  unlockedRewardLabel?: string;
   survivingArmy?: SurvivingUnitEntry[];
   remainingGold?: number;
   remainingStatueHp?: number;

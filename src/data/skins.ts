@@ -42,18 +42,18 @@ export const SKINS: Record<SkinId, SkinConfig> = {
     id: 'leaf',
     name: { 'zh-TW': '樹葉', en: 'Leaf' },
     description: {
-      'zh-TW': '輕盈高性價比！降低10%訓練費用、縮短50%訓練時間，手控移速提升且礦工獲得額外生命。',
-      en: 'Lightweight & fast: -10% gold cost, -50% training time, faster user-control speed & Miner HP bonus.',
+      'zh-TW': '輕盈高性價比！降低10%訓練費用、縮短50%訓練時間，手控移速提升且礦工獲得+30額外生命。',
+      en: 'Lightweight & fast: -10% gold cost, -50% training time, faster user-control speed & +30 Miner HP.',
     },
     cost: 100,
     primaryColor: '#163d1b',
     secondaryColor: '#1f8a2c',
     accentColor: '#ff571a',
     glowColor: 'rgba(62, 196, 74, 0.45)',
-    hpBonusPct: 0.1,
+    hpBonusPct: 0,
     costMultiplier: 0.9,
     trainTimeMultiplier: 0.5,
-    speedBonusPct: 0.1,
+    speedBonusPct: 0,
   },
   ice: {
     id: 'ice',
@@ -87,7 +87,7 @@ export const SKINS: Record<SkinId, SkinConfig> = {
     hpBonusPct: 0.15,
     costMultiplier: 1.0,
     trainTimeMultiplier: 1.0,
-    speedBonusPct: 0.08,
+    speedBonusPct: 0,
   },
   lava: {
     id: 'lava',
@@ -110,10 +110,10 @@ export const SKINS: Record<SkinId, SkinConfig> = {
     id: 'salvage',
     name: { 'zh-TW': '廢鐵', en: 'Salvage' },
     description: {
-      'zh-TW': '訓練費降低15%（巨人僅1275金），生命值略降；陣亡與手控擊殺掉落可拾取的20黃金廢料！',
-      en: '-15% build cost (Giant 1275g), reduced HP. Deaths & UC kills drop scrap worth 20 Gold each!',
+      'zh-TW': '訓練費降低15%（巨人僅1275金），生命值降低15%；陣亡與手控擊殺掉落可拾取的20黃金廢料！',
+      en: '-15% build cost (Giant 1275g), -15% HP. Deaths & UC kills drop scrap worth 20 Gold each!',
     },
-    cost: 1000,
+    cost: 2000,
     primaryColor: '#33271e',
     secondaryColor: '#7d4e21',
     accentColor: '#9aa4b2',
@@ -135,7 +135,7 @@ export const SKINS: Record<SkinId, SkinConfig> = {
     secondaryColor: '#dcd4bc',
     accentColor: '#6ef2ff',
     glowColor: 'rgba(110, 242, 255, 0.5)',
-    hpBonusPct: 0.1,
+    hpBonusPct: 0,
     costMultiplier: 1.0,
     trainTimeMultiplier: 1.0,
     speedBonusPct: 0,
@@ -181,7 +181,7 @@ export const SKINS: Record<SkinId, SkinConfig> = {
       'zh-TW': '陣亡時引發猛烈爆炸！手控攻擊疊加最多5層爆破標記，目標死亡引發連鎖大爆炸！',
       en: 'Explodes violently on death! User-control stacks up to 5 explosive tags causing chain explosions!',
     },
-    cost: 3000,
+    cost: 3500,
     primaryColor: '#1c1816',
     secondaryColor: '#ff7b14',
     accentColor: '#fff04d',
@@ -258,8 +258,8 @@ export const STATUE_MODELS: Record<StatueModelId, StatueModelConfig> = {
     id: 'king',
     name: { 'zh-TW': '國王雕像', en: 'King Statue' },
     description: {
-      'zh-TW': '黃金矛士與黃金弓箭手法術直接召喚兩名！',
-      en: 'Golden Spearton & Golden Archidon spells summon two units!',
+      'zh-TW': '黃金矛士與黃金弓箭手法術直接召喚兩名！（純金國王雕像需 3,000 寶石）',
+      en: 'Golden Spearton & Golden Archidon spells summon two units! (Golden King: 3,000 Gems)',
     },
     cost: 850,
   },
@@ -330,3 +330,28 @@ export const STATUE_TEXTURES: Record<StatueTextureId, StatueTextureConfig> = {
     glowColor: 'rgba(255, 216, 77, 0.5)',
   },
 };
+
+/**
+ * Official Stick War: Legacy rule: Classic Order statue can only use Classic stone texture.
+ * Glacial, Burning, and Golden textures require a non-Classic statue model.
+ */
+export function isStatueComboAllowed(
+  model: StatueModelId,
+  texture: StatueTextureId
+): boolean {
+  return model !== 'classic' || texture === 'classic';
+}
+
+/**
+ * Official Stick War: Legacy statue skin pricing:
+ * - Swordwrath 250, Archidon 300, Spearton 350, Swords 650, Meric 725,
+ *   Magikill 750, King 850 (Golden King 3000!), Giant 1250, Kai 1500.
+ */
+export function getStatueSkinPrice(
+  model: StatueModelId,
+  texture: StatueTextureId
+): number {
+  if (!isStatueComboAllowed(model, texture)) return 0;
+  if (model === 'king' && texture === 'golden') return 3000;
+  return STATUE_MODELS[model]?.cost ?? 0;
+}

@@ -6,10 +6,13 @@ import {
   BattleResult,
   BattleUnit,
   BiomeId,
+  DeathKind,
+  EarthquakeWave,
   EnemyWaveEvent,
   FinalBossQTE,
   FloatingText,
   GoldMine,
+  GroundDecal,
   OrderUnitType,
   Particle,
   Projectile,
@@ -41,10 +44,12 @@ import {
   handleUnitDeath,
   performEarthquake,
   spawnParticles,
+  triggerVoltaicBolt,
+  unitHasSkin,
 } from './Combat';
 import {
   AIUpdateContext,
-  assignMineToMiner,
+  executeSwordwrathLeapSlam,
   executeUnitAttackHit,
   findNearestEnemy,
   FORMATION_LANES,
@@ -90,6 +95,9 @@ const NET_CMDS: ArmyCommand[] = ['garrison', 'defend', 'attack'];
 const NET_PROJS: Projectile['kind'][] = [
   'arrow','fire_arrow','spear','toxic_glob','magic_orb','turret_laser',
 ];
+const NET_DEATH_KINDS: DeathKind[] = [
+  'collapse','kneel','headshot_front','headshot_back','ragdoll','smoke',
+];
 
 export interface ManualInputState {
   left: boolean;
@@ -132,6 +140,8 @@ export class GameEngine {
   public floatingTexts: FloatingText[] = [];
   public scraps: ScrapPickup[] = [];
   public barricades: BarricadeEntity[] = [];
+  public groundDecals: GroundDecal[] = [];
+  public earthquakeWaves: EarthquakeWave[] = [];
 
   public playerStatue!: StatueEntity;
   public enemyStatue!: StatueEntity;
@@ -181,6 +191,7 @@ export class GameEngine {
   public bowCharge = 0;
   public arrowCamFollow = false;
   private pendingBowShot = false;
+  private wasDrawingBow = false;
   private ucHealTimer = 5.0;
 
   // Buffs & Timers
@@ -188,18 +199,38 @@ export class GameEngine {
   public trainingHasteTimer: Record<Team, number> = { player: 0, enemy: 0 };
   public archidonRainTimer: Record<Team, number> = { player: 0, enemy: 0 };
   public archidonRainTick: Record<Team, number> = { player: 0, enemy: 0 };
+  public healAllTimer: Record<Team, number> = { player: 0, enemy: 0 };
+  public healAllTick: Record<Team, number> = { player: 0, enemy: 0 };
   public spellCooldowns: Partial<Record<SpellId, number>> = {};
   public castleFireTimer: Record<Team, number> = { player: 0, enemy: 0 };
   public superDeathmatchTimer = 60;
   public superDeathmatchDropsDone = 0;
   public fullSetSkin: SkinId | null = null;
+  public enemyFullSkinSet = false;
   public statueRegenTimer = 0;
+  private enemyStatueRegenTimer = 0;
+  private voltaicShieldCd: Record<Team, number> = { player: 0, enemy: 0 };
+  private castleVoltaicCharge: Record<Team, number> = { player: 0, enemy: 0 };
+
+  // Action windups & ability cooldowns
+  private pendingSpearThrows = new Map<number, { tx: number; ty: number; launched: boolean }>();
+  private pendingSummons = new Map<number, { spawned: boolean }>();
+  private magikillMeleeCds = new Map<number, number>();
+  private mericBarriers = new Map<number, { active: number; cd: number }>();
+
+  // Enemy AI User Control micro
+  private enemyControlledUnitId: number | null = null;
+  private enemyUcSwitchTimer = 4.0;
+  private enemyUcHealTimer = 5.0;
 
   // Waves & Boss
   public waves: Array<EnemyWaveEvent & { spawned?: boolean }> = [];
   public hasFinalBoss = false;
   public finalBossSpawned = false;
   public finalBossUnitId: number | null = null;
+  private bossIntroActive = false;
+  private bossIntroTimer = 0;
+  private fakeStoneGiantId: number | null = null;
   public finalBossQTE: FinalBossQTE = {
     active: false,
     phase: 'done',
@@ -230,6 +261,8 @@ export class GameEngine {
   private nextProjIdVal = 1;
   private nextMineIdVal = 1;
   private nextScrapIdVal = 1;
+  private nextDecalIdVal = 1;
+  private nextEqWaveIdVal = 1;
   // v2 Multiplayer Delta Compression & Guest Dead-Reckoning State
   private netFrameCounter = 0;
   private lastNetUnitSig = new Map<number, string>();
@@ -248,6 +281,50 @@ export class GameEngine {
     return this.config.mode === 'multiplayer' && this.config.multiplayerRole === 'guest';
   }
 
+  private getBannedPlayerUnits(): UnitType[] {
+    return this.config.banPlayerUnits || this.config.stage?.banPlayerUnits || [];
+  }
+
+  private getEnemyCosmeticSkin(): SkinId | undefined {
+    return this.config.enemyCosmeticSkin || this.config.stage?.enemyCosmeticSkin;
+  }
+
+  private getEnemyHasStatueTurret(): boolean {
+    return Boolean(this.config.enemyHasStatueTurret || this.config.stage?.enemyHasStatueTurret);
+  }
+
+  private getEnemyUnitSkins(): Partial<Record<UnitType, SkinId>> | undefined {
+    return this.config.enemyUnitSkins || this.config.tournamentOpponent?.unitSkins;
+  }
+
+  private getEnemyUsesUserControl(): boolean {
+    return Boolean(this.config.enemyUsesUserControl || this.config.tournamentOpponent?.usesUserControl);
+  }
+
+  private getHasFinalBossAt50(): boolean {
+    return Boolean(
+      this.config.hasFinalBossAt50 ||
+        this.config.tournamentOpponent?.hasFinalBossAt50 ||
+        this.config.tournamentOpponent?.id === 'hacker_exe'
+    );
+  }
+
+  private isFullGoldRush(): boolean {
+    return Boolean(
+      this.config.isGoldRush ||
+        this.config.stage?.isGoldRush ||
+        this.config.stage?.id === 'bonus_4' ||
+        (this.config.mode === 'tournament' && this.config.tournamentMatchType === 'gold_rush')
+    );
+  }
+
+  private isSuperDeathmatch(): boolean {
+    return (
+      this.config.tournamentMatchType === 'super_deathmatch' ||
+      (this.config.mode === 'multiplayer' && this.config.multiplayerRuleset === 'super_deathmatch')
+    );
+  }
+
   constructor(config: BattleConfig, bloodEnabled = true) {
     this.config = config;
     this.bloodEnabled = bloodEnabled;
@@ -255,13 +332,61 @@ export class GameEngine {
     this.setupBattle();
   }
 
+  public addGroundDecal(decal: Omit<GroundDecal, 'id'>): void {
+    this.groundDecals.push({
+      id: this.nextDecalIdVal++,
+      ...decal,
+    });
+    // FIFO cap at 90 persistent ground decals!
+    while (this.groundDecals.length > 90) {
+      this.groundDecals.shift();
+    }
+  }
+
+  public spawnEarthquakeWave(caster: BattleUnit): void {
+    const maxDist =
+      caster.type === 'final_boss'
+        ? 720
+        : caster.type === 'griffon' || caster.type === 'stone_giant'
+        ? 540
+        : 440;
+    const speed = 680;
+    const travelTime = maxDist / speed;
+    const maxLife = travelTime + 0.45;
+    this.earthquakeWaves.push({
+      id: this.nextEqWaveIdVal++,
+      team: caster.team,
+      casterId: caster.id,
+      startX: caster.x + caster.facing * 24,
+      dir: caster.facing,
+      progress: 0,
+      maxDist,
+      speed,
+      damage: caster.damage,
+      skin: caster.skin,
+      isUserControlled: caster.isUserControlled,
+      hitUnitIds: [],
+      life: maxLife,
+      maxLife,
+    });
+    this.addGroundDecal({
+      kind: 'crater',
+      x: caster.x + caster.facing * 28,
+      y: caster.y,
+      angle: 0,
+      scale: caster.type === 'final_boss' || caster.type === 'griffon' ? 1.55 : 1.25,
+      life: 16,
+      maxLife: 16,
+    });
+  }
+
   private setupBattle(): void {
     const cfg = this.config;
     const diff = cfg.difficulty;
-    // Official SW:L Difficulty scaling: Hard +10% HP/DMG, Insane +30% HP/DMG (and stronger Enemy Statue!)
+    // Official SW:L Difficulty scaling: Hard +10% Statue HP, Insane +30% Statue HP
     const diffStatueMult = diff === 'insane' ? 1.3 : diff === 'hard' ? 1.1 : 1.0;
 
-    // Determine full matching skin set bonus
+    // Determine player full matching skin set bonus
     const firstSkin = cfg.playerEquippedSkins.miner;
     if (
       firstSkin !== 'classic' &&
@@ -274,10 +399,11 @@ export class GameEngine {
     let enemyStatueHp = 1600;
     let enemyStatueModel = cfg.stage?.enemyStatueModel || 'classic';
     let enemyStatueTex: 'classic' | 'glacial' | 'burning' | 'golden' = 'classic';
-    let goldRush = false;
+    let goldRushCenter = false;
     let hasBarricades = false;
     let isTournamentCenterRock = false;
-    let isSuperDeathmatch = false;
+    const fullGoldRush = this.isFullGoldRush();
+    const isSuperDeathmatch = this.isSuperDeathmatch();
 
     if (cfg.mode === 'campaign' && cfg.stage) {
       const st = cfg.stage;
@@ -292,9 +418,9 @@ export class GameEngine {
       this.enemyAllowedUnits = [...st.enemyAllowedUnits];
       enemyStatueHp = st.enemyStatueHp > 0 ? Math.round(st.enemyStatueHp * diffStatueMult) : 0;
       enemyStatueModel = st.enemyStatueModel;
-      this.hasFinalBoss = !!st.hasFinalBoss;
-      goldRush = !!st.goldRushCenter;
-      hasBarricades = !!st.hasBarricades;
+      this.hasFinalBoss = Boolean(st.hasFinalBoss);
+      goldRushCenter = Boolean(st.goldRushCenter);
+      hasBarricades = Boolean(st.hasBarricades);
       if (st.enemyWaves) {
         this.waves = st.enemyWaves.map((w) => ({ ...w, spawned: false }));
       }
@@ -309,9 +435,9 @@ export class GameEngine {
       this.enemyUpgrades = createUpgradesAtTier(wm.enemyUpgradeTier);
       this.enemyAllowedUnits = [...wm.enemyAllowedUnits];
       enemyStatueHp = wm.enemyStatueHp > 0 ? Math.round(wm.enemyStatueHp * diffStatueMult) : 0;
-      this.hasFinalBoss = !!wm.hasFinalBoss;
-      goldRush = !!wm.goldRushCenter;
-      hasBarricades = !!wm.hasBarricades;
+      this.hasFinalBoss = Boolean(wm.hasFinalBoss);
+      goldRushCenter = Boolean(wm.goldRushCenter);
+      hasBarricades = Boolean(wm.hasBarricades);
       if (wm.enemyWaves) {
         this.waves = wm.enemyWaves.map((w) => ({ ...w, spawned: false }));
       }
@@ -339,13 +465,11 @@ export class GameEngine {
       this.enemyUpgrades = createUpgradesAtTier(diff === 'insane' ? 3 : diff === 'hard' ? 2 : 1);
       this.enemyAllowedUnits = ['miner', ...opp.favoriteUnits];
       enemyStatueHp = Math.round(computeStatueMaxHp(diff === 'insane' ? 2 : 1, enemyStatueTex, 1600) * diffStatueMult);
-      this.hasFinalBoss = opp.id === 'hacker_exe';
+      // Fix Hacker.exe Double Final Boss bug: if hasFinalBossAt50 is true, spawn Final Boss ONLY at 50% HP (NOT at 0% HP QTE)!
+      this.hasFinalBoss = false;
 
-      goldRush = mType === 'gold_rush';
       isTournamentCenterRock = mType === 'barricades';
-      isSuperDeathmatch = mType === 'super_deathmatch';
 
-      // Exact official Stick War: Legacy Crown of Inamorta starting Gold budgets!
       if (mType === 'deathmatch') {
         this.playerGold = 10000;
         this.enemyGold = 10000;
@@ -355,7 +479,6 @@ export class GameEngine {
         this.superDeathmatchTimer = 60;
         this.superDeathmatchDropsDone = 0;
       } else {
-        // Classic, Barricades, Gold Rush: 500 starting Gold!
         this.playerGold = 500;
         this.enemyGold = diff === 'insane' ? 650 : 500;
       }
@@ -369,7 +492,6 @@ export class GameEngine {
       this.enemyUpgrades = { ...cfg.playerUpgrades };
       this.enemyAllowedUnits = ['miner', 'swordwrath', 'archidon', 'spearton', 'magikill', 'giant'];
       enemyStatueHp = computeStatueMaxHp(cfg.playerUpgrades.statueHealth, 'classic', 1800);
-      isSuperDeathmatch = mRules === 'super_deathmatch';
       if (mRules === 'deathmatch') {
         this.playerGold = 10000;
         this.enemyGold = 10000;
@@ -384,8 +506,28 @@ export class GameEngine {
       }
     }
 
+    // Determine Enemy Full-Set Statue bonus when all enemy units share a single non-classic skin!
+    const enemyUnitSkins = this.getEnemyUnitSkins();
+    const isHacker = cfg.tournamentOpponent?.id === 'hacker_exe';
+    const hasMixedSkins =
+      Boolean(enemyUnitSkins) &&
+      Object.values(enemyUnitSkins!).some((sk) => sk && sk !== this.enemySkin);
+    if (
+      enemyStatueHp > 0 &&
+      this.enemySkin !== 'classic' &&
+      !this.getEnemyCosmeticSkin() &&
+      !isHacker &&
+      !hasMixedSkins
+    ) {
+      this.enemyFullSkinSet = true;
+    }
+
     // Statues
-    const playerMaxHp = computeStatueMaxHp(cfg.playerUpgrades.statueHealth, cfg.mode === 'multiplayer' ? 'classic' : cfg.playerStatueTexture, cfg.mode === 'multiplayer' ? 1800 : 1600);
+    const playerMaxHp = computeStatueMaxHp(
+      cfg.playerUpgrades.statueHealth,
+      cfg.mode === 'multiplayer' ? 'classic' : cfg.playerStatueTexture,
+      cfg.mode === 'multiplayer' ? 1800 : 1600
+    );
     this.playerStatue = {
       team: 'player',
       x: 290,
@@ -415,6 +557,7 @@ export class GameEngine {
       maxHp: Math.max(1, enemyStatueHp),
       model: enemyStatueModel,
       texture: enemyStatueTex,
+      skinOverride: this.enemyFullSkinSet ? this.enemySkin : undefined,
       crownLevel: this.enemyUpgrades.statueCrown,
       castleArcherLevel: this.enemyUpgrades.castleArchidon,
       healthLevel: this.enemyUpgrades.statueHealth,
@@ -429,37 +572,17 @@ export class GameEngine {
       hitShake: 0,
     };
 
-    // Gold Mines (4 per side, OR exact official Gold Rush 28 gold piles scattered in center!)
+    // Gold Mines:
+    // - Full Gold Rush (Tournament Gold Rush & Bonus 4): 28 center mines ONLY (no extra base mines!)
+    // - Endless Deads: 2 infinite gold mines (optimal 4 miners!)
+    // - Standard: 4 mines per side (+ 6 center mines on weekly goldRushCenter)
     const mineGold = cfg.mode === 'endless_deads' ? 99999 : 2200;
-    const isHacker = cfg.tournamentOpponent?.id === 'hacker_exe';
-    if (goldRush && cfg.mode === 'tournament') {
-      // Official SW:L Gold Rush: 28 gold piles scattered across the center + 2 fallback base deposits per side!
-      for (let i = 0; i < 2; i++) {
-        this.mines.push({
-          id: this.nextMineIdVal++,
-          teamSide: 'player',
-          x: 440 + i * 110,
-          y: i === 0 ? 0.32 : 0.68,
-          gold: 1600,
-          maxGold: 1600,
-          minerIds: [],
-        });
-        this.mines.push({
-          id: this.nextMineIdVal++,
-          teamSide: 'enemy',
-          x: WORLD_WIDTH - 440 - i * 110,
-          y: i === 0 ? 0.32 : 0.68,
-          gold: 1600,
-          maxGold: 1600,
-          infinite: isHacker,
-          minerIds: [],
-        });
-      }
+    if (fullGoldRush) {
       for (let i = 0; i < 28; i++) {
         const col = i % 7;
         const row = Math.floor(i / 7);
         const cx = WORLD_WIDTH * 0.5 - 420 + col * 140 + ((row % 2) * 42 - 21);
-        const cy = 0.2 + row * 0.2 + ((col % 2) * 0.04);
+        const cy = 0.2 + row * 0.2 + (col % 2) * 0.04;
         this.mines.push({
           id: this.nextMineIdVal++,
           teamSide: 'neutral',
@@ -467,6 +590,19 @@ export class GameEngine {
           y: Math.max(0.16, Math.min(0.84, cy)),
           gold: 900,
           maxGold: 900,
+          minerIds: [],
+        });
+      }
+    } else if (cfg.mode === 'endless_deads') {
+      for (let i = 0; i < 2; i++) {
+        this.mines.push({
+          id: this.nextMineIdVal++,
+          teamSide: 'player',
+          x: 455 + i * 135,
+          y: i === 0 ? 0.3 : 0.7,
+          gold: mineGold,
+          maxGold: mineGold,
+          infinite: true,
           minerIds: [],
         });
       }
@@ -479,7 +615,6 @@ export class GameEngine {
           y: i % 2 === 0 ? 0.25 : 0.72,
           gold: mineGold,
           maxGold: mineGold,
-          infinite: cfg.mode === 'endless_deads',
           minerIds: [],
         });
       }
@@ -497,7 +632,7 @@ export class GameEngine {
           });
         }
       }
-      if (goldRush) {
+      if (goldRushCenter) {
         for (let i = 0; i < 6; i++) {
           this.mines.push({
             id: this.nextMineIdVal++,
@@ -512,9 +647,9 @@ export class GameEngine {
       }
     }
 
-    // Barricades
+    // Barricades (including Endless Deads single-night barricadeActiveTonight: barricade + 500g + full army heal!)
+    let endlessFullArmyHeal = false;
     if (isTournamentCenterRock) {
-      // Official SW:L Tournament Barricades: single massive neutral Rock Barrier at exact battlefield center!
       this.barricades.push({
         team: 'neutral',
         x: WORLD_WIDTH * 0.5,
@@ -527,50 +662,92 @@ export class GameEngine {
         { team: 'player', x: 960, hp: 1400, maxHp: 1400, level: 2 },
         { team: 'enemy', x: WORLD_WIDTH - 960, hp: 1400, maxHp: 1400, level: 2 }
       );
-    } else if (cfg.mode === 'endless_deads' && (cfg.barricadeLevel || 0) > 0) {
-      const lv = cfg.barricadeLevel || 1;
-      const maxHp = [0, 700, 1400, 2400][lv] || 700;
-      this.barricades.push({
-        team: 'player',
-        x: 920,
-        hp: cfg.barricadeHp && cfg.barricadeHp > 0 ? cfg.barricadeHp : maxHp,
-        maxHp,
-        level: lv,
-      });
+    } else if (cfg.mode === 'endless_deads') {
+      if (cfg.barricadeActiveTonight === true) {
+        const lv = Math.max(2, cfg.barricadeLevel || 2);
+        const maxHp = [0, 1000, 2000, 3000][lv] || 2000;
+        this.barricades.push({
+          team: 'player',
+          x: WORLD_WIDTH * 0.45,
+          hp: maxHp,
+          maxHp,
+          level: lv,
+        });
+        this.playerGold += 500;
+        endlessFullArmyHeal = true;
+      } else if (cfg.barricadeActiveTonight === undefined && (cfg.barricadeLevel || 0) > 0) {
+        const lv = cfg.barricadeLevel || 1;
+        const maxHp = [0, 700, 1400, 2400][lv] || 700;
+        this.barricades.push({
+          team: 'player',
+          x: 920,
+          hp: cfg.barricadeHp && cfg.barricadeHp > 0 ? cfg.barricadeHp : maxHp,
+          maxHp,
+          level: lv,
+        });
+      }
     }
 
-    // Initial Player Army (preserves ALL surviving units overnight in Endless Deads, including special/summoned units & skins!)
+    // Initial Player Army (preserves ALL surviving units overnight in Endless Deads!)
     if (cfg.initialPlayerArmy && cfg.initialPlayerArmy.length > 0) {
       cfg.initialPlayerArmy.forEach((entry, idx) => {
         const u = this.spawnUnit(entry.type, 'player', 360 + (idx % 7) * 42, 0.22 + (idx % 4) * 0.17, {
           skin: entry.skin,
           isSummonedSpell: entry.isSummonedSpell,
         });
-        u.hp = Math.max(10, Math.round(u.maxHp * Math.min(1, entry.hpRatio)));
+        u.hp = endlessFullArmyHeal
+          ? u.maxHp
+          : Math.max(10, Math.round(u.maxHp * Math.min(1, entry.hpRatio)));
       });
     } else if (!isSuperDeathmatch) {
-      // Official SW:L: Super Deathmatch starts with 0 Miners; Gold Rush starts with 14 Miners; Classic/Barricades/Deathmatch start with 2 Miners!
-      const startMiners = goldRush && cfg.mode === 'tournament' ? 14 : goldRush ? 6 : 2;
+      // Official SW:L: Super Deathmatch starts with 0 Miners; Full Gold Rush starts with 14 Miners; standard starts with 2!
+      const startMiners = fullGoldRush ? 14 : goldRushCenter ? 6 : 2;
       for (let i = 0; i < startMiners; i++) {
         this.spawnUnit('miner', 'player', 350 + (i % 7) * 34, 0.22 + (i % 4) * 0.18);
       }
     }
 
-    // Initial Enemy Units
-    const initialEnemies =
-      cfg.stage?.enemyInitialUnits ||
-      cfg.weeklyMission?.enemyInitialUnits ||
-      (cfg.mode === 'tournament' || cfg.mode === 'multiplayer'
-        ? isSuperDeathmatch
-          ? {}
-          : goldRush
-          ? { miner: 14 }
-          : { miner: 2 }
-        : {});
+    if (endlessFullArmyHeal) {
+      this.pushBanner('BARRICADE DEPLOYED! +500g & FULL ARMY HEAL!', '#66ff9e');
+    }
+
+    // Initial Enemy Units (+ Bonus 4 14 starting miners + Bonus 6 enemyInitialAllies!)
+    const initialEnemies: Partial<Record<UnitType, number>> = {
+      ...(cfg.stage?.enemyInitialUnits ||
+        cfg.weeklyMission?.enemyInitialUnits ||
+        (cfg.mode === 'tournament' || cfg.mode === 'multiplayer'
+          ? isSuperDeathmatch
+            ? {}
+            : fullGoldRush
+            ? { miner: 14 }
+            : { miner: 2 }
+          : {})),
+    };
+    if (fullGoldRush && (initialEnemies.miner || 0) < 14 && enemyStatueHp > 0) {
+      initialEnemies.miner = 14;
+    }
     for (const [uType, count] of Object.entries(initialEnemies)) {
       const n = count || 0;
       for (let i = 0; i < n; i++) {
         this.spawnUnit(uType as UnitType, 'enemy', WORLD_WIDTH - 350 - (i % 7) * 34, 0.22 + (i % 4) * 0.18);
+      }
+    }
+
+    // Initial Enemy Allies (e.g., Bonus 6 initial Deadkai)
+    const initialAllies = cfg.enemyInitialAllies || cfg.stage?.enemyInitialAllies;
+    if (initialAllies) {
+      let allyIdx = 0;
+      for (const [uType, count] of Object.entries(initialAllies)) {
+        const n = count || 0;
+        for (let i = 0; i < n; i++) {
+          this.spawnUnit(
+            uType as UnitType,
+            'enemy',
+            WORLD_WIDTH - 460 - allyIdx * 36,
+            0.3 + (allyIdx % 3) * 0.2
+          );
+          allyIdx++;
+        }
       }
     }
 
@@ -601,10 +778,10 @@ export class GameEngine {
         : 'BATTLE START!';
     this.pushBanner(bannerTitle, '#ffe84d');
 
-    // Audio track
+    // Audio track (do NOT spoil 'boss' BGM at match start in Last Stand; switch to 'boss' when Final Boss awakens!)
     if (this.biome === 'dead_forest') soundEngine.playTrack('deads');
     else if (this.config.mode === 'tournament') soundEngine.playTrack('tournament');
-    else if (this.hasFinalBoss) soundEngine.playTrack('boss');
+    else if (this.objective === 'survive_sunset' || this.objective === 'survive_wave') soundEngine.playTrack('ambush');
     else soundEngine.playTrack('battle');
   }
 
@@ -626,7 +803,10 @@ export class GameEngine {
     const actualType: UnitType =
       team === 'player' && this.config.useClubmen && type === 'swordwrath' ? 'clubman' : type;
     const upgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
-    const skin = team === 'player' ? this.config.playerEquippedSkins[type] : this.enemySkin;
+    const skin =
+      team === 'player'
+        ? this.config.playerEquippedSkins[type]
+        : this.getEnemyUnitSkins()?.[actualType] || this.getEnemyUnitSkins()?.[type] || this.enemySkin;
     let cost = computeUnitEffectiveStats(actualType, upgrades, skin).cost;
     // Official Tournament Giant Avatar: Giants cost 25% less Gold!
     if (team === 'player' && this.config.tournamentAvatar === 'giant' && type === 'giant') {
@@ -642,6 +822,9 @@ export class GameEngine {
 
   public queueUnit(team: Team, type: OrderUnitType): boolean {
     if (this.finished) return false;
+    // Enforce stage unit bans (e.g. Bonus 1 blocks player training Magikill!)
+    if (team === 'player' && this.getBannedPlayerUnits().includes(type)) return false;
+
     const queue = team === 'player' ? this.playerQueue : this.enemyQueue;
     if (queue.length >= 8) return false;
 
@@ -651,7 +834,10 @@ export class GameEngine {
     if (this.getPopulation(team) + popWeight > MAX_POPULATION) return false;
 
     const upgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
-    const skin = team === 'player' ? this.config.playerEquippedSkins[type] : this.enemySkin;
+    const skin =
+      team === 'player'
+        ? this.config.playerEquippedSkins[type]
+        : this.getEnemyUnitSkins()?.[actualType] || this.getEnemyUnitSkins()?.[type] || this.enemySkin;
     const eff = computeUnitEffectiveStats(actualType, upgrades, skin);
     const cost = this.getTrainCost(team, type);
 
@@ -675,8 +861,10 @@ export class GameEngine {
       if (this.config.difficulty === 'hard') time *= 0.95;
       else if (this.config.difficulty === 'insane') time *= 0.75;
     }
-    const isSuperDM = this.config.tournamentMatchType === 'super_deathmatch';
-    if (isSuperDM) time = Math.max(0.45, time * 0.2);
+    // Authentic Super Deathmatch (Tournament & Multiplayer): 18x near-instant training speed!
+    if (this.isSuperDeathmatch()) {
+      time = Math.max(0.18, time / 18);
+    }
 
     queue.push({
       type,
@@ -690,7 +878,6 @@ export class GameEngine {
   public cancelQueuedUnit(team: Team, type: OrderUnitType): boolean {
     if (this.finished) return false;
     const queue = team === 'player' ? this.playerQueue : this.enemyQueue;
-    // Cancel the most recently queued item of this type (or active one if only one)
     let idx = -1;
     for (let i = queue.length - 1; i >= 0; i--) {
       if (queue[i].type === type) {
@@ -713,7 +900,13 @@ export class GameEngine {
     if (team === 'player') {
       if (this.playerCommand !== cmd) {
         this.playerCommand = cmd;
-        soundEngine.playWarHorn(cmd);
+        const hasSpeartons = this.units.some(
+          (u) =>
+            u.team === 'player' &&
+            u.state !== 'dead' &&
+            (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton')
+        );
+        soundEngine.playWarHorn(cmd, hasSpeartons);
       }
     } else {
       this.enemyCommand = cmd;
@@ -735,24 +928,41 @@ export class GameEngine {
   ): BattleUnit {
     const upgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
     const isOrder = ORDER_UNIT_LIST.includes(type as OrderUnitType);
+    const enemyUnitSkins = this.getEnemyUnitSkins();
     let skin: SkinId =
       options.skin ||
       (team === 'player'
         ? isOrder
           ? this.config.playerEquippedSkins[type as OrderUnitType]
           : 'classic'
-        : this.enemySkin);
+        : enemyUnitSkins?.[type] || this.enemySkin);
 
-    // Hacker.exe chaotic mixed skins!
-    if (team === 'enemy' && this.config.tournamentOpponent?.id === 'hacker_exe' && !options.skin) {
-      const hackerSkins: SkinId[] = ['lava', 'ice', 'voltaic', 'vamp', 'undead', 'pyroblaze'];
-      skin = hackerSkins[Math.floor(Math.random() * hackerSkins.length)];
+    // Hacker.exe chaotic multiSkins + unitScaleOverride hacks!
+    let multiSkins: SkinId[] | undefined;
+    let unitScaleOverride: number | undefined;
+    if (team === 'enemy' && this.config.tournamentOpponent?.id === 'hacker_exe' && !options.skin && type !== 'minion') {
+      const hackerPool: SkinId[] = ['lava', 'ice', 'voltaic', 'vamp', 'undead', 'pyroblaze', 'savage'];
+      const shuffled = [...hackerPool].sort(() => Math.random() - 0.5);
+      skin = shuffled[0];
+      multiSkins = shuffled.slice(0, 2 + Math.floor(Math.random() * 2));
+      if (type !== 'final_boss') {
+        unitScaleOverride = +(0.8 + Math.random() * 0.55).toFixed(2);
+      }
     }
+
+    // Cosmetic skin override (e.g. Stage 5 Leaf-Sword visual look with zero Leaf stat perks!)
+    const enemyCosmetic = team === 'enemy' && !options.skin ? this.getEnemyCosmeticSkin() : undefined;
 
     const statueModel = team === 'player' ? this.playerStatue.model : this.enemyStatue.model;
     const eff = computeUnitEffectiveStats(type, upgrades, skin, statueModel === 'giant');
 
-    // Official SW:L Difficulty & Tournament Avatar HP/DMG scaling
+    // Official SW:L Difficulty, Endless Deads & Tournament Avatar HP/DMG scaling
+    let baseHp = eff.hp;
+    // Endless Deads Spearton Dead scales to canonical 2000 base HP!
+    if (this.config.mode === 'endless_deads' && team === 'enemy' && type === 'spearton_dead') {
+      baseHp = 2000;
+    }
+
     let hpMult = 1;
     let dmgMult = 1;
     // Official Tournament Magikill Avatar: Magikill has 2x HP!
@@ -760,7 +970,6 @@ export class GameEngine {
       hpMult *= 2.0;
     }
     if (team === 'enemy') {
-      // Official SW:L Difficulty Scaling: Hard +30% HP/DMG, Insane +60% HP/DMG
       if (this.config.difficulty === 'hard') {
         hpMult *= 1.3;
         dmgMult *= 1.3;
@@ -779,12 +988,15 @@ export class GameEngine {
       }
     }
 
-    const finalHp = Math.round(eff.hp * hpMult);
+    const finalHp = Math.round(baseHp * hpMult);
+    const id = this.nextUnitIdVal++;
     const unit: BattleUnit = {
-      id: this.nextUnitIdVal++,
+      id,
       type,
       team,
       skin,
+      cosmeticSkin: enemyCosmetic,
+      multiSkins,
       x,
       y: Math.max(
         0.1,
@@ -805,9 +1017,10 @@ export class GameEngine {
       damage: eff.damage * dmgMult,
       attackRange: UNIT_STATS[type].attackRange,
       attackCooldown: eff.attackCooldown,
-      attackTimer: Math.random() * 0.35,
+      attackTimer: 0.08 + ((id * 37) % 100) / 100 * 0.45, // Organic attack phase stagger!
       moveSpeed: eff.speed,
       sizeScale: options.isChampion ? eff.sizeScale * 1.24 : eff.sizeScale,
+      unitScaleOverride,
       state: 'idle',
       animTime: Math.random() * 10,
       attackAnimProgress: 0,
@@ -818,10 +1031,15 @@ export class GameEngine {
       goldCapacity: eff.goldCapacity,
       mineProgress: 0,
       isUserControlled: false,
+      isCrawling: false,
       hasSpear: true,
       leapCooldown: 0,
       headbuttCooldown: 0,
+      headbuttAnimTimer: 0,
+      headbuttHitApplied: false,
       earthquakeCooldown: 0,
+      earthquakeAnimTimer: 0,
+      stompHitApplied: false,
       summonCooldown: 2.0,
       pounceCooldown: 1.5,
       isBlocking: false,
@@ -833,6 +1051,8 @@ export class GameEngine {
       freezeTimer: 0,
       burnTimer: 0,
       burnTickTimer: 0,
+      lavaBurnDmg: 0,
+      lavaBurnTickTimer: 0,
       poisonTimer: 0,
       poisonTickTimer: 0,
       rageTimer: 0,
@@ -846,6 +1066,15 @@ export class GameEngine {
       jumpVz: 0,
       aimAngle: 0.08,
       bowDraw: 0,
+      nockAnimTimer: 0,
+      shieldRecoilTimer: 0,
+      mineAnimTimer: 0,
+      depositAnimTimer: 0,
+      spearThrowAnim: 0,
+      summonAnim: 0,
+      haltClangTimer: 0,
+      idleTime: 0,
+      idleFlourish: 'none',
       ucSelectTimer: 0,
       spawnFade: this.elapsedTime > 0.2 ? 0.05 : 1,
       stuckArrows: [],
@@ -862,6 +1091,7 @@ export class GameEngine {
   public clearManualInput(): void {
     this.bowCharge = 0;
     this.pendingBowShot = false;
+    this.wasDrawingBow = false;
     this.manualInput.left = false;
     this.manualInput.right = false;
     this.manualInput.up = false;
@@ -898,10 +1128,12 @@ export class GameEngine {
       u.ucSelectTimer = 0.48; // Authentic SW:L arm-raise salute & gold ring burst!
       u.aimAngle = 0.14;
       u.bowDraw = 0;
+      u.idleTime = 0;
+      u.idleFlourish = 'none';
       this.controlledUnitId = u.id;
       this.manualCameraControl = false;
       this.introPanTimer = 0;
-      soundEngine.playClick();
+      soundEngine.playUserControl();
     }
   }
 
@@ -923,7 +1155,8 @@ export class GameEngine {
   } {
     const inp = this.manualInput;
     const { groundStartY, groundBandH } = getGroundMetrics(this.viewportHeight);
-    const startZ = 36 * u.sizeScale;
+    const scale = u.sizeScale * (u.unitScaleOverride ?? 1);
+    const startZ = 36 * scale;
     const bowScreenY = groundStartY + u.y * groundBandH - startZ;
 
     let facing: 1 | -1 = u.facing;
@@ -932,33 +1165,32 @@ export class GameEngine {
 
     if (inp.aimMode === 'stick') {
       const sx = inp.aimStickX;
-      const sy = -inp.aimStickY; // positive = aiming up
+      const sy = -inp.aimStickY;
       if (Math.abs(sx) > 0.14) facing = sx >= 0 ? 1 : -1;
       const horiz = Math.max(0.18, Math.abs(sx));
       elev = Math.max(-0.22, Math.min(1.16, Math.atan2(sy, horiz)));
       const mag = Math.max(0.35, Math.min(1, Math.hypot(sx, sy)));
-      power = 0.72 + Math.max(this.bowCharge, mag * 0.88) * 0.50;
+      power = 0.72 + Math.max(this.bowCharge, mag * 0.88) * 0.5;
     } else if (inp.aimMode === 'pointer' && inp.hasPointerAim) {
       const dx = inp.aimWorldX - u.x;
       if (Math.abs(dx) > 12) facing = dx >= 0 ? 1 : -1;
       const absDx = Math.max(24, Math.abs(dx));
       const dz = bowScreenY - inp.aimWorldY;
-      // Exact direct angle toward cursor + gentle ballistic gravity compensation for distant targets
       const rawElev = Math.atan2(dz, absDx);
       const speedEst = 760 * power;
       const tFlight = Math.min(0.85, absDx / speedEst);
       const gravLift = Math.atan2(0.5 * 480 * tFlight * tFlight, absDx) * 0.78;
       elev = Math.max(-0.22, Math.min(1.16, rawElev + gravLift));
     } else {
-      // Spacebar / quick fire without mouse aim: smart auto-lead nearest enemy in front, else crisp forward arc
+      // Spacebar / quick fire without mouse aim: smart auto-lead nearest enemy in front
       let nearestDist = Infinity;
-      let nearestTargetZ = 38;
+      let nearestTargetZ = 42;
       for (const e of this.units) {
         if (e.team === u.team || e.state === 'dead' || e.state === 'garrisoned' || e.state === 'rising') continue;
         const d = (e.x - u.x) * facing;
         if (d > 20 && d < 860 && d < nearestDist) {
           nearestDist = d;
-          nearestTargetZ = 44 * e.sizeScale; // aim cleanly toward head/upper torso!
+          nearestTargetZ = 48 * e.sizeScale * (e.unitScaleOverride ?? 1);
         }
       }
       if (nearestDist < Infinity) {
@@ -1024,12 +1256,12 @@ export class GameEngine {
       window.setTimeout(() => soundEngine.playClip('final_boss_death', 0.95, 100), 650);
       soundEngine.playEarthquake();
       this.shakeAmount = 18;
-      // Slay the final boss!
       const boss = this.units.find((u) => u.id === this.finalBossUnitId);
       if (boss) {
         spawnParticles(this.buildCombatContext(), boss.x, 0.5, 160, 35, 'blood', '#cc1111', 260, 6, 1.0);
         boss.hp = 0;
         boss.state = 'dead';
+        boss.deathKind = 'kneel';
         boss.deathTimer = 4.0;
       }
     }
@@ -1038,6 +1270,135 @@ export class GameEngine {
   public pushBanner(text: string, color = '#f2c94c'): void {
     this.banners.push({ text, color, timer: 3.0 });
     if (this.banners.length > 3) this.banners.shift();
+  }
+
+  private startSpearThrow(unit: BattleUnit, tx: number, ty: number): void {
+    if (!unit.hasSpear || (unit.spearThrowAnim && unit.spearThrowAnim > 0)) return;
+    unit.spearThrowAnim = 0.001;
+    unit.isBlocking = false;
+    if (unit.state === 'attack') {
+      unit.state = 'idle';
+      unit.attackAnimProgress = 0;
+    }
+    this.pendingSpearThrows.set(unit.id, { tx, ty, launched: false });
+  }
+
+  private startSummonRitual(unit: BattleUnit): void {
+    if (unit.summonAnim && unit.summonAnim > 0) return;
+    unit.summonAnim = 0.001;
+    unit.isBlocking = false;
+    if (unit.state === 'attack') {
+      unit.state = 'idle';
+      unit.attackAnimProgress = 0;
+    }
+    if (unit.type === 'magikill') {
+      soundEngine.playMagikillSummon();
+    } else if (unit.type === 'kai_rider') {
+      soundEngine.playKaiAttack();
+    } else if (unit.type === 'deadkai') {
+      soundEngine.playDeadkaiReaper();
+    }
+    this.pendingSummons.set(unit.id, { spawned: false });
+  }
+
+  private completeSummonRitual(ctx: AIUpdateContext, unit: BattleUnit): void {
+    const forwardDir: 1 | -1 = unit.team === 'player' ? 1 : -1;
+    if (unit.type === 'magikill') {
+      const activeMinions = this.units.filter(
+        (u) => u.team === unit.team && u.type === 'minion' && u.summonerId === unit.id && u.state !== 'dead'
+      ).length;
+      const cap = ctx.maxMinionsPerMagikill[unit.team];
+      if (activeMinions >= cap) return;
+      // Official Tournament Magikill Avatar: summons 2 Minions at once!
+      const summonCount =
+        unit.team === 'player' && this.config.tournamentAvatar === 'magikill'
+          ? Math.min(2, cap - activeMinions)
+          : 1;
+      for (let s = 0; s < summonCount; s++) {
+        const sx = Math.max(85, Math.min(WORLD_WIDTH - 85, unit.x + unit.facing * (28 + s * 18)));
+        const sy = Math.max(0.15, Math.min(0.85, unit.y + (Math.random() - 0.5) * 0.2));
+        // NEVER leak Magikill's skin onto summoned Minions (always 'classic') & spawn in 'rising' state!
+        const minion = this.spawnUnit('minion', unit.team, sx, sy, {
+          skin: 'classic',
+          summonerId: unit.id,
+        });
+        minion.state = 'rising';
+        minion.riseProgress = 0;
+        spawnParticles(ctx, sx, sy, 12, 10, 'smoke', '#9d6bff', 85, 5, 0.55);
+      }
+      return;
+    }
+
+    if (unit.type === 'deadkai') {
+      const targetEnemy = findNearestEnemy(ctx, unit, 900);
+      const spawnX = targetEnemy
+        ? Math.max(260, Math.min(WORLD_WIDTH - 260, targetEnemy.x - forwardDir * 110))
+        : Math.max(200, Math.min(WORLD_WIDTH - 200, unit.x + forwardDir * 120));
+      const riser = this.spawnUnit('riser_dead', unit.team, spawnX, 0.25 + Math.random() * 0.5, {
+        skin: 'classic',
+        isSummonedSpell: true,
+      });
+      riser.state = 'rising';
+      riser.riseProgress = 0;
+      spawnParticles(ctx, spawnX, riser.y, 6, 10, 'smoke', '#4b3b2f', 90, 5, 0.55);
+      return;
+    }
+
+    if (unit.type === 'kai_rider') {
+      // Kai Rider kneels and summons 4-6 Riser Deads directly beneath itself ignoring pop cap!
+      // Friendly Kai Rider Risers scale with Endless night!
+      const count = 4 + Math.floor(Math.random() * 3); // 4..6
+      const night = this.config.mode === 'endless_deads' ? this.config.endlessNight || 1 : 1;
+      for (let i = 0; i < count; i++) {
+        const rx = Math.max(180, Math.min(WORLD_WIDTH - 180, unit.x + (Math.random() - 0.5) * 150));
+        const ry = Math.max(0.16, Math.min(0.84, 0.2 + Math.random() * 0.6));
+        const riser = this.spawnUnit('riser_dead', unit.team, rx, ry, {
+          skin: 'classic',
+          isSummonedSpell: true,
+        });
+        if (unit.team === 'player' && this.config.mode === 'endless_deads' && night > 1) {
+          const hpScale = 1 + (night - 1) * 0.12;
+          const dmgScale = 1 + (night - 1) * 0.08;
+          riser.maxHp = Math.round(riser.maxHp * hpScale);
+          riser.hp = riser.maxHp;
+          riser.damage = riser.damage * dmgScale;
+        }
+        riser.state = 'rising';
+        riser.riseProgress = 0;
+        spawnParticles(ctx, rx, ry, 6, 8, 'smoke', '#4b3b2f', 85, 5, 0.55);
+      }
+      ctx.shakeCamera(5.5);
+    }
+  }
+
+  private tryActivateMericBarrier(ctx: AIUpdateContext, unit: BattleUnit): boolean {
+    let st = this.mericBarriers.get(unit.id);
+    if (!st) {
+      st = { active: 0, cd: 0 };
+      this.mericBarriers.set(unit.id, st);
+    }
+    if (st.cd > 0 || st.active > 0) return false;
+    st.active = 3.5;
+    st.cd = 12.0;
+    soundEngine.playSpellCast();
+    ctx.particles.push({
+      x: unit.x,
+      y: unit.y,
+      z: 28,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      size: 95,
+      color: '#72e6ff',
+      alpha: 0.85,
+      life: 0.45,
+      maxLife: 0.45,
+      gravity: 0,
+      kind: 'ring',
+    });
+    spawnParticles(ctx, unit.x, unit.y, 30, 8, 'spark', '#9ef0ff', 100, 3.5, 0.5);
+    addFloatingText(ctx, unit.x, unit.y, 58, 'BARRIER!', '#72e6ff', 0.9, 0.75);
+    return true;
   }
 
   private buildCombatContext(): AIUpdateContext {
@@ -1049,6 +1410,7 @@ export class GameEngine {
       projectiles: this.projectiles,
       particles: this.particles,
       floatingTexts: this.floatingTexts,
+      earthquakeWaves: this.earthquakeWaves,
       playerStatue: this.playerStatue,
       enemyStatue: this.enemyStatue,
       playerCommand: this.playerCommand,
@@ -1064,11 +1426,17 @@ export class GameEngine {
         player: 2 + this.config.playerUpgrades.magikillMinions,
         enemy: 2 + this.enemyUpgrades.magikillMinions,
       },
+      humanControlledUnitId: this.controlledUnitId,
       bloodEnabled: this.bloodEnabled,
       tournamentAvatar: this.config.tournamentAvatar,
       shakeCamera: (amt: number) => {
         this.shakeAmount = Math.max(this.shakeAmount, amt);
       },
+      onHitStop: (dur: number) => {
+        this.hitStopTimer = Math.max(this.hitStopTimer, dur);
+      },
+      addGroundDecal: (decal) => this.addGroundDecal(decal),
+      spawnEarthquakeWave: (caster) => this.spawnEarthquakeWave(caster),
       spawnUnit: (t, team, x, y, opts) => this.spawnUnit(t, team, x, y, opts),
       spawnScrap: (x, y, goldValue) => {
         this.scraps.push({ id: this.nextScrapIdVal++, x, y, goldValue, life: 22 });
@@ -1084,7 +1452,6 @@ export class GameEngine {
         if (killerTeam === 'player' && victim.team === 'enemy') {
           this.kills += 1;
           if (headshot) this.headshots += 1;
-          // Small gold bounty on ambush / endless modes so economy flows!
           if (this.objective !== 'destroy_statue') {
             const bounty = Math.max(12, Math.round(UNIT_STATS[victim.type].population * 22 + 12));
             this.playerGold += bounty;
@@ -1096,13 +1463,14 @@ export class GameEngine {
       onBanner: (text, color) => this.pushBanner(text, color),
       spawnRaiseGold: (team) => {
         const baseX = team === 'player' ? 840 : WORLD_WIDTH - 840;
+        // Official SW:L Raise Gold spawns a rich 5,000 Gold mine!
         this.mines.push({
           id: this.nextMineIdVal++,
           teamSide: team,
           x: baseX + (Math.random() - 0.5) * 110,
           y: 0.45 + (Math.random() - 0.5) * 0.3,
-          gold: 2000,
-          maxGold: 2000,
+          gold: 5000,
+          maxGold: 5000,
           minerIds: [],
         });
       },
@@ -1110,9 +1478,29 @@ export class GameEngine {
         if (buff === 'minerHustle') this.minerHustleTimer[team] = Math.max(this.minerHustleTimer[team], dur);
         else if (buff === 'trainingHaste') this.trainingHasteTimer[team] = Math.max(this.trainingHasteTimer[team], dur);
         else if (buff === 'archidonRain') this.archidonRainTimer[team] = Math.max(this.archidonRainTimer[team], dur);
+        else if (buff === 'healAll') {
+          this.healAllTimer[team] = Math.max(this.healAllTimer[team], dur);
+          this.healAllTick[team] = 1.0;
+        }
       },
       getStatueModel: (team) => (team === 'player' ? this.playerStatue.model : this.enemyStatue.model),
       nextProjectileId: () => this.nextProjIdVal++,
+      startSpearThrow: (unit, tx, ty) => this.startSpearThrow(unit, tx, ty),
+      startSummonRitual: (unit) => this.startSummonRitual(unit),
+      getMagikillMeleeCd: (unitId) => this.magikillMeleeCds.get(unitId) || 0,
+      setMagikillMeleeCd: (unitId, cd) => this.magikillMeleeCds.set(unitId, cd),
+      tryActivateMericBarrier: (unit) => this.tryActivateMericBarrier(this.buildCombatContext(), unit),
+      onRiserEmergenceHit: (riser) => {
+        const c = this.buildCombatContext();
+        spawnParticles(c, riser.x, riser.y, 8, 9, 'smoke', '#594230', 95, 5, 0.5);
+        for (const e of this.units) {
+          if (e.team !== riser.team && e.state !== 'dead' && e.state !== 'garrisoned' && e.state !== 'rising') {
+            if (Math.abs(e.x - riser.x) <= 46) {
+              applyDamageToUnit(c, riser, e, 12, { knockback: 65, stunDuration: 0.75, deathCause: 'melee' });
+            }
+          }
+        }
+      },
     };
   }
 
@@ -1130,7 +1518,10 @@ export class GameEngine {
         const slowDt = rawDt * 0.42;
         if (this.shakeAmount > 0) this.shakeAmount = Math.max(0, this.shakeAmount - rawDt * 18);
         if (this.finaleFocusX !== null) {
-          const desired = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, this.finaleFocusX - this.viewportWidth * 0.5));
+          const desired = Math.max(
+            0,
+            Math.min(WORLD_WIDTH - this.viewportWidth, this.finaleFocusX - this.viewportWidth * 0.5)
+          );
           this.cameraX += (desired - this.cameraX) * Math.min(1, rawDt * 4.5);
         }
         const ctx = this.buildCombatContext();
@@ -1181,6 +1572,11 @@ export class GameEngine {
         if (u.ucSelectTimer && u.ucSelectTimer > 0) u.ucSelectTimer = Math.max(0, u.ucSelectTimer - clampedDt);
         if (u.state === 'dead') {
           u.deathTimer = Math.max(0, u.deathTimer - clampedDt);
+          if (u.jumpZ > 0 || u.jumpVz !== 0) {
+            u.jumpZ = Math.max(0, u.jumpZ + u.jumpVz * clampedDt);
+            u.jumpVz -= 980 * clampedDt;
+            if (u.jumpZ <= 0) u.jumpVz = 0;
+          }
           continue;
         }
         if (u.state === 'rising' && u.riseProgress < 1) {
@@ -1195,7 +1591,6 @@ export class GameEngine {
         const it = this.guestInterp.get(u.id);
         if (it) {
           it.age += clampedDt;
-          // Bounded dead-reckoning during jitter (max 0.22s extrapolation prevents overshoot/rubber-banding!)
           const canPredict = it.age <= 0.22 && (u.state === 'move' || u.state === 'return_gold');
           const predX = it.tx + (canPredict ? it.vx * it.age : 0);
           u.x += (predX - u.x) * blend;
@@ -1203,9 +1598,12 @@ export class GameEngine {
           u.jumpZ += (it.tz - u.jumpZ) * blend;
         }
       }
-      // Smooth local ballistic extrapolation matching Host gravity (540 toxic_glob, 480 arrows/spears)
+      // Smooth local ballistic extrapolation matching Host gravity
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const pr = this.projectiles[i];
+        if (!pr.trail) pr.trail = [];
+        pr.trail.push({ x: pr.x, z: pr.z });
+        if (pr.trail.length > 6) pr.trail.shift();
         const grav = pr.kind === 'toxic_glob' ? 540 : 480;
         pr.x += pr.vx * clampedDt;
         pr.z += pr.vz * clampedDt;
@@ -1249,6 +1647,29 @@ export class GameEngine {
 
     const ctx = this.buildCombatContext();
 
+    // Last Stand Dramatic 1.8s Fake Stone Giant -> Final Boss Smash Reveal!
+    if (this.bossIntroActive) {
+      this.updateFinalBossIntro(ctx, clampedDt);
+    }
+
+    // Decay per-unit auxiliary ability cooldown maps
+    for (const [id, cd] of this.magikillMeleeCds.entries()) {
+      const next = cd - clampedDt;
+      if (next <= 0) this.magikillMeleeCds.delete(id);
+      else this.magikillMeleeCds.set(id, next);
+    }
+    for (const [id, st] of this.mericBarriers.entries()) {
+      if (st.active > 0) {
+        st.active = Math.max(0, st.active - clampedDt);
+        const m = this.units.find((u) => u.id === id && u.state !== 'dead');
+        if (m && Math.random() < 0.28) {
+          spawnParticles(ctx, m.x + (Math.random() - 0.5) * 90, m.y, 18 + Math.random() * 44, 1, 'spark', '#8eeeff', 30, 2.5, 0.3);
+        }
+      }
+      if (st.cd > 0) st.cd = Math.max(0, st.cd - clampedDt);
+      if (st.active <= 0 && st.cd <= 0) this.mericBarriers.delete(id);
+    }
+
     // Cooldowns & Buff timers
     for (const s of Object.keys(this.spellCooldowns) as SpellId[]) {
       if ((this.spellCooldowns[s] || 0) > 0) {
@@ -1266,10 +1687,29 @@ export class GameEngine {
           this.spawnArchidonRainArrows(ctx, team);
         }
       }
+      // Heal All HoT raining beams (100 HP per tick up to 100% HP & cures Poison!)
+      if (this.healAllTimer[team] > 0) {
+        this.healAllTimer[team] = Math.max(0, this.healAllTimer[team] - clampedDt);
+        this.healAllTick[team] -= clampedDt;
+        if (this.healAllTick[team] <= 0) {
+          this.healAllTick[team] = 1.0;
+          for (const u of this.units) {
+            if (u.team === team && u.state !== 'dead') {
+              const before = u.hp;
+              u.hp = Math.min(u.maxHp, u.hp + 100);
+              u.poisonTimer = 0; // Cures Poison, NOT Burn!
+              spawnParticles(ctx, u.x, u.y, 44, 5, 'circle', '#5ef28f', 55, 3.8, 0.55);
+              if (u.hp > before) {
+                addFloatingText(ctx, u.x, u.y, 50, `+${Math.round(u.hp - before)}`, '#5ef28f', 0.85, 0.65);
+              }
+            }
+          }
+        }
+      }
     }
 
-    // Official SW:L Super Deathmatch: +3,000 Gold gifted TWICE (at 60s and 120s)!
-    if (this.config.tournamentMatchType === 'super_deathmatch' && this.superDeathmatchDropsDone < 2) {
+    // Official SW:L Super Deathmatch (Tournament & Multiplayer): +3,000 Gold gifted TWICE (at 60s and 120s)!
+    if (this.isSuperDeathmatch() && this.superDeathmatchDropsDone < 2) {
       this.superDeathmatchTimer -= clampedDt;
       if (this.superDeathmatchTimer <= 0) {
         this.superDeathmatchDropsDone += 1;
@@ -1281,8 +1721,8 @@ export class GameEngine {
       }
     }
 
-    // Passive Statue Gold & Full Skin Set Statue Regeneration (+5 HP periodically)
-    const pRate = computePassiveGoldPerSec(this.playerStatue.crownLevel, !!this.fullSetSkin);
+    // Passive Statue Gold & Full Skin Set Statue Regeneration (+5 HP periodically for BOTH player & enemy!)
+    const pRate = computePassiveGoldPerSec(this.playerStatue.crownLevel, Boolean(this.fullSetSkin));
     this.passiveGoldAcc.player += pRate * clampedDt;
     if (this.passiveGoldAcc.player >= 1) {
       const whole = Math.floor(this.passiveGoldAcc.player);
@@ -1290,7 +1730,9 @@ export class GameEngine {
       this.passiveGoldAcc.player -= whole;
     }
     if (this.enemyStatue.hp > 0) {
-      const eRate = computePassiveGoldPerSec(this.enemyStatue.crownLevel, false) * (this.config.difficulty === 'insane' ? 1.3 : 1.0);
+      const eRate =
+        computePassiveGoldPerSec(this.enemyStatue.crownLevel, this.enemyFullSkinSet) *
+        (this.config.difficulty === 'insane' ? 1.3 : 1.0);
       this.passiveGoldAcc.enemy += eRate * clampedDt;
       if (this.passiveGoldAcc.enemy >= 1) {
         const whole = Math.floor(this.passiveGoldAcc.enemy);
@@ -1303,6 +1745,13 @@ export class GameEngine {
       if (this.statueRegenTimer >= 2.5) {
         this.statueRegenTimer = 0;
         this.playerStatue.hp = Math.min(this.playerStatue.maxHp, this.playerStatue.hp + 5);
+      }
+    }
+    if (this.enemyFullSkinSet && this.enemyStatue.hp > 0 && this.enemyStatue.hp < this.enemyStatue.maxHp) {
+      this.enemyStatueRegenTimer += clampedDt;
+      if (this.enemyStatueRegenTimer >= 2.5) {
+        this.enemyStatueRegenTimer = 0;
+        this.enemyStatue.hp = Math.min(this.enemyStatue.maxHp, this.enemyStatue.hp + 5);
       }
     }
 
@@ -1341,23 +1790,40 @@ export class GameEngine {
       }
     }
 
-    // Statues (Castle Archers, Turret Lasers, Glacial/Burning Auras, Reinforcements)
+    // Statues (Castle Archers, Turret Lasers, Glacial/Burning Auras, Full-Set Voltaic Shield, Reinforcements)
     this.updateStatue(ctx, this.playerStatue, clampedDt);
     if (this.enemyStatue.hp > 0 || this.enemyStatue.crumbleProgress > 0) {
       this.updateStatue(ctx, this.enemyStatue, clampedDt);
     }
 
-    // Enemy Commander AI (disabled in PvP Multiplayer!)
+    // Enemy Commander AI & Enemy User Control micro (disabled in PvP Multiplayer!)
     if (this.enemyStatue.hp > 0 && this.config.mode !== 'multiplayer') {
       this.updateEnemyCommanderAI(ctx, clampedDt);
     }
+    if (this.getEnemyUsesUserControl() && this.config.mode !== 'multiplayer') {
+      this.updateEnemyUserControl(ctx, clampedDt);
+    }
 
-    // Update Units (Timers, Status Effects, Manual Control, AI)
+    // Propagating Earthquake Waves
+    this.updateEarthquakeWaves(ctx, clampedDt);
+
+    // Update Units (Timers, Status Effects, Manual Control, AI, Dead Gravity!)
     for (const u of this.units) {
       this.updateSingleUnit(ctx, u, clampedDt);
     }
-    // Remove expired corpses
-    this.units = this.units.filter((u) => !(u.state === 'dead' && u.deathTimer <= 0));
+    // Remove expired corpses & clean stale maps
+    const aliveIds = new Set<number>();
+    this.units = this.units.filter((u) => {
+      const keep = !(u.state === 'dead' && u.deathTimer <= 0);
+      if (keep) aliveIds.add(u.id);
+      return keep;
+    });
+    for (const id of Array.from(this.pendingSpearThrows.keys())) {
+      if (!aliveIds.has(id)) this.pendingSpearThrows.delete(id);
+    }
+    for (const id of Array.from(this.pendingSummons.keys())) {
+      if (!aliveIds.has(id)) this.pendingSummons.delete(id);
+    }
 
     // Scrap Pickups (Salvage skin)
     const controlled = this.getControlledUnit();
@@ -1381,7 +1847,7 @@ export class GameEngine {
     // Projectiles
     this.updateProjectiles(ctx, clampedDt);
 
-    // Particles & Floating Texts
+    // Particles, Decals & Floating Texts
     this.updateParticlesAndTexts(clampedDt);
 
     // Official SW:L Shared User Control Passive Heal (+10 HP every 5s, cooldown tied to player!)
@@ -1396,7 +1862,7 @@ export class GameEngine {
 
     // Camera follow controlled unit (or track airborne Archidon arrow while holding Block/Track!)
     const maxCamX = Math.max(0, WORLD_WIDTH - this.viewportWidth);
-    if (controlled && !this.manualCameraControl) {
+    if (controlled && !this.manualCameraControl && !this.bossIntroActive) {
       const isArch =
         controlled.type === 'archidon' ||
         controlled.type === 'golden_archidon' ||
@@ -1422,18 +1888,212 @@ export class GameEngine {
     this.checkBattleOutcome(ctx);
   }
 
+  private updateFinalBossIntro(ctx: AIUpdateContext, dt: number): void {
+    this.bossIntroTimer += dt;
+    const fake = this.fakeStoneGiantId !== null ? this.units.find((u) => u.id === this.fakeStoneGiantId) : null;
+    if (fake && fake.state !== 'dead') {
+      fake.x -= 20 * dt;
+      fake.state = 'move';
+      fake.facing = -1;
+    }
+
+    // At 1.05s: Real Final Boss bursts out behind fake Stone Giant and one-shots it!
+    if (this.bossIntroTimer >= 1.05 && !this.finalBossSpawned) {
+      this.finalBossSpawned = true;
+      const boss = this.spawnUnit('final_boss', 'enemy', this.enemyStatue.x + 20, 0.5, { skin: 'classic' });
+      boss.state = 'attack';
+      boss.attackAnimProgress = 0.58;
+      boss.attackDealtHit = true;
+      this.finalBossUnitId = boss.id;
+
+      soundEngine.playTrack('boss');
+      soundEngine.playFinalBossAwaken();
+      soundEngine.playGiantSmash();
+      this.shakeAmount = 22;
+      this.pushBanner('THE FINAL BOSS AWAKENS!!', '#ff3824');
+
+      if (fake && fake.state !== 'dead') {
+        fake.hp = 0;
+        fake.state = 'dead';
+        fake.deathKind = 'ragdoll';
+        fake.deathDir = -1;
+        fake.vx = -380;
+        fake.jumpVz = 280;
+        fake.jumpZ = 10;
+        fake.deathTimer = 2.2;
+        spawnParticles(ctx, fake.x, fake.y, 65, 22, 'smoke', '#a89f94', 180, 7, 0.8);
+        spawnParticles(ctx, fake.x, fake.y, 55, 16, 'blood', '#4f8f3b', 190, 5, 0.65);
+        this.addGroundDecal({ kind: 'crater', x: fake.x, y: fake.y, angle: 0, scale: 1.5, life: 18, maxLife: 18 });
+      }
+      this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, boss.x - this.viewportWidth * 0.62));
+    }
+
+    if (this.bossIntroTimer >= 1.8) {
+      this.bossIntroActive = false;
+      this.fakeStoneGiantId = null;
+      this.enemyCommand = 'attack';
+    }
+  }
+
+  private updateEarthquakeWaves(ctx: AIUpdateContext, dt: number): void {
+    for (let i = this.earthquakeWaves.length - 1; i >= 0; i--) {
+      const w = this.earthquakeWaves[i];
+      const prevProg = w.progress;
+      w.progress = Math.min(w.maxDist, w.progress + w.speed * dt);
+      w.life -= dt;
+
+      // Erupt dirt/rock particles progressively along advancing wave front
+      if (w.progress < w.maxDist && Math.floor(w.progress / 38) > Math.floor(prevProg / 38)) {
+        const fx = w.startX + w.dir * w.progress;
+        ctx.particles.push({
+          x: fx,
+          y: 0.5,
+          z: 0,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          size: 24 + (w.progress / w.maxDist) * 14,
+          color: '#524034',
+          alpha: 1,
+          life: 0.65,
+          maxLife: 0.65,
+          gravity: 0,
+          kind: 'fissure',
+        });
+        spawnParticles(ctx, fx, 0.5, 4, 3, 'smoke', '#8f7763', 75, 5.5, 0.45);
+      }
+
+      const caster = this.units.find((u) => u.id === w.casterId) || null;
+      const enemyTeam: Team = w.team === 'player' ? 'enemy' : 'player';
+
+      // Hit enemies progressively as the wave reaches them!
+      for (const u of this.units) {
+        if (u.team !== enemyTeam || u.state === 'dead' || u.state === 'garrisoned' || u.state === 'rising') continue;
+        if (w.hitUnitIds.includes(u.id)) continue;
+        const dx = (u.x - w.startX) * w.dir;
+        if (dx >= -20 && dx <= w.progress) {
+          w.hitUnitIds.push(u.id);
+          if ((UNIT_STATS[u.type].knockbackResist ?? 0) < 1) {
+            u.jumpVz = Math.max(u.jumpVz, 165 + Math.random() * 55);
+            u.jumpZ = Math.max(u.jumpZ, 3);
+          }
+          // Passing caster applies 1.0x Giant damage + knockback + skin on-hit effects (Lava burn / Pyro tag / Ice slow / Voltaic)!
+          applyDamageToUnit(ctx, caster, u, w.damage, {
+            knockback: 215,
+            knockbackDir: w.dir,
+            stunDuration: 1.45,
+            deathCause: 'earthquake',
+          });
+          // Fallback skin procs if caster died mid-wave
+          if (!caster && w.skin !== 'classic') {
+            if (w.skin === 'ice' && u.type !== 'giant' && u.type !== 'griffon' && u.type !== 'final_boss') {
+              u.slowTimer = Math.max(u.slowTimer, 3.5);
+              if (w.isUserControlled) u.freezeTimer = Math.max(u.freezeTimer, 1.0);
+            } else if (w.skin === 'lava' && w.isUserControlled) {
+              const burnDmg = Math.max(1, Math.round(w.damage * 0.625));
+              u.lavaBurnDmg = Math.max(u.lavaBurnDmg || 0, burnDmg);
+              u.burnTimer = 13.0;
+              u.lavaBurnTickTimer = 4.0;
+            } else if (w.skin === 'pyroblaze' && w.isUserControlled) {
+              u.pyroTags = Math.min(5, u.pyroTags + 1);
+            }
+          }
+        }
+      }
+
+      // Damage enemy barricade once if wave passes it
+      for (let bIdx = 0; bIdx < this.barricades.length; bIdx++) {
+        const b = this.barricades[bIdx];
+        const sentinel = -1000 - bIdx;
+        if ((b.team === 'neutral' || b.team === enemyTeam) && b.hp > 0 && !w.hitUnitIds.includes(sentinel)) {
+          const dx = (b.x - w.startX) * w.dir;
+          if (dx >= 0 && dx <= w.progress) {
+            w.hitUnitIds.push(sentinel);
+            b.hp = Math.max(0, b.hp - Math.round(w.damage * 1.4));
+          }
+        }
+      }
+
+      // Damage enemy statue once if wave reaches it
+      const enemyStatue = enemyTeam === 'player' ? this.playerStatue : this.enemyStatue;
+      if (enemyStatue.hp > 0 && !w.hitUnitIds.includes(-2000)) {
+        const dx = (enemyStatue.x - w.startX) * w.dir;
+        if (dx >= 0 && dx <= w.progress) {
+          w.hitUnitIds.push(-2000);
+          applyDamageToStatue(ctx, enemyStatue, w.damage * 1.5, false);
+        }
+      }
+
+      if (w.life <= 0) {
+        this.earthquakeWaves.splice(i, 1);
+      }
+    }
+  }
+
+  private updateEnemyUserControl(ctx: AIUpdateContext, dt: number): void {
+    this.enemyUcSwitchTimer -= dt;
+    const current =
+      this.enemyControlledUnitId !== null
+        ? this.units.find((u) => u.id === this.enemyControlledUnitId && u.team === 'enemy' && u.state !== 'dead')
+        : null;
+
+    if (!current || this.enemyUcSwitchTimer <= 0) {
+      if (current) current.isUserControlled = false;
+      this.enemyControlledUnitId = null;
+      this.enemyUcSwitchTimer = 6.5 + Math.random() * 3.0;
+
+      // Pick highest-value combat unit actively fighting (prefer Archidon/Giant/Spearton/Swordwrath)
+      const candidates = this.units.filter(
+        (u) =>
+          u.team === 'enemy' &&
+          u.state !== 'dead' &&
+          u.state !== 'garrisoned' &&
+          u.type !== 'miner' &&
+          u.type !== 'minion' &&
+          UNIT_STATS[u.type].canUserControl
+      );
+      if (candidates.length > 0) {
+        candidates.sort((a, b) => {
+          const score = (u: BattleUnit) =>
+            (u.type === 'giant' || u.type === 'griffon' ? 40 : u.type === 'archidon' ? 35 : u.type === 'spearton' ? 30 : 25) -
+            Math.abs(u.x - this.playerStatue.x) * 0.01;
+          return score(b) - score(a);
+        });
+        const pick = candidates[0];
+        pick.isUserControlled = true;
+        pick.ucSelectTimer = 0.45;
+        this.enemyControlledUnitId = pick.id;
+      }
+    }
+
+    // Shared +10 HP / 5s passive UC heal for Enemy UC unit
+    if (this.enemyUcHealTimer > 0) this.enemyUcHealTimer = Math.max(0, this.enemyUcHealTimer - dt);
+    const activeEnemyUc =
+      this.enemyControlledUnitId !== null
+        ? this.units.find((u) => u.id === this.enemyControlledUnitId && u.state !== 'dead')
+        : null;
+    if (activeEnemyUc && activeEnemyUc.hp > 0 && activeEnemyUc.hp < activeEnemyUc.maxHp && this.enemyUcHealTimer <= 0) {
+      this.enemyUcHealTimer = 5.0;
+      const heal = Math.min(10, activeEnemyUc.maxHp - activeEnemyUc.hp);
+      activeEnemyUc.hp += heal;
+      spawnParticles(ctx, activeEnemyUc.x, activeEnemyUc.y, 28, 3, 'circle', '#66ff9e', 50, 3, 0.4);
+    }
+  }
+
   private updateTrainingQueue(team: Team, dt: number): void {
     const queue = team === 'player' ? this.playerQueue : this.enemyQueue;
     if (queue.length === 0) return;
-    const haste = this.trainingHasteTimer[team] > 0 ? 3.0 : 1.0;
+    // Official SW:L Training Haste boosts training speed to 16x (near-instant Super Deathmatch speed)!
+    const haste = this.trainingHasteTimer[team] > 0 ? 16.0 : 1.0;
     queue[0].remaining -= dt * haste;
     if (queue[0].remaining <= 0) {
       const done = queue.shift()!;
       const actualType: UnitType =
         team === 'player' && this.config.useClubmen && done.type === 'swordwrath' ? 'clubman' : done.type;
-      const spawnX = team === 'player' ? 185 : WORLD_WIDTH - 185;
+      // Spawn emerging from behind the garrison rampart (x = 95 player / WORLD_WIDTH - 95 enemy)!
+      const spawnX = team === 'player' ? 95 : WORLD_WIDTH - 95;
       this.spawnUnit(actualType, team, spawnX, 0.28 + Math.random() * 0.44);
-      if (team === 'player') soundEngine.playTrainReady();
+      if (team === 'player') soundEngine.playTrainReady(actualType);
     }
   }
 
@@ -1458,53 +2118,93 @@ export class GameEngine {
       this.pushBanner('ENEMY REINFORCEMENTS!', '#ff4d42');
 
       if (this.config.tournamentOpponent) {
-        this.pushBanner(`${this.config.tournamentOpponent.name}: "${this.config.tournamentOpponent.quotes.halfHp}"`, this.config.tournamentOpponent.accentColor);
+        this.pushBanner(
+          `${this.config.tournamentOpponent.name}: "${this.config.tournamentOpponent.quotes.halfHp}"`,
+          this.config.tournamentOpponent.accentColor
+        );
       }
 
+      // Bonus 1 enemy Statue Turret at 50% HP!
+      if (this.getEnemyHasStatueTurret()) {
+        statue.turretTimer = Math.max(statue.turretTimer, 20);
+        this.pushBanner('ENEMY STATUE TURRET ONLINE!', '#ff5268');
+      }
+
+      const hasFinalBossAt50 = this.getHasFinalBossAt50();
       const reinf =
+        this.config.enemyReinforcementsOverride ||
+        this.config.tournamentOpponent?.reinforcements ||
         this.config.stage?.enemyReinforcements ||
         this.config.weeklyMission?.enemyReinforcements ||
-        (this.config.tournamentOpponent?.id === 'hacker_exe'
+        (hasFinalBossAt50
           ? { final_boss: 1, spearton: 4, archidon: 4 }
           : { spearton: 3, archidon: 4, swordwrath: 4 });
 
+      let spawnedFinalBoss = false;
       for (const [uType, count] of Object.entries(reinf)) {
         const n = count || 0;
         for (let i = 0; i < n; i++) {
-          this.spawnUnit(uType as UnitType, 'enemy', statue.x - 45 - i * 24, 0.25 + (i % 4) * 0.16);
+          const spawned = this.spawnUnit(uType as UnitType, 'enemy', statue.x - 45 - i * 24, 0.25 + (i % 4) * 0.16);
+          if (uType === 'final_boss') {
+            spawnedFinalBoss = true;
+            this.finalBossUnitId = spawned.id;
+          }
         }
+      }
+      // Guarantee Hacker.exe spawns Final Boss at 50% HP even if custom reinforcements didn't list final_boss!
+      if (hasFinalBossAt50 && !spawnedFinalBoss) {
+        const boss = this.spawnUnit('final_boss', 'enemy', statue.x - 50, 0.5, { skin: 'classic' });
+        this.finalBossUnitId = boss.id;
+        spawnedFinalBoss = true;
+      }
+      if (spawnedFinalBoss) {
+        soundEngine.playTrack('boss');
+        soundEngine.playFinalBossAwaken();
+        this.shakeAmount = Math.max(this.shakeAmount, 16);
       }
     }
 
-    // Castle Archers (when enemies approach statue OR when garrisoned!)
+    // Castle Archidons:
+    // Count strictly synced to Math.floor(garrisonedCount / 3) (0 when ungarrisoned!);
+    // Armory upgrade boosts damage +25%/lv from base 13 (NOT archer count!);
+    // Arrow spawn height z = 95 matching parapet; applies Archidon skin effects!
     this.castleFireTimer[statue.team] -= dt;
     if (this.castleFireTimer[statue.team] <= 0) {
       const garrisonedCount = this.units.filter((u) => u.team === statue.team && u.state === 'garrisoned').length;
-      const archers = Math.min(8, 1 + statue.castleArcherLevel + Math.floor(garrisonedCount / 2));
+      const archers = Math.min(8, Math.floor(garrisonedCount / 3));
       const nearbyEnemies = this.units.filter(
         (u) => u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned' && Math.abs(u.x - statue.x) < 760
       );
-      if (nearbyEnemies.length > 0 && (garrisonedCount > 0 || nearbyEnemies.some((e) => Math.abs(e.x - statue.x) < 520))) {
-        this.castleFireTimer[statue.team] = Math.max(0.32, 1.35 / Math.max(1, archers * 0.55));
-        const target = nearbyEnemies[Math.floor(Math.random() * nearbyEnemies.length)];
+      if (archers > 0 && nearbyEnemies.length > 0) {
+        // ~2.0s cadence per archer
+        this.castleFireTimer[statue.team] = Math.max(0.24, 1.9 / archers);
+        // Target nearest approaching enemy
+        nearbyEnemies.sort((a, b) => Math.abs(a.x - statue.x) - Math.abs(b.x - statue.x));
+        const target = nearbyEnemies[0];
         const isFire = statue.castleArcherLevel >= 3;
-        const dx = target.x - (statue.x + (statue.team === 'player' ? -80 : 80));
-        const flightTime = Math.max(0.25, Math.abs(dx) / 760);
         const startX = statue.team === 'player' ? 145 : WORLD_WIDTH - 145;
+        const dx = target.x - startX;
+        const flightTime = Math.max(0.25, Math.abs(dx) / 760);
+        const archSkin =
+          statue.team === 'player'
+            ? this.config.playerEquippedSkins.archidon
+            : this.getEnemyUnitSkins()?.archidon || this.enemySkin;
+        const castleDmg = Math.round(13 * (1 + statue.castleArcherLevel * 0.25));
+
         this.projectiles.push({
           id: this.nextProjIdVal++,
           team: statue.team,
           shooterId: -1,
           shooterType: 'archidon',
-          skin: statue.team === 'player' ? this.config.playerEquippedSkins.archidon : this.enemySkin,
+          skin: archSkin,
           kind: isFire ? 'fire_arrow' : 'arrow',
           x: startX,
           y: 0.45,
-          z: 145,
-          vx: (target.x - startX) / flightTime,
+          z: 95,
+          vx: dx / flightTime,
           vy: (target.y - 0.45) * 0.4,
-          vz: 0.5 * 480 * flightTime - 110 / flightTime,
-          damage: 9 + statue.castleArcherLevel * 4,
+          vz: 0.5 * 480 * flightTime - (95 - 32) / flightTime,
+          damage: castleDmg,
           userControlled: false,
           active: true,
           trail: [],
@@ -1512,40 +2212,54 @@ export class GameEngine {
         });
         soundEngine.playBowShoot();
       } else {
-        this.castleFireTimer[statue.team] = 0.4;
+        this.castleFireTimer[statue.team] = 0.35;
       }
     }
 
-    // Statue Turret Laser Spell!
+    // Statue Turret Spell: fires 2 eye lasers at close-range enemies (range = 420px, outranged by Archidons!)
     if (statue.turretTimer > 0) {
       statue.turretTimer = Math.max(0, statue.turretTimer - dt);
       statue.turretFireCooldown -= dt;
       if (statue.turretFireCooldown <= 0) {
-        const target = this.units.find(
-          (u) => u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned' && Math.abs(u.x - statue.x) < 920
-        );
-        if (target) {
-          statue.turretFireCooldown = 0.28;
+        const closeTargets = this.units
+          .filter(
+            (u) =>
+              u.team === enemyTeam &&
+              u.state !== 'dead' &&
+              u.state !== 'garrisoned' &&
+              Math.abs(u.x - statue.x) <= 420
+          )
+          .sort((a, b) => Math.abs(a.x - statue.x) - Math.abs(b.x - statue.x));
+        if (closeTargets.length > 0) {
+          statue.turretFireCooldown = 0.32;
           soundEngine.playLightning();
-          ctx.projectiles.push({
-            id: this.nextProjIdVal++,
-            team: statue.team,
-            shooterId: -1,
-            shooterType: 'magikill',
-            skin: 'classic',
-            kind: 'turret_laser',
-            x: statue.x,
-            y: 0.5,
-            z: 155,
-            vx: target.x,
-            vy: target.y,
-            vz: 30,
-            damage: 24,
-            userControlled: false,
-            active: true,
-            trail: [],
-          });
-          applyDamageToUnit(ctx, null, target, 24, { isMagic: true, fromSkinProc: true });
+          const t1 = closeTargets[0];
+          const t2 = closeTargets[1] || t1;
+          const eyes: Array<{ ox: number; target: BattleUnit }> = [
+            { ox: -10, target: t1 },
+            { ox: 10, target: t2 },
+          ];
+          for (const eye of eyes) {
+            ctx.projectiles.push({
+              id: this.nextProjIdVal++,
+              team: statue.team,
+              shooterId: -1,
+              shooterType: 'magikill',
+              skin: 'classic',
+              kind: 'turret_laser',
+              x: statue.x + eye.ox,
+              y: 0.5,
+              z: 160,
+              vx: eye.target.x,
+              vy: eye.target.y,
+              vz: 32,
+              damage: 14,
+              userControlled: false,
+              active: true,
+              trail: [],
+            });
+            applyDamageToUnit(ctx, null, eye.target, 14, { isMagic: true, fromSkinProc: true });
+          }
         }
       }
     }
@@ -1556,14 +2270,60 @@ export class GameEngine {
       if (statue.auraTimer >= 1.5) {
         statue.auraTimer = 0;
         for (const u of this.units) {
-          if (u.team === enemyTeam && u.state !== 'dead' && Math.abs(u.x - statue.x) < 280) {
+          if (u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned' && Math.abs(u.x - statue.x) < 280) {
             if (statue.texture === 'glacial') {
-              u.slowTimer = Math.max(u.slowTimer, 2.5);
-              spawnParticles(ctx, u.x, u.y, 24, 3, 'ice', '#a8ebff', 60, 3, 0.4);
+              // Periodically brief-freeze (0.6s) + slow nearby non-living-Giant enemies!
+              const livingGiant = u.type === 'giant' || u.type === 'griffon' || u.type === 'final_boss';
+              if (!livingGiant) {
+                u.slowTimer = Math.max(u.slowTimer, 2.5);
+                u.freezeTimer = Math.max(u.freezeTimer, 0.6);
+                spawnParticles(ctx, u.x, u.y, 24, 4, 'ice', '#a8ebff', 65, 3.2, 0.45);
+              }
             } else {
               applyDamageToUnit(ctx, null, u, 27, { isMagic: true, fromSkinProc: true });
               spawnParticles(ctx, u.x, u.y, 24, 4, 'spark', '#ff6e1a', 80, 3.5, 0.4);
             }
+          }
+        }
+      }
+    }
+
+    // Full-Set Statue Voltaic Defence Shield: strikes nearby attackers with lightning!
+    if (statue.skinOverride === 'voltaic') {
+      this.voltaicShieldCd[statue.team] = Math.max(0, this.voltaicShieldCd[statue.team] - dt);
+      if (this.voltaicShieldCd[statue.team] <= 0) {
+        const attackers = this.units
+          .filter(
+            (u) =>
+              u.team === enemyTeam &&
+              u.state !== 'dead' &&
+              u.state !== 'garrisoned' &&
+              Math.abs(u.x - statue.x) <= 265
+          )
+          .sort((a, b) => Math.abs(a.x - statue.x) - Math.abs(b.x - statue.x));
+        if (attackers.length > 0) {
+          this.voltaicShieldCd[statue.team] = 2.2;
+          const maxHits = Math.min(2, attackers.length);
+          for (let i = 0; i < maxHits; i++) {
+            const target = attackers[i];
+            soundEngine.playLightning();
+            ctx.particles.push({
+              x: target.x,
+              y: target.y,
+              z: 0,
+              vx: 0,
+              vy: 0,
+              vz: 0,
+              size: 16,
+              color: '#78ecff',
+              alpha: 1,
+              life: 0.3,
+              maxLife: 0.3,
+              gravity: 0,
+              kind: 'lightning',
+            });
+            spawnParticles(ctx, target.x, target.y, 24, 8, 'spark', '#8ee6ff', 135, 3.5, 0.4);
+            applyDamageToUnit(ctx, null, target, 38, { isMagic: true, stunDuration: 0.45, fromSkinProc: true });
           }
         }
       }
@@ -1574,10 +2334,13 @@ export class GameEngine {
     const enemyTeam: Team = team === 'player' ? 'enemy' : 'player';
     const enemies = this.units.filter((u) => u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned');
     const dir = team === 'player' ? 1 : -1;
-    const count = this.getStatueModel(team) === 'archidon' ? 6 : 4;
-    // Official SW:L: Archidon Rain arrows deal 2.5x the team's Archidon arrow damage!
+    // Archidon Statue doubles BOTH duration (20s vs 10s) AND arrow volley count (2x: 8 vs 4)!
+    const count = this.getStatueModel(team) === 'archidon' ? 8 : 4;
     const archUpgrades = team === 'player' ? this.config.playerUpgrades : this.enemyUpgrades;
-    const archSkin = team === 'player' ? this.config.playerEquippedSkins.archidon : this.enemySkin;
+    const archSkin =
+      team === 'player'
+        ? this.config.playerEquippedSkins.archidon
+        : this.getEnemyUnitSkins()?.archidon || this.enemySkin;
     const rainDmg = Math.round(computeUnitEffectiveStats('archidon', archUpgrades, archSkin).damage * 2.5);
 
     for (let i = 0; i < count; i++) {
@@ -1585,10 +2348,11 @@ export class GameEngine {
       const dropX = target
         ? target.x + (Math.random() - 0.5) * 140
         : (team === 'player' ? WORLD_WIDTH * 0.65 : WORLD_WIDTH * 0.35) + (Math.random() - 0.5) * 400;
+      // Mark Archidon Rain arrows with shooterId: -2 so they NEVER damage enemy Statue!
       ctx.projectiles.push({
         id: this.nextProjIdVal++,
         team,
-        shooterId: -1,
+        shooterId: -2,
         shooterType: 'archidon',
         skin: archSkin,
         kind: 'fire_arrow',
@@ -1614,25 +2378,85 @@ export class GameEngine {
     this.aiDecisionTimer -= dt;
     if (this.aiDecisionTimer > 0) return;
     const diff = this.config.difficulty;
-    this.aiDecisionTimer = diff === 'insane' ? 1.1 : diff === 'hard' ? 1.5 : 2.1;
+    const style =
+      this.config.stage?.aiStyle ||
+      this.config.weeklyMission?.aiStyle ||
+      this.config.tournamentOpponent?.aiStyle ||
+      'balanced';
+
+    this.aiDecisionTimer =
+      style === 'hacker'
+        ? 0.85
+        : style === 'boss'
+        ? 1.05
+        : diff === 'insane'
+        ? 1.1
+        : diff === 'hard'
+        ? 1.5
+        : 2.1;
+
+    // Hacker.exe cheating gold trickle
+    if (style === 'hacker') {
+      this.enemyGold += 65;
+    }
 
     const enemyUnits = this.units.filter((u) => u.team === 'enemy' && u.state !== 'dead');
-    const enemyMiners = enemyUnits.filter((u) => u.type === 'miner').length + this.enemyQueue.filter((q) => q.type === 'miner').length;
+    const enemyMiners =
+      enemyUnits.filter((u) => u.type === 'miner').length + this.enemyQueue.filter((q) => q.type === 'miner').length;
     const enemyCombat = enemyUnits.filter((u) => u.type !== 'miner' && u.type !== 'minion');
     const playerCombat = this.units.filter((u) => u.team === 'player' && u.state !== 'dead' && u.type !== 'miner');
 
-    const desiredMiners = diff === 'insane' ? 6 : diff === 'hard' ? 5 : 4;
-    const allowedOrder = this.enemyAllowedUnits.filter((u) => ORDER_UNIT_LIST.includes(u as OrderUnitType)) as OrderUnitType[];
+    const desiredMiners =
+      style === 'passive'
+        ? 3
+        : this.isSuperDeathmatch()
+        ? 0
+        : diff === 'insane'
+        ? 6
+        : diff === 'hard'
+        ? 5
+        : 4;
+    const allowedOrder = this.enemyAllowedUnits.filter((u) =>
+      ORDER_UNIT_LIST.includes(u as OrderUnitType)
+    ) as OrderUnitType[];
     const allowedSpecial = this.enemyAllowedUnits.filter((u) => !ORDER_UNIT_LIST.includes(u as OrderUnitType));
 
-    // Train miners first
+    // Train miners first, then style-weighted combat units!
     if (enemyMiners < desiredMiners && allowedOrder.includes('miner')) {
       this.queueUnit('enemy', 'miner');
     } else if (this.enemyQueue.length < 4 && this.getPopulation('enemy') < MAX_POPULATION - 2) {
       const combatChoices = allowedOrder.filter((u) => u !== 'miner');
-      if (combatChoices.length > 0 && (allowedSpecial.length === 0 || Math.random() < 0.7)) {
-        const pick = combatChoices[Math.floor(Math.random() * combatChoices.length)];
-        this.queueUnit('enemy', pick);
+      if (combatChoices.length > 0 && (allowedSpecial.length === 0 || Math.random() < 0.72)) {
+        let pick: OrderUnitType | null = null;
+
+        if (style === 'giant_push' && combatChoices.includes('giant')) {
+          // Save for Giants when close to affordable, screen with Speartons!
+          const giantCost = this.getTrainCost('enemy', 'giant');
+          if (this.enemyGold >= giantCost) pick = 'giant';
+          else if (this.enemyGold >= giantCost * 0.68 && enemyCombat.length >= 2) pick = null; // save gold for Giant
+          else if (combatChoices.includes('spearton') && Math.random() < 0.65) pick = 'spearton';
+        } else if (style === 'archer_spam' && combatChoices.includes('archidon')) {
+          pick = Math.random() < 0.68 ? 'archidon' : combatChoices[Math.floor(Math.random() * combatChoices.length)];
+        } else if (style === 'mage_army' && combatChoices.includes('magikill')) {
+          const mkCost = this.getTrainCost('enemy', 'magikill');
+          if (this.enemyGold >= mkCost && Math.random() < 0.6) pick = 'magikill';
+          else if (this.enemyGold >= mkCost * 0.7 && enemyCombat.length >= 2) pick = null;
+          else if (combatChoices.includes('spearton') && Math.random() < 0.55) pick = 'spearton';
+        } else if (style === 'rush' && combatChoices.includes('swordwrath')) {
+          pick = Math.random() < 0.6 ? 'swordwrath' : combatChoices[Math.floor(Math.random() * combatChoices.length)];
+        } else if (style === 'turtle' && combatChoices.includes('spearton')) {
+          pick = Math.random() < 0.55 ? 'spearton' : combatChoices.includes('archidon') ? 'archidon' : combatChoices[0];
+        } else if ((style === 'boss' || style === 'hacker') && combatChoices.length > 1) {
+          const heavyPool = combatChoices.filter((u) => u === 'giant' || u === 'magikill' || u === 'spearton' || u === 'archidon');
+          const pool = heavyPool.length > 0 ? heavyPool : combatChoices;
+          pick = pool[Math.floor(Math.random() * pool.length)];
+        } else {
+          pick = combatChoices[Math.floor(Math.random() * combatChoices.length)];
+        }
+
+        if (pick) {
+          this.queueUnit('enemy', pick);
+        }
       } else if (allowedSpecial.length > 0 && this.enemyGold >= 160) {
         const pick = allowedSpecial[Math.floor(Math.random() * allowedSpecial.length)];
         const cost = pick === 'giant_dead' ? 750 : pick === 'deadkai' ? 600 : pick === 'meric' ? 400 : 140;
@@ -1643,18 +2467,34 @@ export class GameEngine {
       }
     }
 
-    // Command decisions (Attack / Defend / Garrison)
+    // Command decisions (Attack / Defend / Garrison) per AIStyle!
     const threatNearBase = playerCombat.some((u) => u.x > WORLD_WIDTH - 850);
-    const style = this.config.stage?.aiStyle || this.config.tournamentOpponent?.aiStyle || 'balanced';
+    if (style === 'passive') {
+      this.enemyCommand = threatNearBase && enemyCombat.length === 0 ? 'garrison' : 'defend';
+      return;
+    }
+
     this.aiAttackWaveThreshold =
-      style === 'rush' ? 3 : style === 'turtle' ? 8 : style === 'passive' ? 6 : 5;
+      style === 'rush'
+        ? 3
+        : style === 'turtle'
+        ? 8
+        : style === 'archer_spam'
+        ? 6
+        : style === 'giant_push' || style === 'mage_army' || style === 'hacker'
+        ? 4
+        : 5;
     if (diff === 'insane') this.aiAttackWaveThreshold = Math.max(3, this.aiAttackWaveThreshold - 1);
+
+    const hasHeavyPush =
+      (style === 'giant_push' && enemyCombat.filter((u) => u.type === 'giant').length >= 2) ||
+      (style === 'mage_army' && enemyCombat.filter((u) => u.type === 'magikill').length >= 2);
 
     if (threatNearBase && enemyCombat.length === 0 && enemyMiners > 0) {
       this.enemyCommand = 'garrison';
     } else if (threatNearBase) {
       this.enemyCommand = 'defend';
-    } else if (enemyCombat.length >= this.aiAttackWaveThreshold) {
+    } else if (enemyCombat.length >= this.aiAttackWaveThreshold || hasHeavyPush) {
       this.enemyCommand = 'attack';
     } else if (enemyCombat.length <= 1 && this.enemyCommand === 'attack') {
       this.enemyCommand = 'defend';
@@ -1664,7 +2504,7 @@ export class GameEngine {
     if (this.config.tournamentOpponent && this.config.tournamentOpponent.spells.length > 0) {
       this.aiSpellTimer -= this.aiDecisionTimer;
       if (this.aiSpellTimer <= 0 && enemyCombat.length >= 2) {
-        this.aiSpellTimer = diff === 'insane' ? 24 : 38;
+        this.aiSpellTimer = style === 'hacker' ? 18 : diff === 'insane' ? 24 : 38;
         const opp = this.config.tournamentOpponent;
         const sp = opp.spells[Math.floor(Math.random() * opp.spells.length)];
         castSpell(ctx, 'enemy', sp);
@@ -1682,8 +2522,33 @@ export class GameEngine {
       u.ucSelectTimer = Math.max(0, u.ucSelectTimer - dt);
     }
 
+    // Dead units STILL update gravity, horizontal velocity drag, ground bounce & tumble instead of freezing mid-air!
     if (u.state === 'dead') {
       u.deathTimer -= dt;
+      if (u.hitFlashTimer > 0) u.hitFlashTimer = Math.max(0, u.hitFlashTimer - dt);
+      if (u.jumpZ > 0 || u.jumpVz !== 0) {
+        u.jumpZ += u.jumpVz * dt;
+        u.jumpVz -= 980 * dt;
+        if (u.jumpZ <= 0) {
+          u.jumpZ = 0;
+          if (Math.abs(u.jumpVz) > 140) {
+            u.jumpVz = -u.jumpVz * 0.24;
+            u.vx *= 0.55;
+            spawnParticles(ctx, u.x, u.y, 2, 4, 'smoke', '#8a7a68', 60, 3.5, 0.35);
+          } else {
+            u.jumpVz = 0;
+            u.vx *= 0.45;
+          }
+        }
+      }
+      if (Math.abs(u.vx) > 2) {
+        u.x += u.vx * dt;
+        const drag = u.jumpZ > 0 ? 0.65 : 0.03;
+        u.vx *= Math.pow(drag, dt);
+        u.x = Math.max(70, Math.min(WORLD_WIDTH - 70, u.x));
+      } else {
+        u.vx = 0;
+      }
       return;
     }
 
@@ -1693,24 +2558,122 @@ export class GameEngine {
     if (u.leapCooldown > 0) u.leapCooldown = Math.max(0, u.leapCooldown - dt);
     if (u.headbuttCooldown > 0) u.headbuttCooldown = Math.max(0, u.headbuttCooldown - dt);
     if (u.earthquakeCooldown > 0) u.earthquakeCooldown = Math.max(0, u.earthquakeCooldown - dt);
-    if (u.earthquakeAnimTimer && u.earthquakeAnimTimer > 0) u.earthquakeAnimTimer = Math.max(0, u.earthquakeAnimTimer - dt);
     if (u.summonCooldown > 0) u.summonCooldown = Math.max(0, u.summonCooldown - dt);
     if (u.pounceCooldown > 0) u.pounceCooldown = Math.max(0, u.pounceCooldown - dt);
     if (u.rageTimer > 0) u.rageTimer = Math.max(0, u.rageTimer - dt);
     if (u.madnessTimer > 0) u.madnessTimer = Math.max(0, u.madnessTimer - dt);
     if (u.slowTimer > 0) u.slowTimer = Math.max(0, u.slowTimer - dt);
     if (u.freezeTimer > 0) u.freezeTimer = Math.max(0, u.freezeTimer - dt);
+    if (u.nockAnimTimer && u.nockAnimTimer > 0) u.nockAnimTimer = Math.max(0, u.nockAnimTimer - dt);
+    if (u.shieldRecoilTimer && u.shieldRecoilTimer > 0) u.shieldRecoilTimer = Math.max(0, u.shieldRecoilTimer - dt);
+    if (u.mineAnimTimer && u.mineAnimTimer > 0) u.mineAnimTimer = Math.max(0, u.mineAnimTimer - dt);
+    if (u.depositAnimTimer && u.depositAnimTimer > 0) u.depositAnimTimer = Math.max(0, u.depositAnimTimer - dt);
+    if (u.haltClangTimer && u.haltClangTimer > 0) u.haltClangTimer = Math.max(0, u.haltClangTimer - dt);
+
     if (u.stunTimer > 0) {
       u.stunTimer = Math.max(0, u.stunTimer - dt);
-      if (u.stunTimer <= 0 && u.state === 'stunned') u.state = 'idle';
+      if (u.stunTimer <= 0 && u.state === 'stunned') {
+        u.state = u.isCrawling ? 'crawling' : 'idle';
+      }
     }
-    // Official Tournament Spearton Avatar: thrown spear regenerates automatically after 10 seconds!
-    if (
-      !u.hasSpear &&
-      u.team === 'player' &&
-      this.config.tournamentAvatar === 'spearton' &&
-      (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton')
-    ) {
+
+    // Giant / Boss Earthquake Stomp timing sync: spawn EarthquakeWave at visual stomp touchdown (giantStompP >= 0.56)!
+    if (u.earthquakeAnimTimer && u.earthquakeAnimTimer > 0) {
+      u.earthquakeAnimTimer = Math.max(0, u.earthquakeAnimTimer - dt);
+      const stompP = 1 - u.earthquakeAnimTimer / 0.72;
+      if (!u.stompHitApplied && stompP >= 0.56) {
+        u.stompHitApplied = true;
+        soundEngine.playGiantStomp();
+        soundEngine.playEarthquake();
+        this.shakeAmount = Math.max(this.shakeAmount, u.type === 'final_boss' || u.type === 'griffon' ? 15 : 11);
+        this.spawnEarthquakeWave(u);
+      }
+      if (u.earthquakeAnimTimer <= 0) {
+        u.stompHitApplied = false;
+      }
+    }
+
+    // Spearton Headbutt timing sync: impact at progress >= 0.42 (decoupled from state = 'attack'!)
+    if (u.headbuttAnimTimer && u.headbuttAnimTimer > 0) {
+      u.headbuttAnimTimer = Math.max(0, u.headbuttAnimTimer - dt);
+      const hbProgress = 1 - u.headbuttAnimTimer / 0.45;
+      if (!u.headbuttHitApplied && hbProgress >= 0.42) {
+        u.headbuttHitApplied = true;
+        soundEngine.playHeadbutt();
+        // Prefer nearest enemy ahead within 95px
+        let target: BattleUnit | null = null;
+        let bestD = 95;
+        for (const e of this.units) {
+          if (e.team === u.team || e.state === 'dead' || e.state === 'garrisoned' || e.state === 'rising') continue;
+          const relX = (e.x - u.x) * u.facing;
+          if (relX >= -20 && relX <= bestD) {
+            bestD = relX;
+            target = e;
+          }
+        }
+        if (target) {
+          applyDamageToUnit(ctx, u, target, u.damage * 1.15, {
+            knockback: 220,
+            knockbackDir: u.facing,
+            stunDuration: 1.5,
+            deathCause: 'melee',
+          });
+          spawnParticles(ctx, target.x, target.y, 44, 8, 'spark', '#ffe052', 130, 3.8, 0.45);
+          addFloatingText(ctx, target.x, target.y, 56, 'HEADBUTT!', '#ffaa33', 1.1, 0.85);
+          if (u.id === this.controlledUnitId) {
+            this.shakeAmount = Math.max(this.shakeAmount, 4.2);
+            this.hitStopTimer = 0.028;
+          }
+        }
+      }
+      if (u.headbuttAnimTimer <= 0) {
+        u.headbuttHitApplied = false;
+      }
+    }
+
+    // Spearton Spear Throw 0.42s windup -> launches spinning javelin at 0.52 progress!
+    if (u.spearThrowAnim && u.spearThrowAnim > 0) {
+      u.spearThrowAnim += dt / 0.42;
+      const pending = this.pendingSpearThrows.get(u.id);
+      if (u.spearThrowAnim >= 0.52 && pending && !pending.launched) {
+        pending.launched = true;
+        u.hasSpear = false;
+        if (
+          u.type === 'golden_spearton' ||
+          (u.team === 'player' && this.config.tournamentAvatar === 'spearton')
+        ) {
+          u.spearRegenTimer = 10.0;
+        }
+        fireProjectileFromUnit(ctx, u, pending.tx, pending.ty, 'spear');
+      }
+      if (u.spearThrowAnim >= 1) {
+        u.spearThrowAnim = 0;
+        this.pendingSpearThrows.delete(u.id);
+      }
+    }
+
+    // Magikill / Deadkai / Kai Rider 0.75s Summon Ritual -> spawns Minions/Risers at 0.55 progress!
+    if (u.summonAnim && u.summonAnim > 0) {
+      const dur = u.type === 'kai_rider' ? 0.9 : 0.75;
+      u.summonAnim += dt / dur;
+      const pending = this.pendingSummons.get(u.id);
+      if (u.summonAnim >= 0.55 && pending && !pending.spawned) {
+        pending.spawned = true;
+        this.completeSummonRitual(ctx, u);
+      }
+      if (u.summonAnim >= 1) {
+        u.summonAnim = 0;
+        this.pendingSummons.delete(u.id);
+      }
+    }
+
+    // Golden Spearton ALWAYS regenerates spear in 10s in ALL modes (+ Tournament Spearton Avatar for player Speartons)!
+    const canRegenSpear =
+      u.type === 'golden_spearton' ||
+      (u.team === 'player' &&
+        this.config.tournamentAvatar === 'spearton' &&
+        (u.type === 'spearton' || u.type === 'elite_spearton'));
+    if (!u.hasSpear && canRegenSpear && !(u.spearThrowAnim && u.spearThrowAnim > 0)) {
       if ((u.spearRegenTimer || 0) <= 0) u.spearRegenTimer = 10.0;
       u.spearRegenTimer = Math.max(0, (u.spearRegenTimer || 0) - dt);
       if (u.spearRegenTimer <= 0) {
@@ -1720,24 +2683,39 @@ export class GameEngine {
       }
     }
 
-    // Burn DoT (Lava skin)
+    // Burn DoT (Lava skin exact 62.5% attacker dmg every 4.0s for 13s; generic Lightning Storm burn fallback!)
     if (u.burnTimer > 0) {
-      u.burnTimer -= dt;
-      u.burnTickTimer -= dt;
-      if (u.burnTickTimer <= 0) {
-        u.burnTickTimer = 0.65;
-        u.hp -= 8;
-        spawnParticles(ctx, u.x, u.y, 26, 2, 'spark', '#ff6d1f', 45, 3, 0.3);
-        if (u.hp <= 0) {
-          handleUnitDeath(ctx, u, null, false);
-          return;
+      u.burnTimer = Math.max(0, u.burnTimer - dt);
+      if (u.lavaBurnDmg && u.lavaBurnDmg > 0) {
+        u.lavaBurnTickTimer = (u.lavaBurnTickTimer ?? 4.0) - dt;
+        if (u.lavaBurnTickTimer <= 0 && u.burnTimer > 0) {
+          u.lavaBurnTickTimer = 4.0;
+          u.hp -= u.lavaBurnDmg;
+          spawnParticles(ctx, u.x, u.y, 26, 4, 'spark', '#ff6d1f', 55, 3.2, 0.35);
+          addFloatingText(ctx, u.x, u.y, 40 * u.sizeScale, `-${u.lavaBurnDmg}`, '#ff7b24', 0.85, 0.65);
+          if (u.hp <= 0) {
+            handleUnitDeath(ctx, u, null, false, { deathCause: 'dot' });
+            return;
+          }
+        }
+        if (u.burnTimer <= 0) u.lavaBurnDmg = 0;
+      } else {
+        u.burnTickTimer -= dt;
+        if (u.burnTickTimer <= 0) {
+          u.burnTickTimer = 1.0;
+          u.hp -= 8;
+          spawnParticles(ctx, u.x, u.y, 26, 2, 'spark', '#ff6d1f', 45, 3, 0.3);
+          if (u.hp <= 0) {
+            handleUnitDeath(ctx, u, null, false, { deathCause: 'dot' });
+            return;
+          }
         }
       }
     }
 
     // Poison DoT (Toxic Dead / Pouncer Dead — Vamp skin is immune!)
     if (u.poisonTimer > 0) {
-      if (u.skin === 'vamp') {
+      if (unitHasSkin(u, 'vamp')) {
         u.poisonTimer = 0;
       } else {
         u.poisonTimer -= dt;
@@ -1747,14 +2725,14 @@ export class GameEngine {
           u.hp -= 6;
           spawnParticles(ctx, u.x, u.y, 24, 2, 'circle', '#74db35', 40, 3, 0.35);
           if (u.hp <= 0) {
-            handleUnitDeath(ctx, u, null, false);
+            handleUnitDeath(ctx, u, null, false, { deathCause: 'dot' });
             return;
           }
         }
       }
     }
 
-    // Jump / Leap / Pounce physics (crisp synced arc gravity for Swordwrath Leap!)
+    // Jump / Leap / Pounce physics
     const leapGrav = u.state === 'leap' ? 1240 : 980;
     if (u.jumpZ > 0 || u.jumpVz !== 0) {
       u.jumpZ += u.jumpVz * dt;
@@ -1763,25 +2741,36 @@ export class GameEngine {
         u.jumpZ = 0;
         u.jumpVz = 0;
         if (u.state === 'leap') {
-          // Crisp touchdown stop — never slide past target!
           u.vx *= 0.18;
           spawnParticles(ctx, u.x + u.facing * 18, u.y, 3, 7, 'smoke', '#b8a890', 95, 4.5, 0.38);
         } else if (u.state === 'pouncing') {
           u.state = 'idle';
-          const target = findNearestEnemy(ctx, u, 85);
-          if (target) {
-            applyDamageToUnit(ctx, u, target, u.damage * 1.4, { stunDuration: 1.0 });
-            if (target.skin !== 'vamp') target.poisonTimer = Math.max(target.poisonTimer, 4.0);
+          u.vx *= 0.22;
+          // Pouncer Dead stuns up to 2 targets on landing with toxic shockwave!
+          const pounceTargets = this.units
+            .filter(
+              (e) =>
+                e.team !== u.team &&
+                e.state !== 'dead' &&
+                e.state !== 'garrisoned' &&
+                e.state !== 'rising' &&
+                Math.abs(e.x - u.x) <= 90
+            )
+            .sort((a, b) => Math.abs(a.x - u.x) - Math.abs(b.x - u.x))
+            .slice(0, 2);
+          spawnParticles(ctx, u.x, u.y, 8, 9, 'circle', '#7ae038', 110, 4, 0.45);
+          for (const pt of pounceTargets) {
+            applyDamageToUnit(ctx, u, pt, u.damage * 1.4, { stunDuration: 1.0, deathCause: 'melee' });
+            if (!unitHasSkin(pt, 'vamp')) pt.poisonTimer = Math.max(pt.poisonTimer, 4.0);
           }
         }
       }
     }
 
-    // Horizontal ballistic motion during airborne leap vs ground knockback decay
+    // Horizontal ballistic motion during airborne leap/pounce vs ground knockback decay
     if (Math.abs(u.vx) > 2) {
       u.x += u.vx * dt;
-      if (u.state === 'leap' && u.jumpZ > 0) {
-        // Maintain calibrated ballistic horizontal velocity while airborne
+      if ((u.state === 'leap' || u.state === 'pouncing') && u.jumpZ > 0) {
         u.vx *= Math.pow(0.86, dt);
       } else {
         u.vx *= Math.pow(0.04, dt);
@@ -1790,20 +2779,69 @@ export class GameEngine {
       u.vx = 0;
     }
 
-    // Clamp world bounds
-    u.x = Math.max(100, Math.min(WORLD_WIDTH - 100, u.x));
+    // Clamp world bounds (allow newly trained units to walk cleanly out from x = 95 / WORLD_WIDTH - 95!)
+    u.x = Math.max(70, Math.min(WORLD_WIDTH - 70, u.x));
     u.y = Math.max(0.1, Math.min(0.9, u.y));
 
-    if (u.isUserControlled) {
+    const prevState = u.state;
+    if (u.id === this.controlledUnitId) {
       this.updateUserControlledUnit(ctx, u, dt);
     } else {
       updateUnitAI(ctx, u, dt);
     }
+
+    // Spearton Halt Clang: set haltClangTimer = 0.25 on move -> idle transition!
+    if (
+      (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') &&
+      prevState === 'move' &&
+      u.state === 'idle'
+    ) {
+      u.haltClangTimer = 0.25;
+      if (u.team === 'player') soundEngine.playShieldBlock();
+    }
+
+    // Idle Flourishes: when Swordwrath/Spearton idle >5s out of combat, occasionally trigger flourish!
+    const canFlourish =
+      u.state === 'idle' &&
+      !u.isUserControlled &&
+      !u.isBlocking &&
+      !(u.headbuttAnimTimer && u.headbuttAnimTimer > 0) &&
+      !(u.spearThrowAnim && u.spearThrowAnim > 0) &&
+      u.stunTimer <= 0 &&
+      u.freezeTimer <= 0 &&
+      (u.type === 'swordwrath' ||
+        u.type === 'elite_swordwrath' ||
+        u.type === 'spearton' ||
+        u.type === 'golden_spearton' ||
+        u.type === 'elite_spearton');
+    if (canFlourish) {
+      const nearbyFoe = findNearestEnemy(ctx, u, 320);
+      if (!nearbyFoe) {
+        u.idleTime = (u.idleTime || 0) + dt;
+        if (u.idleTime >= 5.0 && (!u.idleFlourish || u.idleFlourish === 'none')) {
+          if (Math.random() < dt * 0.45) {
+            if (u.type === 'swordwrath' || u.type === 'elite_swordwrath') {
+              u.idleFlourish = Math.random() < 0.5 ? 'pushup' : 'inspect';
+            } else {
+              u.idleFlourish = Math.random() < 0.5 ? 'pushup' : 'shield_roll';
+            }
+          }
+        } else if (u.idleTime >= 8.6 && u.idleFlourish && u.idleFlourish !== 'none') {
+          u.idleFlourish = 'none';
+          u.idleTime = Math.random() * 2.0;
+        }
+      } else {
+        u.idleTime = 0;
+        u.idleFlourish = 'none';
+      }
+    } else {
+      u.idleTime = 0;
+      u.idleFlourish = 'none';
+    }
   }
 
-  private triggerSwordwrathLeap(u: BattleUnit): void {
-    const airTime = (2 * 350) / 1240; // 0.5645s exact hang time!
-    // Smart target calibration: land right in front of the nearest enemy ahead so Leap NEVER overshoots & whiffs!
+  private triggerSwordwrathLeap(ctx: AIUpdateContext, u: BattleUnit): void {
+    const airTime = (2 * 350) / 1240;
     let bestDist = Infinity;
     for (const e of this.units) {
       if (e.team === u.team || e.state === 'dead' || e.state === 'garrisoned' || e.state === 'rising') continue;
@@ -1826,7 +2864,6 @@ export class GameEngine {
       launchVx = 235;
     }
 
-    // Official SW:L Swordwrath Jump Slash cooldown: 5.0 seconds!
     u.leapCooldown = 5.0;
     u.state = 'leap';
     u.isBlocking = false;
@@ -1837,69 +2874,8 @@ export class GameEngine {
     u.vx = u.facing * launchVx;
     u.jumpVz = 350;
     u.jumpZ = 2;
+    spawnParticles(ctx, u.x - u.facing * 10, u.y, 2, 6, 'smoke', '#b8a890', 85, 4, 0.35);
     soundEngine.playSwordSlash();
-  }
-
-  private executeSwordwrathLeapSlam(
-    ctx: AIUpdateContext,
-    u: BattleUnit,
-    enemyStatue: StatueEntity,
-    enemyBarricade: BarricadeEntity | null
-  ): void {
-    // Official SW:L Swordwrath Jump Slash deals 2.5x damage (with Rage +20%)!
-    const rageMult = u.rageTimer > 0 ? 1.2 : 1.0;
-    const leapDmg = u.damage * 2.5 * rageMult;
-    const maxTargets = u.skin === 'vamp' ? 3 : 2;
-    let hits = 0;
-
-    // Sweeping overhead slam landing zone (-36px under feet to +96px forward)
-    const candidates = this.units
-      .filter((e) => {
-        if (e.team === u.team || e.state === 'dead' || e.state === 'garrisoned' || e.state === 'rising') return false;
-        const relX = (e.x - u.x) * u.facing;
-        return relX >= -36 && relX <= 96;
-      })
-      .sort((a, b) => Math.abs(a.x - u.x) - Math.abs(b.x - u.x));
-
-    for (const t of candidates) {
-      if (hits >= maxTargets) break;
-      applyDamageToUnit(ctx, u, t, leapDmg, {
-        knockback: 140,
-        stunDuration: 0.45,
-      });
-      hits++;
-    }
-
-    if (hits === 0) {
-      if (enemyBarricade && Math.abs(enemyBarricade.x - u.x) <= 105) {
-        enemyBarricade.hp = Math.max(0, enemyBarricade.hp - Math.round(leapDmg * (u.isUserControlled ? 2 : 1)));
-      } else if (enemyStatue.hp > 0 && Math.abs(enemyStatue.x - u.x) <= 125) {
-        applyDamageToStatue(ctx, enemyStatue, leapDmg * (u.isUserControlled ? 2 : 1), false);
-      }
-    }
-
-    soundEngine.playSwordSlash();
-    const slamX = u.x + u.facing * 26;
-    ctx.particles.push({
-      x: slamX,
-      y: u.y,
-      z: 6,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      size: 62,
-      color: '#ffe548',
-      alpha: 0.9,
-      life: 0.28,
-      maxLife: 0.28,
-      gravity: 0,
-      kind: 'ring',
-    });
-    spawnParticles(ctx, slamX, u.y, 16, 10, 'spark', '#ffe252', 145, 4, 0.36);
-    if (u.isUserControlled) {
-      this.shakeAmount = Math.max(this.shakeAmount, 4.8);
-      if (hits > 0) this.hitStopTimer = 0.032;
-    }
   }
 
   private updateUserControlledUnit(ctx: AIUpdateContext, u: BattleUnit, dt: number): void {
@@ -1907,15 +2883,23 @@ export class GameEngine {
 
     const inp = this.manualInput;
     const stats = UNIT_STATS[u.type];
-    const enemyStatue = this.enemyStatue;
+    const ownStatue = u.team === 'player' ? this.playerStatue : this.enemyStatue;
+    const enemyStatue = u.team === 'player' ? this.enemyStatue : this.playerStatue;
     const enemyBarricade = findNearestEnemyBarricade(ctx, u);
 
-    // Official SW:L Skin UC movement bonuses: Classic Swordwrath, Leaf (non-Giant), Savage!
+    // Pause primary actions while windup ritual/throw/headbutt/stomp runs
+    const inSpecialAnim =
+      Boolean(u.spearThrowAnim && u.spearThrowAnim > 0) ||
+      Boolean(u.summonAnim && u.summonAnim > 0) ||
+      Boolean(u.headbuttAnimTimer && u.headbuttAnimTimer > 0) ||
+      Boolean(u.earthquakeAnimTimer && u.earthquakeAnimTimer > 0);
+
+    // Official SW:L Skin UC movement bonuses
     const ucSpeedBoost =
-      (u.skin === 'classic' && u.type === 'swordwrath' ? 1.2 : 1.0) *
-      (u.skin === 'leaf' && u.type !== 'giant' ? 1.2 : 1.0) *
-      (u.skin === 'savage' ? 1.25 : 1.0) *
-      (u.rageTimer > 0 ? 1.55 : 1.0) *
+      (unitHasSkin(u, 'classic') && u.type === 'swordwrath' ? 1.2 : 1.0) *
+      (unitHasSkin(u, 'leaf') && u.type !== 'giant' ? 1.2 : 1.0) *
+      (unitHasSkin(u, 'savage') ? 1.25 : 1.0) *
+      (u.rageTimer > 0 ? 1.18 : 1.0) *
       (u.slowTimer > 0 ? 0.55 : 1.0);
 
     // Block stance (Shift / Block button) — Swordwrath retains 100% speed, Spearton slows to 55%!
@@ -1925,9 +2909,9 @@ export class GameEngine {
       u.type === 'spearton' ||
       u.type === 'golden_spearton' ||
       u.type === 'elite_spearton';
-    u.isBlocking = canBlock && inp.block && u.state !== 'attack' && u.state !== 'leap';
+    u.isBlocking = canBlock && inp.block && u.state !== 'attack' && u.state !== 'leap' && !inSpecialAnim;
 
-    // Movement (Archidon slows gently to 64% while actively drawing bow, just like SW:L!)
+    // Movement
     let mx = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
     let my = (inp.down ? 1 : 0) - (inp.up ? 1 : 0);
     const blockSlow =
@@ -1938,34 +2922,64 @@ export class GameEngine {
         : 1.0;
 
     if (u.state === 'leap') {
-      // Allow subtle mid-air lane/horizontal micro-steering while leaping
       if (mx !== 0) u.x += mx * 65 * dt;
       if (my !== 0) u.y += my * 0.26 * dt;
-    } else if (mx !== 0 || my !== 0) {
+    } else if (!inSpecialAnim && (mx !== 0 || my !== 0)) {
       if (mx !== 0 && !(stats.isRanged && (inp.attack || inp.isAimingBow))) {
         u.facing = mx > 0 ? 1 : -1;
       }
       u.x += mx * u.moveSpeed * ucSpeedBoost * blockSlow * 1.15 * dt;
       u.y += my * 0.42 * dt;
+      u.mineAnimTimer = 0;
       if (u.state !== 'attack') u.state = 'move';
-    } else if (u.state === 'move' || u.state === 'mine') {
+    } else if (u.state === 'mine') {
+      // Fix 1-frame UC mining cancel: keep u.state = 'mine' until mineAnimTimer <= 0!
+      if (u.mineAnimTimer && u.mineAnimTimer > 0) {
+        const pickMult =
+          1 + (u.team === 'player' ? this.config.playerUpgrades.minerPickaxe : this.enemyUpgrades.minerPickaxe) * 0.2;
+        const hustleMult = this.minerHustleTimer[u.team] > 0 ? 2.0 : 1.0;
+        u.mineProgress = (u.mineProgress + dt * pickMult * hustleMult * 2.2) % 1;
+      } else {
+        u.state = 'idle';
+      }
+    } else if (u.state === 'move') {
       u.state = 'idle';
     }
 
-    // Miner auto-deposit when returning to Statue manually (includes Miner Avatar +10% full-bag bonus!)
-    if (u.type === 'miner' && u.goldCarried > 0 && Math.abs(u.x - this.playerStatue.x) < 75) {
-      const cap = u.goldCapacity * (this.minerHustleTimer.player > 0 ? 2 : 1);
-      const avatarBonus = this.config.tournamentAvatar === 'miner' && u.goldCarried >= cap ? 1.1 : 1.0;
-      const bonus = (this.playerStatue.texture === 'golden' ? 1.1 : 1.0) * avatarBonus;
+    // UC Spearton rearm near own castle (x < 185 player / WORLD_WIDTH - 185 enemy)!
+    if (
+      (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') &&
+      !u.hasSpear &&
+      !(u.spearThrowAnim && u.spearThrowAnim > 0)
+    ) {
+      const nearOwnCastle = u.team === 'player' ? u.x < 185 : u.x > WORLD_WIDTH - 185;
+      if (nearOwnCastle) {
+        u.hasSpear = true;
+        u.spearRegenTimer = 0;
+        soundEngine.playShieldBlock();
+        spawnParticles(ctx, u.x, u.y, 34, 8, 'spark', '#ffe866', 90, 3.5, 0.45);
+        addFloatingText(ctx, u.x, u.y, 58, 'SPEAR REARMED!', '#ffe866', 0.9, 0.8);
+      }
+    }
+
+    // Miner auto-deposit when returning to Statue manually (+ depositAnimTimer = 0.35 + gold sparkle burst!)
+    if (u.type === 'miner' && u.goldCarried > 0 && Math.abs(u.x - ownStatue.x) < 75) {
+      const cap = u.goldCapacity * (this.minerHustleTimer[u.team] > 0 ? 2 : 1);
+      const avatarBonus = u.team === 'player' && this.config.tournamentAvatar === 'miner' && u.goldCarried >= cap ? 1.1 : 1.0;
+      const bonus = (ownStatue.texture === 'golden' ? 1.1 : 1.0) * avatarBonus;
       const dep = Math.round(u.goldCarried * bonus);
-      this.playerGold += dep;
-      this.goldMined += dep;
+      ctx.addGold(u.team, dep);
+      ctx.onGoldMined(u.team, dep);
+      u.depositAnimTimer = 0.35;
       soundEngine.playGoldClink();
-      addFloatingText(ctx, this.playerStatue.x, 0.5, 92, `+${dep}g`, '#ffd84d', 1.1, 1.0);
+      spawnParticles(ctx, ownStatue.x + (u.team === 'player' ? 18 : -18), u.y, 34, 10, 'gold', '#ffe14d', 110, 4, 0.55);
+      addFloatingText(ctx, ownStatue.x, 0.5, 92, `+${dep}g`, '#ffd84d', 1.1, 1.0);
       u.goldCarried = 0;
     }
 
-    // Synced Swordwrath LEAP SLASH state (never snaps to idle in mid-air!)
+    if (inSpecialAnim) return;
+
+    // Synced Swordwrath LEAP SLASH state (uses unified executeSwordwrathLeapSlam!)
     if (u.state === 'leap') {
       u.leapElapsed = (u.leapElapsed || 0) + dt;
       const total = u.leapTotalTime || 0.64;
@@ -1973,7 +2987,7 @@ export class GameEngine {
       const descendingImpact = !u.attackDealtHit && ((u.jumpVz < 0 && u.jumpZ <= 18) || u.attackAnimProgress >= 0.78);
       if (descendingImpact) {
         u.attackDealtHit = true;
-        this.executeSwordwrathLeapSlam(ctx, u, enemyStatue, enemyBarricade);
+        executeSwordwrathLeapSlam(ctx, u, enemyStatue, enemyBarricade);
       }
       if (u.attackAnimProgress >= 1 && u.jumpZ <= 0) {
         u.state = 'idle';
@@ -1982,15 +2996,18 @@ export class GameEngine {
       return;
     }
 
-    // Active standard Attack animation progression
+    // Active standard Attack animation progression (Giant club/corpse hit delayed to 0.62!)
     if (u.state === 'attack') {
       const asBoost =
-        (u.skin === 'classic' && u.type === 'swordwrath' ? 1.25 : 1.0) *
-        (u.skin === 'savage' ? 1.28 : 1.0) *
-        (u.rageTimer > 0 ? 1.85 : 1.0);
-      const animSpeed = stats.role === 'giant' || stats.role === 'boss' ? 1.2 : 2.85;
+        (unitHasSkin(u, 'classic') && u.type === 'swordwrath' ? 1.25 : 1.0) *
+        (unitHasSkin(u, 'savage') ? 1.28 : 1.0) *
+        (u.rageTimer > 0 ? 2.0 : 1.0) *
+        (u.slowTimer > 0 ? 0.65 : 1.0);
+      const isGiantOrBoss = stats.role === 'giant' || stats.role === 'boss';
+      const animSpeed = isGiantOrBoss ? 1.2 : 2.85;
       u.attackAnimProgress += dt * animSpeed * asBoost;
-      if (!u.attackDealtHit && u.attackAnimProgress >= 0.44) {
+      const hitFrame = isGiantOrBoss ? 0.62 : 0.44;
+      if (!u.attackDealtHit && u.attackAnimProgress >= hitFrame) {
         u.attackDealtHit = true;
         const target = findNearestEnemy(ctx, u, u.attackRange + 55);
         executeUnitAttackHit(ctx, u, target, enemyStatue, enemyBarricade);
@@ -2005,7 +3022,6 @@ export class GameEngine {
     // 1:1 OFFICIAL ARCHIDON MANUAL BOW AIM, LIVE ROTATING BOW & EXACT BALLISTIC SHOT!
     if (stats.isRanged) {
       const launch = this.computeArchidonLaunch(u);
-      // Smoothly update Archidon's live bow elevation angle & facing while aiming or moving mouse!
       if (inp.attack || inp.isAimingBow || inp.aimMode === 'pointer') {
         u.facing = launch.facing;
         const curA = u.aimAngle ?? launch.elev;
@@ -2016,10 +3032,15 @@ export class GameEngine {
       }
 
       if (inp.attack || inp.isAimingBow) {
+        if (!this.wasDrawingBow) {
+          soundEngine.playBowCharge();
+          this.wasDrawingBow = true;
+        }
         this.bowCharge = Math.min(1, this.bowCharge + dt * 1.9);
         u.bowDraw = Math.min(1, 0.25 + this.bowCharge * 0.75);
         this.pendingBowShot = false;
       } else if (this.bowCharge > 0.03 || this.pendingBowShot) {
+        this.wasDrawingBow = false;
         if (u.attackTimer <= 0) {
           const finalLaunch = this.computeArchidonLaunch(u);
           u.facing = finalLaunch.facing;
@@ -2034,17 +3055,17 @@ export class GameEngine {
             finalLaunch.worldAngle,
             finalLaunch.power
           );
-          const cdMult = u.skin === 'savage' ? 0.82 : 1.0;
+          const cdMult = unitHasSkin(u, 'savage') ? 0.82 : 1.0;
           u.attackTimer = u.attackCooldown * 0.68 * cdMult;
           this.bowCharge = 0;
           this.pendingBowShot = false;
           u.bowDraw = 0;
         } else {
-          // Buffer release during tail of reload so quick shots NEVER vanish!
           this.pendingBowShot = true;
           u.bowDraw = Math.max(0.2, (u.bowDraw || 0) * 0.9);
         }
       } else {
+        this.wasDrawingBow = false;
         this.bowCharge = 0;
         u.bowDraw = Math.max(0, (u.bowDraw || 0) - dt * 6);
       }
@@ -2052,94 +3073,137 @@ export class GameEngine {
     }
 
     // Primary Attack / Manual Mining / Running Forward Jump-Slash!
-    if (inp.attack && u.attackTimer <= 0) {
-      if (u.type === 'miner') {
-        const nearMine = this.mines.find((m) => (m.infinite || m.gold > 0) && Math.abs(m.x - u.x) < 75);
-        if (nearMine) {
-          u.state = 'mine';
-          u.facing = nearMine.x >= u.x ? 1 : -1;
-          const cap = u.goldCapacity * (this.minerHustleTimer.player > 0 ? 2 : 1);
-          const chunk = Math.min(15, cap - u.goldCarried, nearMine.infinite ? 15 : nearMine.gold);
-          if (chunk > 0) {
-            u.goldCarried += chunk;
-            if (!nearMine.infinite) nearMine.gold = Math.max(0, nearMine.gold - chunk);
-            soundEngine.playPickaxe();
-            spawnParticles(ctx, nearMine.x, nearMine.y, 18, 5, 'gold', '#ffe14d', 95, 3.5, 0.45);
-            addFloatingText(ctx, u.x, u.y, 44, `${u.goldCarried}/${cap}`, '#ffd84d', 0.85, 0.55);
+    if (inp.attack) {
+      // UC Magikill close-range 5 dmg melee attack when Blast is on cooldown!
+      if (u.type === 'magikill' && u.attackTimer > 0 && ctx.getMagikillMeleeCd(u.id) <= 0) {
+        const closeFoe = findNearestEnemy(ctx, u, 68);
+        if (closeFoe) {
+          u.facing = closeFoe.x >= u.x ? 1 : -1;
+          u.state = 'attack';
+          u.attackAnimProgress = 0;
+          u.attackDealtHit = false;
+          u.attackVariant = 2;
+          ctx.setMagikillMeleeCd(u.id, 1.0);
+          return;
+        }
+      }
+
+      if (u.attackTimer <= 0) {
+        if (u.type === 'miner') {
+          const nearMine = this.mines.find((m) => (m.infinite || m.gold > 0) && Math.abs(m.x - u.x) < 75);
+          if (nearMine) {
+            const pickMult =
+              1 + (u.team === 'player' ? this.config.playerUpgrades.minerPickaxe : this.enemyUpgrades.minerPickaxe) * 0.2;
+            const hustleMult = this.minerHustleTimer[u.team] > 0 ? 2.0 : 1.0;
+            const iceSlowMult = u.slowTimer > 0 ? 0.55 : 1.0;
+            const swingDur = Math.max(0.18, 0.45 / (pickMult * hustleMult * iceSlowMult));
+
+            u.state = 'mine';
+            u.facing = nearMine.x >= u.x ? 1 : -1;
+            u.mineAnimTimer = swingDur;
+            u.attackTimer = swingDur;
+            const cap = u.goldCapacity * (this.minerHustleTimer[u.team] > 0 ? 2 : 1);
+            const chunk = Math.min(15, cap - u.goldCarried, nearMine.infinite ? 15 : nearMine.gold);
+            if (chunk > 0) {
+              u.goldCarried += chunk;
+              if (!nearMine.infinite) nearMine.gold = Math.max(0, nearMine.gold - chunk);
+              soundEngine.playPickaxe();
+              spawnParticles(ctx, nearMine.x, nearMine.y, 18, 5, 'gold', '#ffe14d', 95, 3.5, 0.45);
+              addFloatingText(ctx, u.x, u.y, 44, `${u.goldCarried}/${cap}`, '#ffd84d', 0.85, 0.55);
+            }
+            return;
           }
-          u.attackTimer = 0.45;
-          return;
         }
-      }
 
-      // Authentic SW:L Swordwrath control: Running forward + Attack into an enemy 62..180px ahead automatically performs Leap Slash!
-      if ((u.type === 'swordwrath' || u.type === 'elite_swordwrath') && mx !== 0 && u.leapCooldown <= 0) {
-        const fwdEnemy = this.units.find(
-          (e) =>
-            e.team !== u.team &&
-            e.state !== 'dead' &&
-            e.state !== 'garrisoned' &&
-            e.state !== 'rising' &&
-            (e.x - u.x) * u.facing >= 62 &&
-            (e.x - u.x) * u.facing <= 185
-        );
-        if (fwdEnemy) {
-          this.triggerSwordwrathLeap(u);
-          return;
+        // Authentic SW:L Swordwrath control: Running forward + Attack into enemy ahead automatically performs Leap Slash!
+        if ((u.type === 'swordwrath' || u.type === 'elite_swordwrath') && mx !== 0 && u.leapCooldown <= 0) {
+          const fwdEnemy = this.units.find(
+            (e) =>
+              e.team !== u.team &&
+              e.state !== 'dead' &&
+              e.state !== 'garrisoned' &&
+              e.state !== 'rising' &&
+              (e.x - u.x) * u.facing >= 62 &&
+              (e.x - u.x) * u.facing <= 185
+          );
+          if (fwdEnemy) {
+            this.triggerSwordwrathLeap(ctx, u);
+            return;
+          }
         }
-      }
 
-      u.state = 'attack';
-      u.attackAnimProgress = 0;
-      u.attackDealtHit = false;
-      u.attackVariant = u.type === 'giant' || u.type === 'giant_dead' ? (u.attackVariant + 1) % 2 : (u.attackVariant + 1) % 3;
-      const cdMult =
-        (u.rageTimer > 0 ? 0.52 : 1.0) *
-        (u.skin === 'savage' ? 0.8 : 1.0) *
-        (u.skin === 'classic' && u.type === 'swordwrath' ? 0.84 : 1.0);
-      u.attackTimer = u.attackCooldown * cdMult * 0.86;
-      return;
+        u.state = 'attack';
+        u.attackAnimProgress = 0;
+        u.attackDealtHit = false;
+        if (u.type === 'magikill') {
+          u.attackVariant = 0;
+        } else if (u.type === 'giant' || u.type === 'giant_dead' || u.type === 'stone_giant' || u.type === 'final_boss') {
+          u.attackVariant = (u.attackVariant + 1) % 2;
+        } else {
+          u.attackVariant = (u.attackVariant + 1) % 3;
+        }
+        const cdMult =
+          (u.rageTimer > 0 ? 0.5 : 1.0) *
+          (unitHasSkin(u, 'savage') ? 0.8 : 1.0) *
+          (unitHasSkin(u, 'classic') && u.type === 'swordwrath' ? 0.84 : 1.0) *
+          (u.slowTimer > 0 ? 1.45 : 1.0);
+        u.attackTimer = u.attackCooldown * cdMult * 0.86;
+        return;
+      }
     }
 
     // Special Abilities (`F` / Special button)
     if (inp.special) {
       inp.special = false;
-      // Swordwrath LEAP SLASH (exact 5.0s official SW:L cooldown, smart target-calibrated jump slam!)
+      // Swordwrath LEAP SLASH
       if ((u.type === 'swordwrath' || u.type === 'elite_swordwrath') && u.leapCooldown <= 0) {
-        this.triggerSwordwrathLeap(u);
+        this.triggerSwordwrathLeap(ctx, u);
         return;
       }
-      // Spearton SPEAR THROW (with Spearton Avatar 10s auto-regen!)
+      // Spearton SPEAR THROW (0.42s windup; aim strictly along u.facing or pointer — NEVER backwards!)
       if ((u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') && u.hasSpear) {
-        u.hasSpear = false;
-        if (this.config.tournamentAvatar === 'spearton') {
-          u.spearRegenTimer = 10.0;
+        let tx = u.x + u.facing * 420;
+        let ty = u.y;
+        if (inp.aimMode === 'pointer' && inp.hasPointerAim) {
+          const pdx = inp.aimWorldX - u.x;
+          if (Math.abs(pdx) > 16) u.facing = pdx >= 0 ? 1 : -1;
+          tx = Math.abs(pdx) >= 80 ? inp.aimWorldX : u.x + u.facing * 360;
+        } else {
+          // Prioritize nearest enemy strictly IN FRONT of Spearton
+          let bestD = 620;
+          for (const e of this.units) {
+            if (e.team === u.team || e.state === 'dead' || e.state === 'garrisoned' || e.state === 'rising') continue;
+            const d = (e.x - u.x) * u.facing;
+            if (d > 20 && d < bestD) {
+              bestD = d;
+              tx = e.x;
+              ty = e.y;
+            }
+          }
         }
-        const target = findNearestEnemy(ctx, u, 600);
-        const tx = target ? target.x : u.x + u.facing * 380;
-        fireProjectileFromUnit(ctx, u, tx, u.y, 'spear');
+        this.startSpearThrow(u, tx, ty);
         return;
       }
-      // Magikill MANUAL SUMMON MINION (respects official 2..5 cap; Magikill Avatar summons 2 at once!)
+      // Magikill MANUAL SUMMON MINION (0.75s summonAnim ritual + rising classic Minions!)
       if (u.type === 'magikill' && u.summonCooldown <= 0) {
         const activeMinions = this.units.filter(
-          (m) => m.team === 'player' && m.type === 'minion' && m.summonerId === u.id && m.state !== 'dead'
+          (m) => m.team === u.team && m.type === 'minion' && m.summonerId === u.id && m.state !== 'dead'
         ).length;
-        const maxCap = ctx.maxMinionsPerMagikill.player;
+        const maxCap = ctx.maxMinionsPerMagikill[u.team];
         if (activeMinions < maxCap) {
           u.summonCooldown = 5.0;
-          const summonCount = this.config.tournamentAvatar === 'magikill' ? Math.min(2, maxCap - activeMinions) : 1;
-          for (let s = 0; s < summonCount; s++) {
-            this.spawnUnit('minion', 'player', u.x + u.facing * (30 + s * 16), u.y, { skin: u.skin, summonerId: u.id });
-          }
-          spawnParticles(ctx, u.x + u.facing * 32, u.y, 18, 10, 'smoke', '#9f6bff', 90, 5, 0.5);
-          soundEngine.playSpellCast();
+          this.startSummonRitual(u);
         } else {
           addFloatingText(ctx, u.x, u.y, 58, `MAX MINIONS (${maxCap})`, '#d8b3ff', 0.9, 0.75);
         }
         return;
       }
-      // Giant / Griffon EARTHQUAKE STOMP (unlocked on any non-classic skin for Giants, always for Griffon/Stone Giant!)
+      // Meric PROJECTILE BARRIER
+      if (u.type === 'meric') {
+        this.tryActivateMericBarrier(ctx, u);
+        return;
+      }
+      // Giant / Griffon / Stone Giant EARTHQUAKE STOMP (UC non-Classic Giants, Griffon, Stone Giant!)
       if (
         (u.type === 'griffon' || u.type === 'stone_giant' || (u.type === 'giant' && u.skin !== 'classic')) &&
         u.earthquakeCooldown <= 0
@@ -2150,7 +3214,7 @@ export class GameEngine {
       }
     }
 
-    // Spearton HEADBUTT (`G` key / Headbutt button — deals damage & knocks enemy down with stun!)
+    // Spearton HEADBUTT (`G` key / Headbutt button — decoupled via headbuttAnimTimer = 0.45, hit at progress >= 0.42!)
     if (
       inp.headbutt &&
       (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') &&
@@ -2158,19 +3222,10 @@ export class GameEngine {
     ) {
       inp.headbutt = false;
       u.headbuttCooldown = 4.0;
+      u.headbuttAnimTimer = 0.45;
+      u.headbuttHitApplied = false;
+      u.isBlocking = false;
       u.vx = u.facing * 235;
-      u.state = 'attack';
-      u.attackAnimProgress = 0.2;
-      u.attackDealtHit = true;
-      soundEngine.playHeadbutt();
-      const target = findNearestEnemy(ctx, u, 95);
-      if (target) {
-        applyDamageToUnit(ctx, u, target, u.damage * 1.15, { knockback: 220, stunDuration: 1.5 });
-        spawnParticles(ctx, target.x, target.y, 44, 8, 'spark', '#ffe052', 130, 3.8, 0.45);
-        addFloatingText(ctx, target.x, target.y, 56, 'HEADBUTT!', '#ffaa33', 1.1, 0.85);
-        this.shakeAmount = Math.max(this.shakeAmount, 4.2);
-        this.hitStopTimer = 0.028;
-      }
     }
   }
 
@@ -2195,13 +3250,28 @@ export class GameEngine {
       const enemyTeam: Team = p.team === 'player' ? 'enemy' : 'player';
       const shooter = this.units.find((u) => u.id === p.shooterId) || null;
 
-      // Swept 3-substep hit check so fast UC arrows NEVER tunnel through thin stickman heads!
+      // Meric Projectile Barrier interception!
+      let blockedByBarrier = false;
+      for (const [mericId, st] of this.mericBarriers.entries()) {
+        if (st.active <= 0) continue;
+        const meric = this.units.find((u) => u.id === mericId && u.team === enemyTeam && u.state !== 'dead');
+        if (meric && Math.abs(p.x - meric.x) <= 95 && p.z < 110 && p.z > 0) {
+          blockedByBarrier = true;
+          spawnParticles(ctx, p.x, p.y, p.z, 6, 'spark', '#78ecff', 105, 3.5, 0.35);
+          soundEngine.playShieldBlock();
+          p.active = false;
+          break;
+        }
+      }
+      if (blockedByBarrier) continue;
+
+      // Swept 4-substep hit check with exact stickman head/torso bounds (unitTopZ = 64*s, headThreshold = 46*s)!
       for (const u of this.units) {
         if (u.team !== enemyTeam || u.state === 'dead' || u.state === 'garrisoned' || u.state === 'rising') continue;
-        // Expanded individual vertical hurtbox (豎向受擊碰撞箱: feet-to-crest coverage for 4-row formations!)
-        const hitRadiusX = 26 * u.sizeScale;
+        const s = u.sizeScale * (u.unitScaleOverride ?? 1);
+        const hitRadiusX = 26 * s;
         const unitBottomZ = Math.max(-12, u.jumpZ - 12);
-        const unitTopZ = 86 * u.sizeScale + u.jumpZ;
+        const unitTopZ = 64 * s + u.jumpZ;
         let hitX = p.x;
         let hitZ = p.z;
         let hit = false;
@@ -2217,40 +3287,84 @@ export class GameEngine {
           }
         }
         if (hit) {
-          // Crisp Headshot zone: upper ~34% of expanded vertical hurtbox!
-          const headThreshold = u.jumpZ + 57 * u.sizeScale;
+          // Exact head zone: headThreshold = 46 * s!
+          // Remove AI 35% RNG; ONLY UC arrows/fire_arrows can headshot (NEVER thrown spears or toxic globs!)
+          const headThreshold = u.jumpZ + 46 * s;
+          const isArrowKind = p.kind === 'arrow' || p.kind === 'fire_arrow';
           const isHeadshot =
-            !!UNIT_STATS[u.type].headshotVulnerable &&
-            p.kind !== 'toxic_glob' &&
+            Boolean(UNIT_STATS[u.type].headshotVulnerable) &&
+            u.type !== 'meric' &&
+            isArrowKind &&
             hitZ >= headThreshold &&
-            (p.userControlled || Math.random() < 0.35);
+            p.userControlled;
 
-          applyDamageToUnit(ctx, shooter, u, p.damage, {
+          let blockedOnShield = false;
+          let completeShieldBlock = false;
+          const dealt = applyDamageToUnit(ctx, shooter, u, p.damage, {
             isRanged: true,
             isHeadshot,
             knockback: p.kind === 'spear' ? 120 : isHeadshot ? 48 : 22,
+            deathCause: p.kind === 'spear' ? 'spear' : 'arrow',
+            projectileVx: p.vx,
+            onBlockedByShield: (complete) => {
+              blockedOnShield = true;
+              completeShieldBlock = complete;
+            },
           });
-          soundEngine.playArrowHit(isHeadshot);
-          if (isHeadshot && p.userControlled) {
-            this.shakeAmount = Math.max(this.shakeAmount, 3.2);
-            this.hitStopTimer = 0.022;
-            spawnParticles(ctx, hitX, u.y, hitZ, 8, 'spark', '#ffe84d', 140, 3.6, 0.38);
+
+          // Apply Castle Archidon skin effects (Ice slow & Voltaic charge) when arrow hits!
+          if (p.isCastleArrow && dealt > 0 && u.state !== 'dead') {
+            if (p.skin === 'ice') {
+              const livingGiant = u.type === 'giant' || u.type === 'griffon' || u.type === 'final_boss';
+              if (!livingGiant) {
+                u.slowTimer = Math.max(u.slowTimer, 3.5);
+                spawnParticles(ctx, u.x, u.y, 24 * s, 4, 'ice', '#b8f2ff', 70, 3.5, 0.4);
+              }
+            } else if (p.skin === 'voltaic') {
+              this.castleVoltaicCharge[p.team] = Math.min(100, this.castleVoltaicCharge[p.team] + 34);
+              if (this.castleVoltaicCharge[p.team] >= 100) {
+                this.castleVoltaicCharge[p.team] = 0;
+                triggerVoltaicBolt(ctx, null, u, 60, true);
+              }
+            }
           }
 
-          if (p.kind === 'toxic_glob' && u.skin !== 'vamp') {
+          if (!completeShieldBlock) {
+            soundEngine.playArrowHit(isHeadshot);
+            if (isHeadshot && p.userControlled) {
+              this.shakeAmount = Math.max(this.shakeAmount, 3.2);
+              this.hitStopTimer = 0.022;
+              spawnParticles(ctx, hitX, u.y, Math.min(58 * s, hitZ), 8, 'spark', '#ffe84d', 140, 3.6, 0.38);
+            }
+          }
+
+          if (p.kind === 'toxic_glob' && !completeShieldBlock && !unitHasSkin(u, 'vamp')) {
             u.poisonTimer = Math.max(u.poisonTimer, 4.5);
             spawnParticles(ctx, u.x, u.y, hitZ, 6, 'circle', '#7ae038', 80, 4, 0.45);
           }
 
-          // Stick arrow/spear into unit body (authentic SW:L!)
+          // Stick arrow/spear into unit body OR onto Spearton shield (`onShield: true` — NEVER into body on 0-dmg block!)
           if (p.kind !== 'toxic_glob' && u.stuckArrows.length < 6) {
-            u.stuckArrows.push({
-              offsetX: hitX - u.x,
-              offsetY: hitZ - u.jumpZ,
-              angle: Math.atan2(-p.vz, p.vx),
-              isFire: p.kind === 'fire_arrow',
-              isSpear: p.kind === 'spear',
-            });
+            const clampedY = Math.max(6, Math.min(58 * s, hitZ - u.jumpZ));
+            if (blockedOnShield) {
+              u.stuckArrows.push({
+                offsetX: u.facing * (12 + Math.random() * 5),
+                offsetY: Math.max(16, Math.min(42 * s, clampedY)),
+                angle: Math.atan2(-p.vz, p.vx),
+                isFire: p.kind === 'fire_arrow',
+                isSpear: p.kind === 'spear',
+                onShield: true,
+              });
+            } else if (dealt > 0) {
+              u.stuckArrows.push({
+                offsetX: hitX - u.x,
+                offsetY: clampedY,
+                angle: Math.atan2(-p.vz, p.vx),
+                isFire: p.kind === 'fire_arrow',
+                isSpear: p.kind === 'spear',
+                onShield: false,
+              });
+            }
           }
 
           p.active = false;
@@ -2269,18 +3383,43 @@ export class GameEngine {
       }
       if (!p.active) continue;
 
-      // Hit Enemy Statue
+      // Hit Enemy Statue (Archidon Rain arrows shooterId === -2 MUST NOT damage enemy Statue!)
       const targetStatue = enemyTeam === 'player' ? this.playerStatue : this.enemyStatue;
-      if (targetStatue.hp > 0 && Math.abs(p.x - targetStatue.x) < 55 && p.z < 175) {
+      if (p.shooterId !== -2 && targetStatue.hp > 0 && Math.abs(p.x - targetStatue.x) < 55 && p.z < 175) {
         applyDamageToStatue(ctx, targetStatue, p.damage, true);
         p.active = false;
         continue;
       }
 
-      // Ground impact
+      // Ground impact -> push persistent ground decal + arrow land audio!
       if (p.z <= 0 || p.x < 0 || p.x > WORLD_WIDTH) {
         if (p.z <= 0) {
-          spawnParticles(ctx, p.x, p.y, 2, 3, 'smoke', '#8a7a68', 45, 3, 0.3);
+          if (p.kind === 'toxic_glob') {
+            spawnParticles(ctx, p.x, p.y, 3, 7, 'circle', '#7ae038', 75, 4, 0.45);
+            this.addGroundDecal({
+              kind: 'undead_blood',
+              x: p.x,
+              y: p.y,
+              angle: 0,
+              scale: 0.75,
+              life: 8,
+              maxLife: 8,
+            });
+          } else if (p.kind === 'arrow' || p.kind === 'fire_arrow' || p.kind === 'spear') {
+            spawnParticles(ctx, p.x, p.y, 2, 3, 'smoke', '#8a7a68', 45, 3, 0.3);
+            this.addGroundDecal({
+              kind: p.kind,
+              x: p.x,
+              y: p.y,
+              angle: Math.atan2(-p.vz, p.vx),
+              scale: p.kind === 'spear' ? 1.15 : 1.0,
+              life: 9,
+              maxLife: 9,
+              skin: p.skin,
+              isGolden: p.shooterType === 'golden_archidon' || p.shooterType === 'golden_spearton',
+            });
+            soundEngine.playArrowLand();
+          }
         }
         p.active = false;
       }
@@ -2310,32 +3449,46 @@ export class GameEngine {
       f.z += 36 * dt;
       if (f.life <= 0) this.floatingTexts.splice(i, 1);
     }
+
+    for (let i = this.groundDecals.length - 1; i >= 0; i--) {
+      const d = this.groundDecals[i];
+      d.life -= dt;
+      if (d.life <= 0) this.groundDecals.splice(i, 1);
+    }
   }
 
-  private checkBattleOutcome(ctx: AIUpdateContext): void {
+  private checkBattleOutcome(_ctx: AIUpdateContext): void {
     // 1. Player Statue Destroyed -> DEFEAT!
     if (this.playerStatue.hp <= 0) {
-      soundEngine.playStatueCrumble();
+      soundEngine.playStatueDestroy(true);
       this.finishBattle(false);
       return;
     }
 
-    // 2. Final Boss trigger when Enemy Statue falls in Last Stand / Weekly 5 / Hacker.exe
+    // 2. Final Boss trigger when Enemy Statue falls in Last Stand / Weekly 5
     if (this.objective === 'destroy_statue' && this.enemyStatue.hp <= 0) {
-      if (this.hasFinalBoss && !this.finalBossSpawned) {
-        this.finalBossSpawned = true;
-        soundEngine.playStatueCrumble();
-        soundEngine.playClip('griffon_roar', 1.0, 200);
-        soundEngine.playEarthquake();
+      if (this.hasFinalBoss && !this.finalBossSpawned && !this.bossIntroActive) {
+        // Last Stand iconic reveal: kill all remaining enemy units, spawn fake Stone Giant, then smash it w/ Final Boss!
+        for (const u of this.units) {
+          if (u.team === 'enemy' && u.state !== 'dead') {
+            u.hp = 0;
+            u.state = 'dead';
+            u.deathKind = 'collapse';
+            u.deathTimer = 2.0;
+          }
+        }
+        soundEngine.playStatueDestroy(true);
         this.shakeAmount = 18;
-        this.pushBanner('THE FINAL BOSS AWAKENS!!', '#ff3824');
-        soundEngine.playTrack('boss');
+        this.pushBanner('A STONE GIANT EMERGES...?', '#d0d8e0');
+        const fake = this.spawnUnit('stone_giant', 'enemy', this.enemyStatue.x - 45, 0.5, { skin: 'classic' });
+        this.fakeStoneGiantId = fake.id;
+        this.bossIntroActive = true;
+        this.bossIntroTimer = 0;
+        this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, fake.x - this.viewportWidth * 0.65));
+        return;
+      }
 
-        const boss = this.spawnUnit('final_boss', 'enemy', this.enemyStatue.x - 40, 0.5, { skin: 'classic' });
-        this.finalBossUnitId = boss.id;
-        this.enemyCommand = 'attack';
-        // Pan camera dramatically to boss!
-        this.targetCameraX = Math.max(0, Math.min(WORLD_WIDTH - this.viewportWidth, boss.x - this.viewportWidth * 0.65));
+      if (this.bossIntroActive) {
         return;
       }
 
@@ -2353,7 +3506,7 @@ export class GameEngine {
       }
 
       // Normal destroy_statue victory!
-      soundEngine.playStatueCrumble();
+      soundEngine.playStatueDestroy(false);
       this.finishBattle(true);
       return;
     }
@@ -2407,7 +3560,6 @@ export class GameEngine {
         this.shakeAmount = 10;
       }
     } else if (q.phase === 'grabbed') {
-      // Gentle decay if player stops tapping, never fails permanently — dramatic struggle!
       if (q.timer > 0.6 && q.taps > 0) {
         q.taps = Math.max(0, q.taps - dt * 1.4);
       }
@@ -2472,7 +3624,7 @@ export class GameEngine {
       }
     }
 
-    // Preserve ALL living player units overnight (Order units + spell-summoned heroes/giants/deads + paid units in training queue)
+    // Preserve ALL living player units overnight
     const survivingArmy = this.units
       .filter((u) => u.team === 'player' && u.state !== 'dead' && u.hp > 0 && u.type !== 'minion')
       .map((u) => ({
@@ -2533,15 +3685,15 @@ export class GameEngine {
       this.lastNetMineGold.clear();
     }
 
-    // Pack units into compact integer tuples
-    // [id, typeIdx, skinIdx, xInt, yInt, zInt, hp, maxHp, stateIdx, apInt, flags, goldCarried, eqInt, sFlags, deathTenths, risePct]
+    // Pack units into compact tuples (syncing aimAngle, bowDraw, voltaicCharge, pyroTags, weaponTier, armorTier, isCrawling, deathKind, stuckArrows w/ onShield!)
     const currentIds = new Set<number>();
-    const changedUnits: number[][] = [];
+    const changedUnits: unknown[][] = [];
     for (const u of this.units) {
       currentIds.add(u.id);
       const tIdx = Math.max(0, NET_UNITS.indexOf(u.type));
       const skIdx = Math.max(0, NET_SKINS.indexOf(u.skin));
       const stIdx = Math.max(0, NET_STATES.indexOf(u.state));
+      const dkIdx = Math.max(0, NET_DEATH_KINDS.indexOf(u.deathKind || 'collapse'));
       const flags =
         (u.team === 'enemy' ? 1 : 0) |
         (u.facing > 0 ? 2 : 0) |
@@ -2557,7 +3709,22 @@ export class GameEngine {
         (u.poisonTimer > 0 ? 8 : 0) |
         (u.rageTimer > 0 ? 16 : 0) |
         (u.madnessTimer > 0 ? 32 : 0);
-      const tup = [
+      const metaBits =
+        (u.weaponTier & 7) |
+        ((u.armorTier & 7) << 3) |
+        (u.isCrawling ? 64 : 0) |
+        ((dkIdx & 7) << 7);
+      const stuckPack =
+        u.stuckArrows.length > 0
+          ? u.stuckArrows.map((sa) => [
+              Math.round(sa.offsetX),
+              Math.round(sa.offsetY),
+              Math.round(sa.angle * 100),
+              (sa.isFire ? 1 : 0) | (sa.isSpear ? 2 : 0) | (sa.onShield ? 4 : 0),
+            ])
+          : 0;
+
+      const tup: unknown[] = [
         u.id,
         tIdx,
         skIdx,
@@ -2574,8 +3741,14 @@ export class GameEngine {
         sFlags,
         u.state === 'dead' ? Math.round(u.deathTimer * 10) : 26,
         Math.round((u.riseProgress ?? 1) * 100),
+        Math.round((u.aimAngle ?? 0.08) * 100),
+        Math.round((u.bowDraw ?? 0) * 100),
+        Math.round(u.voltaicCharge),
+        u.pyroTags,
+        metaBits,
+        stuckPack,
       ];
-      const sig = tup.join(',');
+      const sig = JSON.stringify(tup);
       if (isKeyframe || this.lastNetUnitSig.get(u.id) !== sig) {
         this.lastNetUnitSig.set(u.id, sig);
         changedUnits.push(tup);
@@ -2590,7 +3763,6 @@ export class GameEngine {
       }
     }
 
-    // Only transmit mines whose gold changed (include x/y/maxGold on keyframe for dynamic mines)
     const changedMines: number[][] = [];
     for (const m of this.mines) {
       const g = Math.round(m.gold);
@@ -2603,7 +3775,6 @@ export class GameEngine {
       }
     }
 
-    // Compact queues: [typeIdx, remTenths, totalTenths, cost]
     const packQ = (q: TrainingQueueItem[]) =>
       q.map((item) => [
         Math.max(0, NET_UNITS.indexOf(item.type)),
@@ -2612,7 +3783,7 @@ export class GameEngine {
         item.cost,
       ]);
 
-    // Compact projectiles: [id, teamBit, kindIdx, x, yInt, z, vx, vz]
+    // Compact projectiles: [id, teamBit, kindIdx, x, yInt, z, vx, vz, skinIdx, ucBit]
     const projs = this.projectiles.map((pr) => [
       pr.id,
       pr.team === 'enemy' ? 1 : 0,
@@ -2622,6 +3793,8 @@ export class GameEngine {
       Math.round(pr.z),
       Math.round(pr.vx),
       Math.round(pr.vz),
+      Math.max(0, NET_SKINS.indexOf(pr.skin)),
+      pr.userControlled ? 1 : 0,
     ]);
 
     return {
@@ -2705,7 +3878,7 @@ export class GameEngine {
     }
 
     const byId = new Map(this.units.map((u) => [u.id, u]));
-    const isKeyframe = !!raw.kf;
+    const isKeyframe = Boolean(raw.kf);
     const kfKeepIds = new Set<number>();
 
     if (Array.isArray(raw.ru)) {
@@ -2729,8 +3902,8 @@ export class GameEngine {
         const st = NET_STATES[tu[8]] || 'idle';
         const ap = tu[9] / 100;
         const flags = tu[10] || 0;
-        const team: Team = (flags & 1) ? 'enemy' : 'player';
-        const facing: 1 | -1 = (flags & 2) ? 1 : -1;
+        const team: Team = flags & 1 ? 'enemy' : 'player';
+        const facing: 1 | -1 = flags & 2 ? 1 : -1;
         const isBlocking = Boolean(flags & 4);
         const hasSpear = Boolean(flags & 8);
         const hitFlash = Boolean(flags & 16);
@@ -2741,6 +3914,25 @@ export class GameEngine {
         const sFlags = tu[13] || 0;
         const deathSec = typeof tu[14] === 'number' ? tu[14] / 10 : 2.6;
         const risePct = typeof tu[15] === 'number' ? tu[15] / 100 : 1;
+        const aimAngle = typeof tu[16] === 'number' ? tu[16] / 100 : 0.08;
+        const bowDraw = typeof tu[17] === 'number' ? tu[17] / 100 : 0;
+        const voltaicCharge = typeof tu[18] === 'number' ? tu[18] : 0;
+        const pyroTags = typeof tu[19] === 'number' ? tu[19] : 0;
+        const metaBits = typeof tu[20] === 'number' ? tu[20] : 0;
+        const weaponTier = metaBits & 7;
+        const armorTier = (metaBits >> 3) & 7;
+        const isCrawling = Boolean(metaBits & 64);
+        const deathKind = NET_DEATH_KINDS[(metaBits >> 7) & 7] || 'collapse';
+        const stuckArrows = Array.isArray(tu[21])
+          ? tu[21].map((sa: any) => ({
+              offsetX: sa[0] || 0,
+              offsetY: sa[1] || 24,
+              angle: (sa[2] || 0) / 100,
+              isFire: Boolean((sa[3] || 0) & 1),
+              isSpear: Boolean((sa[3] || 0) & 2),
+              onShield: Boolean((sa[3] || 0) & 4),
+            }))
+          : [];
 
         const prev = byId.get(id);
         if (prev) {
@@ -2748,7 +3940,6 @@ export class GameEngine {
           const rawVx = prevInterp ? (tx - prevInterp.tx) / dtSnap : 0;
           const estVx = Math.max(-220, Math.min(220, prevInterp ? prevInterp.vx * 0.4 + rawVx * 0.6 : rawVx));
           this.guestInterp.set(id, { tx, ty, tz, vx: estVx, age: 0 });
-          // Snap only if wildly desynced (>260px), otherwise let 60fps exponential blend handle it!
           if (Math.abs(tx - prev.x) > 260) {
             prev.x = tx;
             prev.y = ty;
@@ -2772,16 +3963,25 @@ export class GameEngine {
           prev.goldCarried = goldCarried;
           if (hitFlash) prev.hitFlashTimer = 0.1;
           prev.earthquakeAnimTimer = eqAnim;
-          prev.stunTimer = (sFlags & 1) ? 0.25 : 0;
-          prev.freezeTimer = (sFlags & 2) ? 0.25 : 0;
-          prev.burnTimer = (sFlags & 4) ? 0.25 : 0;
-          prev.poisonTimer = (sFlags & 8) ? 0.25 : 0;
-          prev.rageTimer = (sFlags & 16) ? 0.25 : 0;
-          prev.madnessTimer = (sFlags & 32) ? 0.25 : 0;
+          prev.stunTimer = sFlags & 1 ? 0.25 : 0;
+          prev.freezeTimer = sFlags & 2 ? 0.25 : 0;
+          prev.burnTimer = sFlags & 4 ? 0.25 : 0;
+          prev.poisonTimer = sFlags & 8 ? 0.25 : 0;
+          prev.rageTimer = sFlags & 16 ? 0.25 : 0;
+          prev.madnessTimer = sFlags & 32 ? 0.25 : 0;
           if (st === 'dead' && Math.abs(deathSec - prev.deathTimer) > 0.35) {
             prev.deathTimer = deathSec;
           }
           prev.riseProgress = risePct;
+          prev.aimAngle = aimAngle;
+          prev.bowDraw = bowDraw;
+          prev.voltaicCharge = voltaicCharge;
+          prev.pyroTags = pyroTags;
+          prev.weaponTier = weaponTier;
+          prev.armorTier = armorTier;
+          prev.isCrawling = isCrawling;
+          prev.deathKind = deathKind;
+          prev.stuckArrows = stuckArrows;
         } else {
           const stats = UNIT_STATS[uType];
           this.guestInterp.set(id, { tx, ty, tz, vx: 0, age: 0 });
@@ -2810,9 +4010,10 @@ export class GameEngine {
             attackVariant,
             assignedMineId: null,
             goldCarried,
-            goldCapacity: 45,
+            goldCapacity: 100,
             mineProgress: 0,
             isUserControlled: isUc,
+            isCrawling,
             hasSpear,
             leapCooldown: 0,
             headbuttCooldown: 0,
@@ -2822,25 +4023,28 @@ export class GameEngine {
             pounceCooldown: 0,
             isBlocking,
             blockChance: 0,
-            weaponTier: 2,
-            armorTier: 2,
-            stunTimer: (sFlags & 1) ? 0.25 : 0,
+            weaponTier,
+            armorTier,
+            stunTimer: sFlags & 1 ? 0.25 : 0,
             slowTimer: 0,
-            freezeTimer: (sFlags & 2) ? 0.25 : 0,
-            burnTimer: (sFlags & 4) ? 0.25 : 0,
+            freezeTimer: sFlags & 2 ? 0.25 : 0,
+            burnTimer: sFlags & 4 ? 0.25 : 0,
             burnTickTimer: 0,
-            poisonTimer: (sFlags & 8) ? 0.25 : 0,
+            poisonTimer: sFlags & 8 ? 0.25 : 0,
             poisonTickTimer: 0,
-            rageTimer: (sFlags & 16) ? 0.25 : 0,
-            madnessTimer: (sFlags & 32) ? 0.25 : 0,
-            voltaicCharge: 0,
-            pyroTags: 0,
+            rageTimer: sFlags & 16 ? 0.25 : 0,
+            madnessTimer: sFlags & 32 ? 0.25 : 0,
+            voltaicCharge,
+            pyroTags,
             hitFlashTimer: hitFlash ? 0.1 : 0,
             deathTimer: st === 'dead' ? deathSec : 2.6,
+            deathKind,
             riseProgress: risePct,
             jumpZ: tz,
             jumpVz: 0,
-            stuckArrows: [],
+            aimAngle,
+            bowDraw,
+            stuckArrows,
           });
         }
       }
@@ -2856,13 +4060,14 @@ export class GameEngine {
     }
     this.units = Array.from(byId.values());
 
+    // Fix Guest projectile unpack crash: ALWAYS initialize trail: [] and active: true!
     if (Array.isArray(raw.pr)) {
       this.projectiles = raw.pr.map((sp: any) => ({
         id: sp[0],
         team: sp[1] ? 'enemy' : 'player',
         shooterId: 0,
         shooterType: 'archidon',
-        skin: 'classic',
+        skin: NET_SKINS[sp[8]] || 'classic',
         kind: NET_PROJS[sp[2]] || 'arrow',
         x: sp[3],
         y: (sp[4] || 50) / 100,
@@ -2871,10 +4076,9 @@ export class GameEngine {
         vy: 0,
         vz: sp[7],
         damage: 0,
-        isHeadshotCapable: false,
-        life: 1.8,
-        fromUserControl: false,
-        hasHit: false,
+        userControlled: Boolean(sp[9]),
+        active: true,
+        trail: [],
       }));
     }
   }
@@ -2883,6 +4087,9 @@ export class GameEngine {
     if (this.finished) return;
     this.finished = true;
     const guestWon = !hostWon;
+    soundEngine.playTrack('none');
+    if (guestWon) soundEngine.playVictory();
+    else soundEngine.playDefeat();
     this.pushBanner(guestWon ? '勝利！摧毀了秩序雕像！' : '戰敗！我方雕像已崩塌！', guestWon ? '#ffe84d' : '#ff5252');
     const result: BattleResult = {
       victory: guestWon,

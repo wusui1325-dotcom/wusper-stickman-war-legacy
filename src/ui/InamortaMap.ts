@@ -15,29 +15,30 @@ export function isStageUnlocked(stage: StageConfig, slot: CampaignSaveSlot): boo
 }
 
 // 1:1 Coordinates mapped directly onto official SWL Inamorta Map.svg territories!
-// Official map geography: Order (far east ~85,45), Archidons (NE ~67,25), Swordwrath (mid-east ~63,43),
-// Speartons (SE ~61,62), Pertland (S ~58,79), Magikill (center ~48,50), No Man's (NC ~35,35),
-// Ice Hills (N ~44,18), Westwind (W ~28,54), Desert (NW ~22,20).
+// Official map geography: Order (far east ~85,44), Archidons (NE 68.7,25.5), Ambush (63.5,36),
+// Swordwrath (61.5,44.5), Speartons (60,62), Swordwrath Counter (55,39.5), Magikill (48.3,49.4),
+// Pertland (57.9,77.1), Westwind (28.8,52.3), No Man's Land (35.2,33.5), Ambush North (39.5,25.5),
+// Ice Hills (44.3,17.5), Last Stand / Desert-Volcanic (22.5,18.5).
 const MAP_COORDS: Record<string, { x: number; y: number }> = {
-  stage_1: { x: 75, y: 39 }, // Borderland -> Archidons border
-  stage_2: { x: 67, y: 24 }, // Archidons
-  stage_3: { x: 63, y: 46 }, // Swordwrath
-  stage_4: { x: 60, y: 63 }, // Speartons
-  stage_5: { x: 52, y: 54 }, // Ambush near river
-  stage_6: { x: 58, y: 80 }, // Pertland
-  stage_7: { x: 29, y: 56 }, // Westwind
-  stage_8: { x: 44, y: 19 }, // Ice Hills
-  stage_9: { x: 45, y: 67 }, // Magikill
-  stage_10: { x: 35, y: 36 }, // No Man's Land
-  stage_11: { x: 22, y: 21 }, // Desert
-  stage_12: { x: 14, y: 40 }, // Last Stand Citadel!
-  // 6 Bonus territories
-  bonus_1: { x: 41, y: 81 }, // Rebel Mage Camp
-  bonus_2: { x: 18, y: 61 }, // Savage Tribes
-  bonus_3: { x: 39, y: 10 }, // Glacial Uprising
-  bonus_4: { x: 28, y: 12 }, // Gold Rush Desert
-  bonus_5: { x: 75, y: 58 }, // Borderland Flame Feeders
-  bonus_6: { x: 50, y: 33 }, // Deal with the Dead
+  stage_1: { x: 68.7, y: 25.5 }, // Archidons
+  stage_2: { x: 63.5, y: 36.0 }, // Ambush between Archidons & Swordwrath
+  stage_3: { x: 61.5, y: 44.5 }, // Swordwrath
+  stage_4: { x: 60.0, y: 62.0 }, // Speartons
+  stage_5: { x: 55.0, y: 39.5 }, // Swordwrath Counter — river crossing
+  stage_6: { x: 48.3, y: 49.4 }, // Magikill
+  stage_7: { x: 57.9, y: 77.1 }, // Pertland
+  stage_8: { x: 28.8, y: 52.3 }, // Westwind
+  stage_9: { x: 35.2, y: 33.5 }, // No Man's Land
+  stage_10: { x: 39.5, y: 25.5 }, // Ambush North border
+  stage_11: { x: 44.3, y: 17.5 }, // Ice Hills
+  stage_12: { x: 22.5, y: 18.5 }, // Last Stand / Desert-Volcanic
+  // 6 Bonus territories (cleanly spaced off main campaign markers)
+  bonus_1: { x: 41.0, y: 78.0 }, // Rebel Mage Camp
+  bonus_2: { x: 18.0, y: 62.5 }, // Savage Tribes
+  bonus_3: { x: 55.0, y: 13.0 }, // Glacial Uprising
+  bonus_4: { x: 75.5, y: 58.0 }, // Woodland Gold Rush
+  bonus_5: { x: 15.5, y: 34.0 }, // Flame Feeders
+  bonus_6: { x: 48.5, y: 30.5 }, // Deal with the Dead
 };
 
 export function renderInamortaMapHTML(
@@ -48,31 +49,58 @@ export function renderInamortaMapHTML(
   const stages = showBonus ? [...CAMPAIGN_STAGES, ...BONUS_STAGES] : CAMPAIGN_STAGES;
 
   // Determine active frontier stage (first uncompleted unlocked main stage)
-  const frontierStage =
-    CAMPAIGN_STAGES.find((st) => !slot.completedStages.includes(st.id) && isStageUnlocked(st, slot)) ||
-    CAMPAIGN_STAGES[CAMPAIGN_STAGES.length - 1];
+  const frontierStage = CAMPAIGN_STAGES.find(
+    (st) => !slot.completedStages.includes(st.id) && isStageUnlocked(st, slot)
+  );
+  const allMainConquered = !frontierStage;
 
-  // Official black-dot marching trail from Order (85,45) -> active frontier!
-  let trailDots = '';
-  const orderPt = { x: 84, y: 44 };
-  const targetPt = MAP_COORDS[frontierStage.id] || { x: 67, y: 24 };
-  for (let i = 1; i <= 4; i++) {
-    const f = i / 5;
-    const dx = orderPt.x + (targetPt.x - orderPt.x) * f;
-    const dy = orderPt.y + (targetPt.y - orderPt.y) * f;
-    trailDots += `<circle cx="${dx * 10}" cy="${dy * 6.2}" r="6" fill="#141414" stroke="#f5e6c8" stroke-width="2" />`;
+  // Match bouncing target Crown icon to the active Campaign slot's difficulty!
+  const targetCrownImg =
+    slot.difficulty === 'insane'
+      ? ASSETS.ui.crownInsane
+      : slot.difficulty === 'hard'
+      ? ASSETS.ui.crownHard
+      : ASSETS.ui.crownNormal;
+
+  // Find the last conquered main territory (or Order Homeland if none conquered yet)
+  const orderPt = { x: 84.5, y: 44.0 };
+  let lastConqueredPt = orderPt;
+  for (let i = CAMPAIGN_STAGES.length - 1; i >= 0; i--) {
+    const st = CAMPAIGN_STAGES[i];
+    if (slot.completedStages.includes(st.id)) {
+      lastConqueredPt = MAP_COORDS[st.id] || { x: st.mapX, y: st.mapY };
+      break;
+    }
   }
 
-  // Conquered path lines between main stages
+  // Official black-dot marching trail from LAST CONQUERED TERRITORY -> active frontier target!
+  let trailDots = '';
+  if (frontierStage) {
+    const targetPt = MAP_COORDS[frontierStage.id] || { x: frontierStage.mapX, y: frontierStage.mapY };
+    const dist = Math.hypot(targetPt.x - lastConqueredPt.x, targetPt.y - lastConqueredPt.y);
+    const dotCount = Math.max(3, Math.min(6, Math.round(dist / 4.2)));
+    for (let i = 1; i <= dotCount; i++) {
+      const f = i / (dotCount + 1);
+      const dx = lastConqueredPt.x + (targetPt.x - lastConqueredPt.x) * f;
+      const dy = lastConqueredPt.y + (targetPt.y - lastConqueredPt.y) * f;
+      trailDots += `<circle cx="${(dx * 10).toFixed(1)}" cy="${(dy * 6.2).toFixed(1)}" r="5.5" fill="#141414" stroke="#f5e6c8" stroke-width="2" />`;
+    }
+  }
+
+  // Conquered campaign path lines from Order Homeland -> stage_1 -> ... -> last conquered
   let roadPaths = '';
+  const firstPt = MAP_COORDS[CAMPAIGN_STAGES[0].id];
+  if (slot.completedStages.includes(CAMPAIGN_STAGES[0].id) && firstPt) {
+    roadPaths += `<line x1="${orderPt.x * 10}" y1="${orderPt.y * 6.2}" x2="${firstPt.x * 10}" y2="${firstPt.y * 6.2}" stroke="#167a26" stroke-width="3.2" stroke-dasharray="7 6" opacity="0.72" />`;
+  }
   for (let i = 0; i < CAMPAIGN_STAGES.length - 1; i++) {
     const a = CAMPAIGN_STAGES[i];
     const b = CAMPAIGN_STAGES[i + 1];
     const pa = MAP_COORDS[a.id];
     const pb = MAP_COORDS[b.id];
-    const conquered = slot.completedStages.includes(a.id);
-    if (!conquered) continue;
-    roadPaths += `<line x1="${pa.x * 10}" y1="${pa.y * 6.2}" x2="${pb.x * 10}" y2="${pb.y * 6.2}" stroke="#167a26" stroke-width="3.5" stroke-dasharray="7 6" opacity="0.72" />`;
+    const conquered = slot.completedStages.includes(a.id) && slot.completedStages.includes(b.id);
+    if (!conquered || !pa || !pb) continue;
+    roadPaths += `<line x1="${pa.x * 10}" y1="${pa.y * 6.2}" x2="${pb.x * 10}" y2="${pb.y * 6.2}" stroke="#167a26" stroke-width="3.2" stroke-dasharray="7 6" opacity="0.72" />`;
   }
 
   const nodesHTML = stages
@@ -80,35 +108,36 @@ export function renderInamortaMapHTML(
       const pos = MAP_COORDS[st.id] || { x: st.mapX, y: st.mapY };
       const done = slot.completedStages.includes(st.id);
       const unlocked = isStageUnlocked(st, slot);
-      const isFrontier = st.id === frontierStage.id && !done;
+      const isFrontier = !allMainConquered && st.id === frontierStage?.id && !done;
       const cls = done ? 'completed' : isFrontier ? 'frontier' : !unlocked ? 'locked' : st.isBonus ? 'bonus' : 'available';
       const labelNum = st.isBonus ? `B${st.index - 100}` : `${st.index}`;
       return `
-        <button class="map-node ${cls}" style="left:${pos.x}%; top:${pos.y}%;" data-stage-id="${st.id}" type="button">
+        <button class="map-node ${cls}" style="left:${pos.x}%; top:${pos.y}%;" data-stage-id="${st.id}" type="button" title="${t(st.name, lang)}">
           ${
             isFrontier
               ? `<div class="map-crown-marker">
-                   <img src="${ASSETS.ui.crownHard}" alt="Target" class="map-crown-img" />
+                   <img src="${targetCrownImg}" alt="Target" class="map-crown-img" />
                    <div class="map-crown-arrow">▼</div>
                  </div>`
               : ''
           }
-          <div class="map-pin ${cls}">${done ? '✓' : unlocked ? labelNum : '🔒'}</div>
+          ${
+            done
+              ? `<div class="map-flag-pin" aria-label="${t(UI_TEXT.completed, lang)}">
+                   <img src="${ASSETS.ui.mapFlagOrder}" alt="Order Flag" class="map-conquered-flag" draggable="false" />
+                 </div>`
+              : `<div class="map-pin ${cls}">${unlocked ? labelNum : '🔒'}</div>`
+          }
           <div class="map-label">${t(st.name, lang)}</div>
         </button>
       `;
     })
     .join('');
 
-  // Order Homeland Red Crown Banner (exact campaign.png homeland flag!)
+  // Official Order Homeland Red Crown Banner (planted on Order capital!)
   const orderBannerHTML = `
     <div class="map-order-banner" style="left:85.5%; top:43.5%;" title="Order Homeland">
-      <svg viewBox="0 0 46 62" width="38" height="52">
-        <rect x="20" y="3" width="6" height="54" rx="2" fill="#8b6b3e" stroke="#180d04" stroke-width="2.2"/>
-        <rect x="4" y="10" width="38" height="5" rx="2" fill="#8b6b3e" stroke="#180d04" stroke-width="2"/>
-        <path d="M9 14h28v29l-7-5-7 5-7-5-7 5V14z" fill="#e61c10" stroke="#180d04" stroke-width="2.4"/>
-        <path d="M14 29l2.5-8 4 4.5 2.5-5.5 2.5 5.5 4-4.5 2.5 8H14z" fill="#ffd81c" stroke="#180d04" stroke-width="1.6"/>
-      </svg>
+      <img src="${ASSETS.ui.mapFlagOrder}" alt="Order Homeland" class="map-order-flag-img" draggable="false" />
     </div>
   `;
 
@@ -143,6 +172,21 @@ export function renderStageScrollModalHTML(
          ${lang === 'zh-TW' ? '過關解鎖新兵種：' : 'You will unlock a new unit: '}<strong>${t(UNIT_STATS[stage.unlocksUnit].name, lang)}</strong>
        </div>`
     : '';
+  const firstClearBadge = stage.firstClearReward
+    ? `<div class="scroll-unlock-banner first-clear">
+         ${lang === 'zh-TW' ? '首通限定獎勵：' : 'First-Clear Reward: '}<strong>${lang === 'zh-TW' ? stage.firstClearReward.labelZh : stage.firstClearReward.labelEn}</strong>
+       </div>`
+    : '';
+  const bannedBanner =
+    stage.banPlayerUnits && stage.banPlayerUnits.length > 0
+      ? `<div class="scroll-ban-banner">
+           ${
+             lang === 'zh-TW'
+               ? `本關禁用兵種：${stage.banPlayerUnits.map((u) => t(UNIT_STATS[u].name, lang)).join('、')}`
+               : `Restricted Units: ${stage.banPlayerUnits.map((u) => t(UNIT_STATS[u].name, lang)).join(', ')}`
+           }
+         </div>`
+      : '';
 
   return `
     <div class="modal-backdrop" id="stage-scroll-backdrop">
@@ -157,6 +201,8 @@ export function renderStageScrollModalHTML(
           • ${t(stage.objectiveText, lang)}
         </div>
         ${unlockBadge}
+        ${firstClearBadge}
+        ${bannedBanner}
         <div class="scroll-rewards-row">
           <span class="scroll-reward-chip"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> +${stage.rewardGems}</span>
           <span class="scroll-reward-chip"><img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" /> +${stage.rewardPoints} ${t(UI_TEXT.upgradePoints, lang)}</span>

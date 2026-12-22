@@ -4,6 +4,7 @@ import {
   CampaignSaveSlot,
   Difficulty,
   EndlessDeadsSave,
+  FirstClearReward,
   GlobalSaveData,
   Language,
   OrderUnitType,
@@ -15,9 +16,21 @@ import {
   TournamentBracketMatch,
   TournamentMatchType,
   TournamentState,
+  UnitType,
 } from '../types/game';
-import { createDefaultUpgrades, ORDER_UNIT_LIST } from '../data/units';
-import { SKIN_LIST, SKINS, STATUE_MODELS, STATUE_TEXTURES } from '../data/skins';
+import {
+  computeStatueMaxHp,
+  createDefaultUpgrades,
+  ORDER_UNIT_LIST,
+} from '../data/units';
+import {
+  getStatueSkinPrice,
+  isStatueComboAllowed,
+  SKIN_LIST,
+  SKINS,
+  STATUE_MODELS,
+  STATUE_TEXTURES,
+} from '../data/skins';
 import { SPELL_LIST, SPELLS } from '../data/spells';
 import {
   getContestantById,
@@ -26,9 +39,49 @@ import {
   TOURNAMENT_MATCH_TYPES,
 } from '../data/tournament';
 import { ACHIEVEMENTS, DAILY_REWARDS } from '../data/missions';
-import { CAMPAIGN_STAGES } from '../data/stages';
+import { CAMPAIGN_STAGES, getStageById } from '../data/stages';
 
 const STORAGE_KEY = 'wusper_stick_war_legacy_save_v1';
+
+export const INFINITE_GEMS = 999_999_999;
+
+export type ChestTier = 'star' | 'classic' | 'gold' | 'crystal';
+
+export const CHEST_COSTS: Record<ChestTier, number> = {
+  star: 0, // Uses chestsAvailable (earned every 5 stars)
+  classic: 250,
+  gold: 500,
+  crystal: 1000,
+};
+
+export interface ChestOpenResult {
+  tier: ChestTier;
+  gems: number;
+  spell: SpellId;
+  spellCount: number;
+  unlockedSkin?: { unit: OrderUnitType; skin: SkinId };
+}
+
+export interface EquipAllResult {
+  equippedCount: number;
+  total: number;
+  unownedUnits: UnitType[];
+}
+
+function sanitizeLegacyUpgrades(holder: {
+  upgrades: ArmoryUpgrades;
+  upgradePoints: number;
+}): void {
+  holder.upgrades = { ...createDefaultUpgrades(), ...(holder.upgrades || {}) };
+  const legacyRefund =
+    Math.max(0, holder.upgrades.archidonHelmet || 0) +
+    Math.max(0, holder.upgrades.giantClub || 0);
+  if (legacyRefund > 0) {
+    holder.upgradePoints = (holder.upgradePoints || 0) + legacyRefund;
+    holder.upgrades.archidonHelmet = 0;
+    holder.upgrades.giantClub = 0;
+  }
+}
 
 function createEmptyCampaignSlot(slotIndex: number): CampaignSaveSlot {
   return {
@@ -37,23 +90,28 @@ function createEmptyCampaignSlot(slotIndex: number): CampaignSaveSlot {
     difficulty: 'normal',
     completedStages: [],
     unlockedUnits: ['miner'],
-    upgradePoints: 2,
+    upgradePoints: 0,
     upgrades: createDefaultUpgrades(),
     starsEarned: 0,
     lastPlayed: 0,
   };
 }
 
-function createEmptyEndlessSave(): EndlessDeadsSave {
+function createEmptyEndlessSave(
+  statueTexture: StatueTextureId = 'classic'
+): EndlessDeadsSave {
   return {
     active: false,
     difficulty: 'normal',
     night: 1,
-    gold: 600,
-    statueHp: 1600,
+    gold: 500,
+    statueHp: computeStatueMaxHp(0, statueTexture, 1600),
     barricadeLevel: 0,
     barricadeHp: 0,
-    upgradePoints: 4,
+    barricadeActiveTonight: false,
+    nightsSurvived: 0,
+    endlessKills: 0,
+    upgradePoints: 0,
     upgrades: createDefaultUpgrades(),
     survivingArmy: [],
   };
@@ -74,8 +132,6 @@ function createEmptyTournament(): TournamentState {
     justWonCrown: null,
   };
 }
-
-export const INFINITE_GEMS = 999_999_999;
 
 function createDefaultSave(): GlobalSaveData {
   const ownedSkins = {} as Record<OrderUnitType, SkinId[]>;
@@ -102,6 +158,13 @@ function createDefaultSave(): GlobalSaveData {
     bloodEnabled: true,
     musicVolume: 0.42,
     sfxVolume: 0.72,
+    sandboxInfiniteGems: true,
+    hapticsEnabled: true,
+    invertArchidonAim: false,
+    campaignIntroSeen: false,
+    endlessIntroSeen: false,
+    claimedDailyRewards: [],
+    firstClearClaimed: [],
     ownedSkins,
     equippedSkins,
     ownedStatueModels: ['classic'],
@@ -115,8 +178,9 @@ function createDefaultSave(): GlobalSaveData {
       createEmptyCampaignSlot(2),
     ],
     activeSlotIndex: 0,
-    endlessSave: createEmptyEndlessSave(),
+    endlessSave: createEmptyEndlessSave('classic'),
     endlessBestNight: { normal: 0, hard: 0, insane: 0 },
+    endlessKills: 0,
     tournamentState: createEmptyTournament(),
     unlockedAvatars: ['miner', 'swordwrath'],
     crownsWon: { normal: 0, hard: 0, insane: 0 },
@@ -133,6 +197,8 @@ function createDefaultSave(): GlobalSaveData {
 
 export class SaveManager {
   public data: GlobalSaveData;
+  public lastFirstClearReward: FirstClearReward | null = null;
+  public lastFirstClearRewardText: string | null = null;
   private listeners: Array<() => void> = [];
 
   constructor() {
@@ -151,43 +217,139 @@ export class SaveManager {
     for (const fn of this.listeners) fn();
   }
 
+  private isSandboxGems(): boolean {
+    return this.data.sandboxInfiniteGems !== false;
+  }
+
+  private spendGems(cost: number): boolean {
+    if (this.isSandboxGems()) {
+      this.data.gems = INFINITE_GEMS;
+      return true;
+    }
+    if (this.data.gems < cost) return false;
+    this.data.gems = Math.max(0, this.data.gems - cost);
+    return true;
+  }
+
+  private addGems(amount: number): void {
+    if (this.isSandboxGems()) {
+      this.data.gems = INFINITE_GEMS;
+      return;
+    }
+    this.data.gems += Math.max(0, Math.round(amount));
+  }
+
   private load(): GlobalSaveData {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return createDefaultSave();
       const parsed = JSON.parse(raw) as Partial<GlobalSaveData>;
       const def = createDefaultSave();
+
+      const sandboxInfiniteGems =
+        parsed.sandboxInfiniteGems !== undefined
+          ? Boolean(parsed.sandboxInfiniteGems)
+          : true;
+
+      const equippedStatueModel: StatueModelId =
+        parsed.equippedStatueModel && STATUE_MODELS[parsed.equippedStatueModel]
+          ? parsed.equippedStatueModel
+          : 'classic';
+      const rawTex: StatueTextureId =
+        parsed.equippedStatueTexture && STATUE_TEXTURES[parsed.equippedStatueTexture]
+          ? parsed.equippedStatueTexture
+          : 'classic';
+      const equippedStatueTexture: StatueTextureId = isStatueComboAllowed(
+        equippedStatueModel,
+        rawTex
+      )
+        ? rawTex
+        : 'classic';
+
+      const campaignSlots =
+        parsed.campaignSlots && parsed.campaignSlots.length === 3
+          ? parsed.campaignSlots.map((s, idx) => {
+              const merged: CampaignSaveSlot = {
+                ...createEmptyCampaignSlot(idx),
+                ...s,
+              };
+              sanitizeLegacyUpgrades(merged);
+              return merged;
+            })
+          : def.campaignSlots;
+
+      const endlessSave: EndlessDeadsSave = {
+        ...createEmptyEndlessSave(equippedStatueTexture),
+        ...(parsed.endlessSave || {}),
+      };
+      sanitizeLegacyUpgrades(endlessSave);
+      if (endlessSave.endlessKills === undefined) {
+        endlessSave.endlessKills = 0;
+      }
+
+      const tournamentState: TournamentState = {
+        ...def.tournamentState,
+        ...(parsed.tournamentState || {}),
+      };
+      sanitizeLegacyUpgrades(tournamentState);
+      if (!tournamentState.avatar) tournamentState.avatar = 'miner';
+      if (tournamentState.active) {
+        const spent = Object.values(tournamentState.upgrades).reduce((a, b) => a + b, 0);
+        const matchType = tournamentState.matchTypes?.[tournamentState.round] || 'classic';
+        const matchBudget = TOURNAMENT_MATCH_TYPES[matchType]?.upgradePoints ?? 15;
+        if (spent + tournamentState.upgradePoints < matchBudget) {
+          tournamentState.upgradePoints = matchBudget - spent;
+        }
+      }
+
       return {
         ...def,
         ...parsed,
-        gems: INFINITE_GEMS,
+        sandboxInfiniteGems,
+        gems: sandboxInfiniteGems
+          ? INFINITE_GEMS
+          : typeof parsed.gems === 'number' && Number.isFinite(parsed.gems)
+          ? Math.max(0, parsed.gems)
+          : 500,
+        hapticsEnabled:
+          parsed.hapticsEnabled !== undefined ? Boolean(parsed.hapticsEnabled) : true,
+        invertArchidonAim:
+          parsed.invertArchidonAim !== undefined
+            ? Boolean(parsed.invertArchidonAim)
+            : false,
+        campaignIntroSeen: Boolean(parsed.campaignIntroSeen ?? parsed.storySeen),
+        endlessIntroSeen: Boolean(parsed.endlessIntroSeen),
+        claimedDailyRewards: Array.isArray(parsed.claimedDailyRewards)
+          ? parsed.claimedDailyRewards
+          : [],
+        firstClearClaimed: Array.isArray(parsed.firstClearClaimed)
+          ? parsed.firstClearClaimed
+          : [],
         ownedSkins: { ...def.ownedSkins, ...(parsed.ownedSkins || {}) },
         equippedSkins: { ...def.equippedSkins, ...(parsed.equippedSkins || {}) },
+        ownedStatueModels:
+          Array.isArray(parsed.ownedStatueModels) && parsed.ownedStatueModels.length > 0
+            ? parsed.ownedStatueModels
+            : ['classic'],
+        ownedStatueTextures:
+          Array.isArray(parsed.ownedStatueTextures) && parsed.ownedStatueTextures.length > 0
+            ? parsed.ownedStatueTextures
+            : ['classic'],
+        equippedStatueModel,
+        equippedStatueTexture,
         spellInventory: { ...def.spellInventory, ...(parsed.spellInventory || {}) },
-        campaignSlots:
-          parsed.campaignSlots && parsed.campaignSlots.length === 3
-            ? parsed.campaignSlots.map((s, idx) => ({ ...createEmptyCampaignSlot(idx), ...s }))
-            : def.campaignSlots,
-        endlessSave: { ...def.endlessSave, ...(parsed.endlessSave || {}) },
+        campaignSlots,
+        endlessSave,
         endlessBestNight: { ...def.endlessBestNight, ...(parsed.endlessBestNight || {}) },
+        endlessKills:
+          typeof parsed.endlessKills === 'number' && Number.isFinite(parsed.endlessKills)
+            ? Math.max(0, parsed.endlessKills)
+            : endlessSave.endlessKills || 0,
         unlockedAvatars:
           Array.isArray(parsed.unlockedAvatars) && parsed.unlockedAvatars.length >= 2
             ? parsed.unlockedAvatars
             : def.unlockedAvatars,
-        tournamentState: (() => {
-          const ts = { ...def.tournamentState, ...(parsed.tournamentState || {}) };
-          ts.upgrades = { ...createDefaultUpgrades(), ...(ts.upgrades || {}) };
-          if (!ts.avatar) ts.avatar = 'miner';
-          if (ts.active) {
-            const spent = Object.values(ts.upgrades).reduce((a, b) => a + b, 0);
-            const matchType = ts.matchTypes?.[ts.round] || 'classic';
-            const matchBudget = TOURNAMENT_MATCH_TYPES[matchType]?.upgradePoints ?? 15;
-            if (spent + ts.upgradePoints < matchBudget) {
-              ts.upgradePoints = matchBudget - spent;
-            }
-          }
-          return ts;
-        })(),
+        tournamentState,
         crownsWon: { ...def.crownsWon, ...(parsed.crownsWon || {}) },
       };
     } catch {
@@ -201,6 +363,18 @@ export class SaveManager {
     } catch {
       // ignore quota errors
     }
+  }
+
+  public resetAllSaveData(): void {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    this.data = createDefaultSave();
+    this.lastFirstClearReward = null;
+    this.lastFirstClearRewardText = null;
+    this.notify();
   }
 
   public get activeSlot(): CampaignSaveSlot {
@@ -223,20 +397,57 @@ export class SaveManager {
     this.notify();
   }
 
-  public markStorySeen(): void {
-    this.data.storySeen = true;
+  public setSandboxInfiniteGems(enabled: boolean): void {
+    this.data.sandboxInfiniteGems = enabled;
+    if (enabled) {
+      this.data.gems = INFINITE_GEMS;
+    } else if (this.data.gems >= INFINITE_GEMS / 2) {
+      this.data.gems = 500;
+    }
     this.notify();
   }
 
-  public selectOrCreateCampaignSlot(slotIndex: number, difficulty?: Difficulty): void {
-    this.data.activeSlotIndex = slotIndex;
-    const slot = this.data.campaignSlots[slotIndex];
-    if (!slot.created) {
+  public setHapticsEnabled(enabled: boolean): void {
+    this.data.hapticsEnabled = enabled;
+    this.notify();
+  }
+
+  public setInvertArchidonAim(enabled: boolean): void {
+    this.data.invertArchidonAim = enabled;
+    this.notify();
+  }
+
+  public markStorySeen(): void {
+    this.data.storySeen = true;
+    this.data.campaignIntroSeen = true;
+    this.notify();
+  }
+
+  public markCampaignIntroSeen(): void {
+    this.data.storySeen = true;
+    this.data.campaignIntroSeen = true;
+    this.notify();
+  }
+
+  public markEndlessIntroSeen(): void {
+    this.data.endlessIntroSeen = true;
+    this.notify();
+  }
+
+  public selectOrCreateCampaignSlot(
+    slotIndex: number,
+    difficulty?: Difficulty,
+    forceNew = false
+  ): void {
+    const idx = Math.max(0, Math.min(2, slotIndex));
+    this.data.activeSlotIndex = idx;
+    const slot = this.data.campaignSlots[idx];
+    if (!slot.created || forceNew) {
       slot.created = true;
       slot.difficulty = difficulty || 'normal';
       slot.completedStages = [];
       slot.unlockedUnits = ['miner'];
-      slot.upgradePoints = 2;
+      slot.upgradePoints = 0;
       slot.upgrades = createDefaultUpgrades();
       slot.starsEarned = 0;
     }
@@ -245,11 +456,24 @@ export class SaveManager {
   }
 
   public resetCampaignSlot(slotIndex: number): void {
-    this.data.campaignSlots[slotIndex] = createEmptyCampaignSlot(slotIndex);
+    const idx = Math.max(0, Math.min(2, slotIndex));
+    this.data.campaignSlots[idx] = createEmptyCampaignSlot(idx);
     this.notify();
   }
 
-  public spendUpgradePoint(target: 'campaign' | 'endless' | 'tournament', key: keyof ArmoryUpgrades): boolean {
+  public getEndlessStatueMaxHp(): number {
+    return computeStatueMaxHp(
+      this.data.endlessSave.upgrades.statueHealth,
+      this.data.equippedStatueTexture,
+      1600
+    );
+  }
+
+  public spendUpgradePoint(
+    target: 'campaign' | 'endless' | 'tournament',
+    key: keyof ArmoryUpgrades
+  ): boolean {
+    if (key === 'archidonHelmet' || key === 'giantClub') return false;
     const holder =
       target === 'campaign'
         ? this.activeSlot
@@ -258,13 +482,29 @@ export class SaveManager {
         : this.data.tournamentState;
     if (holder.upgradePoints <= 0) return false;
     if (holder.upgrades[key] >= 3) return false;
+
+    const oldEndlessMaxHp =
+      target === 'endless' && key === 'statueHealth' ? this.getEndlessStatueMaxHp() : 0;
+
     holder.upgrades[key] += 1;
     holder.upgradePoints -= 1;
+
+    if (target === 'endless' && key === 'statueHealth') {
+      const newMax = this.getEndlessStatueMaxHp();
+      this.data.endlessSave.statueHp = Math.min(
+        newMax,
+        this.data.endlessSave.statueHp + Math.max(0, newMax - oldEndlessMaxHp)
+      );
+    }
+
     this.notify();
     return true;
   }
 
-  public refundSingleUpgradePoint(target: 'campaign' | 'endless' | 'tournament', key: keyof ArmoryUpgrades): boolean {
+  public refundSingleUpgradePoint(
+    target: 'campaign' | 'endless' | 'tournament',
+    key: keyof ArmoryUpgrades
+  ): boolean {
     const holder =
       target === 'campaign'
         ? this.activeSlot
@@ -274,11 +514,21 @@ export class SaveManager {
     if (holder.upgrades[key] <= 0) return false;
     holder.upgrades[key] -= 1;
     holder.upgradePoints += 1;
+
+    if (target === 'endless' && key === 'statueHealth') {
+      const newMax = this.getEndlessStatueMaxHp();
+      this.data.endlessSave.statueHp = Math.min(newMax, this.data.endlessSave.statueHp);
+    }
+
     this.notify();
     return true;
   }
 
-  public maxUpgradeTrack(target: 'campaign' | 'endless' | 'tournament', key: keyof ArmoryUpgrades): boolean {
+  public maxUpgradeTrack(
+    target: 'campaign' | 'endless' | 'tournament',
+    key: keyof ArmoryUpgrades
+  ): boolean {
+    if (key === 'archidonHelmet' || key === 'giantClub') return false;
     const holder =
       target === 'campaign'
         ? this.activeSlot
@@ -287,9 +537,22 @@ export class SaveManager {
         : this.data.tournamentState;
     const need = 3 - holder.upgrades[key];
     if (need <= 0 || holder.upgradePoints <= 0) return false;
+
+    const oldEndlessMaxHp =
+      target === 'endless' && key === 'statueHealth' ? this.getEndlessStatueMaxHp() : 0;
+
     const spend = Math.min(need, holder.upgradePoints);
     holder.upgrades[key] += spend;
     holder.upgradePoints -= spend;
+
+    if (target === 'endless' && key === 'statueHealth') {
+      const newMax = this.getEndlessStatueMaxHp();
+      this.data.endlessSave.statueHp = Math.min(
+        newMax,
+        this.data.endlessSave.statueHp + Math.max(0, newMax - oldEndlessMaxHp)
+      );
+    }
+
     this.notify();
     return true;
   }
@@ -307,6 +570,12 @@ export class SaveManager {
       holder.upgrades[k] = 0;
     }
     holder.upgradePoints += total;
+
+    if (target === 'endless') {
+      const newMax = this.getEndlessStatueMaxHp();
+      this.data.endlessSave.statueHp = Math.min(newMax, this.data.endlessSave.statueHp);
+    }
+
     this.notify();
   }
 
@@ -317,8 +586,8 @@ export class SaveManager {
       this.notify();
       return true;
     }
-    // Infinite Gems mode: always unlock & keep gems infinite!
-    this.data.gems = INFINITE_GEMS;
+    const cost = SKINS[skin]?.cost ?? 0;
+    if (!this.spendGems(cost)) return false;
     owned.push(skin);
     this.data.equippedSkins[unit] = skin;
     this.checkAchievements();
@@ -326,13 +595,28 @@ export class SaveManager {
     return true;
   }
 
-  public equipSkinToAllOwned(skin: SkinId): void {
+  public equipSkinForAllUnits(skin: SkinId): EquipAllResult {
+    let equippedCount = 0;
+    const unownedUnits: UnitType[] = [];
     for (const u of ORDER_UNIT_LIST) {
       if (this.data.ownedSkins[u].includes(skin)) {
         this.data.equippedSkins[u] = skin;
+        equippedCount += 1;
+      } else {
+        unownedUnits.push(u);
       }
     }
-    this.notify();
+    if (equippedCount > 0) this.notify();
+    return {
+      equippedCount,
+      total: ORDER_UNIT_LIST.length,
+      unownedUnits,
+    };
+  }
+
+  /** @deprecated Alias for `equipSkinForAllUnits(skin)` kept for backward compatibility. */
+  public equipSkinToAllOwned(skin: SkinId): EquipAllResult {
+    return this.equipSkinForAllUnits(skin);
   }
 
   public getMatchingFullSetSkin(): SkinId | null {
@@ -345,26 +629,47 @@ export class SaveManager {
   }
 
   public buyOrEquipStatueModel(model: StatueModelId): boolean {
+    const targetTex: StatueTextureId = isStatueComboAllowed(
+      model,
+      this.data.equippedStatueTexture
+    )
+      ? this.data.equippedStatueTexture
+      : 'classic';
+
     if (this.data.ownedStatueModels.includes(model)) {
       this.data.equippedStatueModel = model;
+      this.data.equippedStatueTexture = targetTex;
       this.notify();
       return true;
     }
-    this.data.gems = INFINITE_GEMS;
+
+    const cost = getStatueSkinPrice(model, targetTex);
+    if (!this.spendGems(cost)) return false;
     this.data.ownedStatueModels.push(model);
     this.data.equippedStatueModel = model;
+    this.data.equippedStatueTexture = targetTex;
     this.checkAchievements();
     this.notify();
     return true;
   }
 
   public buyOrEquipStatueTexture(tex: StatueTextureId): boolean {
+    // Official SW:L rule: Classic Order statue can only equip Classic stone texture
+    if (!isStatueComboAllowed(this.data.equippedStatueModel, tex)) {
+      return false;
+    }
+
     if (this.data.ownedStatueTextures.includes(tex)) {
       this.data.equippedStatueTexture = tex;
       this.notify();
       return true;
     }
-    this.data.gems = INFINITE_GEMS;
+
+    const cost =
+      this.data.equippedStatueModel === 'king' && tex === 'golden'
+        ? getStatueSkinPrice('king', 'golden')
+        : STATUE_TEXTURES[tex]?.cost ?? 0;
+    if (!this.spendGems(cost)) return false;
     this.data.ownedStatueTextures.push(tex);
     this.data.equippedStatueTexture = tex;
     this.checkAchievements();
@@ -373,8 +678,10 @@ export class SaveManager {
   }
 
   public buySpell(spell: SpellId, count = 1): boolean {
-    this.data.gems = INFINITE_GEMS;
-    this.data.spellInventory[spell] = (this.data.spellInventory[spell] || 0) + count;
+    const qty = Math.max(1, Math.floor(count));
+    const totalCost = (SPELLS[spell]?.cost ?? 0) * qty;
+    if (!this.spendGems(totalCost)) return false;
+    this.data.spellInventory[spell] = (this.data.spellInventory[spell] || 0) + qty;
     this.notify();
     return true;
   }
@@ -385,8 +692,8 @@ export class SaveManager {
       this.notify();
       return true;
     }
-    // Infinite Gems: always cast on-the-fly during battle!
-    this.data.gems = INFINITE_GEMS;
+    const cost = SPELLS[spell]?.cost ?? 0;
+    if (!this.spendGems(cost)) return false;
     this.notify();
     return true;
   }
@@ -396,32 +703,83 @@ export class SaveManager {
     return this.data.lastDailyClaimDate !== today;
   }
 
-  public claimDailyReward(): { day: number; gems: number; spell: SpellId; count: number } | null {
+  public claimDailyReward(
+    day?: number
+  ): { day: number; gems: number; spell: SpellId; count: number } | null {
     if (!this.canClaimDailyReward()) return null;
     const today = new Date().toISOString().slice(0, 10);
-    const idx = this.data.dailyRewardStreak % DAILY_REWARDS.length;
-    const reward = DAILY_REWARDS[idx];
-    this.data.gems = INFINITE_GEMS;
-    this.data.spellInventory[reward.spell] = (this.data.spellInventory[reward.spell] || 0) + reward.count;
+    if (!Array.isArray(this.data.claimedDailyRewards)) {
+      this.data.claimedDailyRewards = [];
+    }
+
+    let reward: (typeof DAILY_REWARDS)[number] | undefined;
+    if (day !== undefined) {
+      if (this.data.claimedDailyRewards.includes(day)) return null;
+      reward = DAILY_REWARDS.find((r) => r.day === day);
+      if (!reward) return null;
+    } else {
+      const idx = this.data.dailyRewardStreak % DAILY_REWARDS.length;
+      reward = DAILY_REWARDS[idx];
+      if (idx === 0) {
+        this.data.claimedDailyRewards = [];
+      }
+    }
+
+    this.addGems(reward.gems);
+    this.data.spellInventory[reward.spell] =
+      (this.data.spellInventory[reward.spell] || 0) + reward.count;
+    if (!this.data.claimedDailyRewards.includes(reward.day)) {
+      this.data.claimedDailyRewards.push(reward.day);
+    }
+    if (this.data.claimedDailyRewards.length >= DAILY_REWARDS.length) {
+      this.data.claimedDailyRewards = [];
+    }
     this.data.dailyRewardStreak += 1;
     this.data.lastDailyClaimDate = today;
     this.notify();
     return reward;
   }
 
-  public openChest(): { gems: number; spell: SpellId; spellCount: number; unlockedSkin?: { unit: OrderUnitType; skin: SkinId } } | null {
-    if (this.data.chestsAvailable <= 0) return null;
-    this.data.chestsAvailable -= 1;
-    const gems = 120 + Math.floor(Math.random() * 180);
-    this.data.gems = INFINITE_GEMS;
+  public openChest(tier: ChestTier = 'star'): ChestOpenResult | null {
+    if (tier === 'star') {
+      if (this.data.chestsAvailable <= 0) return null;
+      this.data.chestsAvailable -= 1;
+    } else {
+      const cost = CHEST_COSTS[tier];
+      if (!this.spendGems(cost)) return null;
+    }
 
-    const spell = SPELL_LIST[Math.floor(Math.random() * SPELL_LIST.length)];
-    const spellCount = SPELLS[spell].cost >= 400 ? 1 : 2;
+    let gems = 120 + Math.floor(Math.random() * 180);
+    let spellPool: SpellId[] = SPELL_LIST;
+    let spellCount = 1;
+    let skinChance = 0.35;
+
+    if (tier === 'classic') {
+      gems = 150 + Math.floor(Math.random() * 170);
+      spellPool = SPELL_LIST.filter((s) => SPELLS[s].cost <= 300);
+      spellCount = 2;
+      skinChance = 0.4;
+    } else if (tier === 'gold') {
+      gems = 300 + Math.floor(Math.random() * 300);
+      spellPool = SPELL_LIST.filter((s) => SPELLS[s].cost >= 100);
+      spellCount = 2;
+      skinChance = 0.65;
+    } else if (tier === 'crystal') {
+      gems = 600 + Math.floor(Math.random() * 600);
+      spellPool = SPELL_LIST.filter((s) => SPELLS[s].cost >= 250);
+      spellCount = 3;
+      skinChance = 1.0;
+    } else {
+      const picked = SPELL_LIST[Math.floor(Math.random() * SPELL_LIST.length)];
+      spellCount = SPELLS[picked].cost >= 400 ? 1 : 2;
+      spellPool = [picked];
+    }
+
+    const spell = spellPool[Math.floor(Math.random() * spellPool.length)] || 'miner_hustle';
     this.data.spellInventory[spell] = (this.data.spellInventory[spell] || 0) + spellCount;
 
     let unlockedSkin: { unit: OrderUnitType; skin: SkinId } | undefined;
-    // 35% chance to unlock a random unowned skin!
-    if (Math.random() < 0.35) {
+    if (Math.random() < skinChance) {
       const candidates: Array<{ unit: OrderUnitType; skin: SkinId }> = [];
       for (const u of ORDER_UNIT_LIST) {
         for (const s of SKIN_LIST) {
@@ -433,68 +791,126 @@ export class SaveManager {
       if (candidates.length > 0) {
         unlockedSkin = candidates[Math.floor(Math.random() * candidates.length)];
         this.data.ownedSkins[unlockedSkin.unit].push(unlockedSkin.skin);
+      } else if (tier === 'crystal') {
+        gems += 500;
       }
     }
 
+    this.addGems(gems);
     this.checkAchievements();
     this.notify();
-    return { gems, spell, spellCount, unlockedSkin };
+    return { tier, gems, spell, spellCount, unlockedSkin };
   }
 
   public startNewEndlessRun(difficulty: Difficulty): void {
+    const trueMaxStatueHp = computeStatueMaxHp(
+      0,
+      this.data.equippedStatueTexture,
+      1600
+    );
     this.data.endlessSave = {
       active: true,
       difficulty,
       night: 1,
-      gold: 750,
-      statueHp: 2000,
-      barricadeLevel: 1,
-      barricadeHp: 700,
-      upgradePoints: 4,
+      gold: 500,
+      statueHp: trueMaxStatueHp,
+      barricadeLevel: 0,
+      barricadeHp: 0,
+      barricadeActiveTonight: false,
+      nightsSurvived: 0,
+      endlessKills: 0,
+      upgradePoints: 0,
       upgrades: createDefaultUpgrades(),
+      // Official SW:L Endless Deads starter squad: 1 Miner, 1 Swordwrath, 1 Archidon, 1 Spearton (Atreyos)
       survivingArmy: [
-        { type: 'miner', hpRatio: 1 },
         { type: 'miner', hpRatio: 1 },
         { type: 'swordwrath', hpRatio: 1 },
         { type: 'archidon', hpRatio: 1 },
+        { type: 'spearton', hpRatio: 1 },
       ],
     };
     this.notify();
   }
 
-  public upgradeEndlessBarricade(): boolean {
+  /**
+   * Official SW:L Endless Deads single-night Barricade purchase:
+   * Costs 1 Upgrade Point -> activates single-night Barricade + grants +500 Gold + full heals Statue & surviving army!
+   */
+  public buyBarricadeTonight(): boolean {
     const es = this.data.endlessSave;
-    if (es.upgradePoints <= 0) return false;
-    if (es.barricadeLevel < 3) {
-      es.barricadeLevel += 1;
-      es.upgradePoints -= 1;
-      es.barricadeHp = [0, 700, 1400, 2400][es.barricadeLevel];
-      this.notify();
-      return true;
+    if (!es.active || es.upgradePoints <= 0 || es.barricadeActiveTonight) {
+      return false;
     }
-    const maxHp = 2400;
-    if (es.barricadeHp < maxHp) {
-      es.upgradePoints -= 1;
-      es.barricadeHp = maxHp;
-      this.notify();
-      return true;
+    es.upgradePoints -= 1;
+    es.barricadeActiveTonight = true;
+    es.barricadeLevel = 1;
+    es.barricadeHp = 1200;
+    es.gold += 500;
+    es.statueHp = this.getEndlessStatueMaxHp();
+    es.survivingArmy = es.survivingArmy.map((entry) => ({
+      ...entry,
+      hpRatio: 1,
+    }));
+    this.notify();
+    return true;
+  }
+
+  /** @deprecated Alias for `buyBarricadeTonight()` kept for backward compatibility. */
+  public upgradeEndlessBarricade(): boolean {
+    return this.buyBarricadeTonight();
+  }
+
+  public claimBonusFirstClearReward(stageId: string): string | null {
+    const stage = getStageById(stageId);
+    const reward = stage?.firstClearReward;
+    if (!reward) return null;
+
+    if (!Array.isArray(this.data.firstClearClaimed)) {
+      this.data.firstClearClaimed = [];
     }
-    return false;
+    if (this.data.firstClearClaimed.includes(stageId)) {
+      return null;
+    }
+
+    this.data.firstClearClaimed.push(stageId);
+
+    if (reward.type === 'skin' && reward.unitType) {
+      const unit = reward.unitType as OrderUnitType;
+      const skinId = reward.id as SkinId;
+      if (this.data.ownedSkins[unit] && !this.data.ownedSkins[unit].includes(skinId)) {
+        this.data.ownedSkins[unit].push(skinId);
+      }
+    } else if (reward.type === 'spell') {
+      const spellId = reward.id as SpellId;
+      this.data.spellInventory[spellId] = (this.data.spellInventory[spellId] || 0) + 1;
+    } else if (reward.type === 'chest') {
+      this.data.chestsAvailable += 1;
+    }
+
+    const label = this.data.language === 'zh-TW' ? reward.labelZh : reward.labelEn;
+    this.lastFirstClearReward = reward;
+    this.lastFirstClearRewardText = label;
+    return label;
   }
 
   public isAvatarUnlocked(avatar: TournamentAvatarId): boolean {
-    const totalCrowns = this.data.crownsWon.normal + this.data.crownsWon.hard + this.data.crownsWon.insane;
+    const totalCrowns =
+      this.data.crownsWon.normal +
+      this.data.crownsWon.hard +
+      this.data.crownsWon.insane;
     const cfg = TOURNAMENT_AVATARS.find((a) => a.id === avatar);
     if (!cfg) return true;
     return this.data.unlockedAvatars.includes(avatar) || totalCrowns >= cfg.unlockCrowns;
   }
 
-  public unlockTournamentAvatar(avatar: TournamentAvatarId): void {
-    if (!this.data.unlockedAvatars.includes(avatar)) {
-      this.data.unlockedAvatars.push(avatar);
-    }
-    this.data.gems = INFINITE_GEMS;
+  public unlockTournamentAvatar(avatar: TournamentAvatarId): boolean {
+    if (this.data.unlockedAvatars.includes(avatar)) return true;
+    const cfg = TOURNAMENT_AVATARS.find((a) => a.id === avatar);
+    const cost = cfg?.unlockGemCost ?? 0;
+    if (!this.spendGems(cost)) return false;
+    this.data.unlockedAvatars.push(avatar);
     this.notify();
+    return true;
   }
 
   public clearTournamentOutcomeModal(): void {
@@ -503,8 +919,13 @@ export class SaveManager {
     this.notify();
   }
 
-  public startNewTournament(difficulty: Difficulty, avatar: TournamentAvatarId = 'miner'): void {
-    const pool = TOURNAMENT_CONTESTANTS.filter((c) => !c.insaneOnly || difficulty === 'insane');
+  public startNewTournament(
+    difficulty: Difficulty,
+    avatar: TournamentAvatarId = 'miner'
+  ): void {
+    const pool = TOURNAMENT_CONTESTANTS.filter(
+      (c) => !c.insaneOnly || difficulty === 'insane'
+    );
     const shuffle = <T>(arr: T[]): T[] => [...arr].sort(() => Math.random() - 0.5);
 
     const earlyPool = shuffle(pool.filter((c) => c.stars <= 4));
@@ -527,7 +948,7 @@ export class SaveManager {
     takeFrom(topPool, 5);
     takeFrom(shuffle(pool), 15 - picked.length);
 
-    // Guarantee Hacker.exe (Insane) or Cyrus / Ruthless (Normal/Hard) as the opposite-half top seed!
+    // Guarantee Hacker.exe (Insane) or Cyrus / Ruthless / CrazyJay (Normal/Hard) as the opposite-half top seed!
     const topBossId =
       difficulty === 'insane'
         ? 'hacker_exe'
@@ -587,12 +1008,15 @@ export class SaveManager {
   }
 
   public recordBattleResult(result: BattleResult): string[] {
+    this.lastFirstClearReward = null;
+    this.lastFirstClearRewardText = null;
+
     this.data.totalKills += result.kills;
     this.data.totalHeadshots += result.headshots;
     this.data.totalGoldMined += result.goldMined;
 
     if (result.victory) {
-      this.data.gems = INFINITE_GEMS;
+      this.addGems(result.gemsEarned);
       this.data.stars += result.starsEarned;
       while (this.data.stars >= 5) {
         this.data.stars -= 5;
@@ -613,26 +1037,47 @@ export class SaveManager {
       if (result.unlockedUnit && !slot.unlockedUnits.includes(result.unlockedUnit)) {
         slot.unlockedUnits.push(result.unlockedUnit);
       }
+      const rewardText = this.claimBonusFirstClearReward(result.stageId);
+      if (rewardText) {
+        result.unlockedRewardLabel = rewardText;
+      }
       slot.lastPlayed = Date.now();
     }
 
     if (result.mode === 'endless_deads') {
       const es = this.data.endlessSave;
+      const trueMaxStatueHp = this.getEndlessStatueMaxHp();
+
+      // Track Endless Deads kills separately from global totalKills
+      es.endlessKills = (es.endlessKills || 0) + result.kills;
+      this.data.endlessKills = (this.data.endlessKills || 0) + result.kills;
+
+      // Single-night barricade is consumed after the night concludes
+      es.barricadeActiveTonight = false;
+      es.barricadeLevel = 0;
+      es.barricadeHp = 0;
+
       if (result.victory) {
+        es.nightsSurvived = Math.max(es.nightsSurvived || 0, es.night);
         if (es.night > this.data.endlessBestNight[es.difficulty]) {
           this.data.endlessBestNight[es.difficulty] = es.night;
         }
         es.night += 1;
         es.upgradePoints += 2;
-        es.gold = Math.max(300, result.remainingGold ?? es.gold);
-        es.statueHp = Math.min(2600, (result.remainingStatueHp ?? es.statueHp) + 220);
-        es.barricadeHp = Math.max(0, result.remainingBarricadeHp ?? es.barricadeHp);
+        es.gold = Math.max(0, result.remainingGold ?? es.gold);
+        // Official SW:L: exact remaining Statue HP preserved (no free +220 auto-heal or 2600 clamp!)
+        es.statueHp = Math.max(
+          1,
+          Math.min(trueMaxStatueHp, result.remainingStatueHp ?? es.statueHp)
+        );
         if (result.survivingArmy) {
           es.survivingArmy = result.survivingArmy;
         }
       } else {
-        if (es.night - 1 > this.data.endlessBestNight[es.difficulty]) {
-          this.data.endlessBestNight[es.difficulty] = Math.max(1, es.night - 1);
+        const survived = Math.max(0, es.night - 1);
+        es.nightsSurvived = survived;
+        if (survived > this.data.endlessBestNight[es.difficulty]) {
+          this.data.endlessBestNight[es.difficulty] = survived;
         }
         es.active = false;
       }
@@ -660,13 +1105,18 @@ export class SaveManager {
           if (nextRoundParticipants.length === 1) {
             // WON THE CROWN OF INAMORTA!
             this.data.crownsWon[ts.difficulty] += 1;
-            this.data.gems = INFINITE_GEMS;
+            this.addGems(500);
             this.data.chestsAvailable += 1;
             // Unlock next Avatar automatically based on total crowns won!
             const totalCrowns =
-              this.data.crownsWon.normal + this.data.crownsWon.hard + this.data.crownsWon.insane;
+              this.data.crownsWon.normal +
+              this.data.crownsWon.hard +
+              this.data.crownsWon.insane;
             for (const av of TOURNAMENT_AVATARS) {
-              if (totalCrowns >= av.unlockCrowns && !this.data.unlockedAvatars.includes(av.id)) {
+              if (
+                totalCrowns >= av.unlockCrowns &&
+                !this.data.unlockedAvatars.includes(av.id)
+              ) {
                 this.data.unlockedAvatars.push(av.id);
               }
             }
@@ -676,7 +1126,10 @@ export class SaveManager {
           } else {
             const nextMatches: TournamentBracketMatch[] = [];
             for (let i = 0; i < nextRoundParticipants.length; i += 2) {
-              nextMatches.push({ p1: nextRoundParticipants[i], p2: nextRoundParticipants[i + 1] });
+              nextMatches.push({
+                p1: nextRoundParticipants[i],
+                p2: nextRoundParticipants[i + 1],
+              });
             }
             ts.rounds.push(nextMatches);
             ts.round += 1;
@@ -712,12 +1165,14 @@ export class SaveManager {
       if (!this.data.unlockedAchievements.includes(id)) {
         this.data.unlockedAchievements.push(id);
         const cfg = ACHIEVEMENTS.find((a) => a.id === id);
-        if (cfg) this.data.gems += cfg.rewardGems;
+        if (cfg) this.addGems(cfg.rewardGems);
         newly.push(id);
       }
     };
 
-    const anyCompletedStage = this.data.campaignSlots.some((s) => s.completedStages.length > 0);
+    const anyCompletedStage = this.data.campaignSlots.some(
+      (s) => s.completedStages.length > 0
+    );
     if (anyCompletedStage) unlock('first_victory');
 
     if (this.data.totalHeadshots >= 25) unlock('headshot_master');
@@ -737,7 +1192,9 @@ export class SaveManager {
     if (bestNight >= 10) unlock('dead_survivor_10');
 
     const totalCrowns =
-      this.data.crownsWon.normal + this.data.crownsWon.hard + this.data.crownsWon.insane;
+      this.data.crownsWon.normal +
+      this.data.crownsWon.hard +
+      this.data.crownsWon.insane;
     if (totalCrowns >= 1) unlock('crown_champion');
 
     let skinsCount = 0;

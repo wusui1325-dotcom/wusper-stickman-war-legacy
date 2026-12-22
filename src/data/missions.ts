@@ -12,8 +12,8 @@ export const WEEKLY_MISSIONS: WeeklyMissionConfig[] = [
     number: 1,
     name: { 'zh-TW': '凱騎士的復仇', en: "Kai Rider's Vengeance" },
     description: {
-      'zh-TW': '死靈統領凱騎士率領亡靈大軍突襲！你只有精銳弓箭手與矛士可迎戰！',
-      en: 'Kai Rider marches with the Undead Horde! Defend and shatter the Chaos monument using Speartons & Archidons!',
+      'zh-TW': '死靈統領凱騎士率領亡靈大軍突襲！你只有精銳弓箭手、矛士與巫師可迎戰！',
+      en: 'Kai Rider marches with the Undead Horde! Defend and shatter the Chaos monument using Speartons, Archidons & Magikill!',
     },
     biome: 'dead_forest',
     objective: 'destroy_statue',
@@ -27,6 +27,7 @@ export const WEEKLY_MISSIONS: WeeklyMissionConfig[] = [
     enemyReinforcements: { kai_rider: 1, pouncer_dead: 4, riser_dead: 5 },
     aiStyle: 'rush',
     allowedPlayerUnits: ['miner', 'archidon', 'spearton', 'magikill'],
+    upgradeBudget: 12,
     rewardGems: 200,
     rewardStars: 3,
   },
@@ -48,8 +49,9 @@ export const WEEKLY_MISSIONS: WeeklyMissionConfig[] = [
     enemyAllowedUnits: ['miner', 'giant', 'magikill', 'archidon'],
     enemyInitialUnits: { miner: 4, giant: 2, archidon: 4 },
     enemyReinforcements: { griffon: 1, giant: 2 },
-    aiStyle: 'boss',
+    aiStyle: 'giant_push',
     allowedPlayerUnits: ['miner', 'swordwrath', 'archidon', 'spearton', 'magikill', 'giant'],
+    upgradeBudget: 18,
     rewardGems: 280,
     rewardStars: 4,
   },
@@ -80,6 +82,7 @@ export const WEEKLY_MISSIONS: WeeklyMissionConfig[] = [
     ],
     aiStyle: 'ambush',
     allowedPlayerUnits: ['miner', 'swordwrath', 'archidon', 'spearton', 'magikill', 'giant'],
+    upgradeBudget: 14,
     rewardGems: 250,
     rewardStars: 3,
     hasBarricades: true,
@@ -104,6 +107,7 @@ export const WEEKLY_MISSIONS: WeeklyMissionConfig[] = [
     enemyReinforcements: { giant: 2, swordwrath: 8 },
     aiStyle: 'rush',
     allowedPlayerUnits: ['miner', 'swordwrath', 'archidon', 'spearton', 'magikill', 'giant'],
+    upgradeBudget: 16,
     rewardGems: 300,
     rewardStars: 4,
     goldRushCenter: true,
@@ -128,12 +132,24 @@ export const WEEKLY_MISSIONS: WeeklyMissionConfig[] = [
     enemyReinforcements: { giant: 2, magikill: 2, spearton: 4 },
     aiStyle: 'boss',
     allowedPlayerUnits: ['miner', 'swordwrath', 'archidon', 'spearton', 'magikill', 'giant'],
+    upgradeBudget: 20,
     rewardGems: 450,
     rewardStars: 5,
     hasFinalBoss: true,
   },
 ];
 
+/**
+ * Official Stick War: Legacy Endless Deads wave progression:
+ * - Night 1+: Deads
+ * - Night 2+: Riser Deads
+ * - Night 3+: Toxic Deads
+ * - Night 4+: Spearton Deads
+ * - Night 5+: Pouncer Deads
+ * - Night 6+: Giant Deads
+ * - Night 9+: Giant Spearton Deads
+ * - Night 10+: Deadkais (NOT Night 7, and NO enemy Kai Riders in Endless Deads!)
+ */
 export function generateEndlessDeadsWaves(night: number, difficulty: Difficulty): EnemyWaveEvent[] {
   const diffMult = difficulty === 'insane' ? 1.45 : difficulty === 'hard' ? 1.2 : 1.0;
   const waves: EnemyWaveEvent[] = [];
@@ -161,14 +177,11 @@ export function generateEndlessDeadsWaves(night: number, difficulty: Difficulty)
     if (night >= 6 && w === totalWaves - 1) {
       units.giant_dead = Math.min(4, Math.max(1, Math.floor((night - 4) / 2)));
     }
-    if (night >= 7 && w >= totalWaves - 2) {
-      units.deadkai = Math.min(3, Math.max(1, Math.floor((night - 5) / 2)));
-    }
     if (night >= 9 && w === totalWaves - 1) {
       units.giant_spearton_dead = Math.min(3, Math.max(1, Math.floor((night - 7) / 2)));
     }
-    if (night >= 10 && night % 2 === 0 && w === totalWaves - 1) {
-      units.kai_rider = Math.min(2, Math.floor((night - 8) / 2));
+    if (night >= 10 && w >= totalWaves - 2) {
+      units.deadkai = Math.min(3, Math.max(1, Math.floor((night - 8) / 2)));
     }
 
     waves.push({

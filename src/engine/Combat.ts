@@ -1,6 +1,9 @@
 import {
   BattleUnit,
+  DeathKind,
+  EarthquakeWave,
   FloatingText,
+  GroundDecal,
   Particle,
   Projectile,
   SkinId,
@@ -18,11 +21,15 @@ export interface CombatContext {
   projectiles: Projectile[];
   particles: Particle[];
   floatingTexts: FloatingText[];
+  earthquakeWaves: EarthquakeWave[];
   playerStatue: StatueEntity;
   enemyStatue: StatueEntity;
   bloodEnabled: boolean;
   tournamentAvatar?: TournamentAvatarId;
   shakeCamera: (amount: number) => void;
+  onHitStop?: (duration: number) => void;
+  addGroundDecal: (decal: Omit<GroundDecal, 'id'>) => void;
+  spawnEarthquakeWave: (caster: BattleUnit) => void;
   spawnUnit: (
     type: UnitType,
     team: Team,
@@ -35,9 +42,36 @@ export interface CombatContext {
   onKill: (killerTeam: Team, victim: BattleUnit, headshot: boolean) => void;
   onBanner: (text: string, color?: string) => void;
   spawnRaiseGold: (team: Team) => void;
-  setGlobalBuff: (team: Team, buff: 'minerHustle' | 'trainingHaste' | 'archidonRain', duration: number) => void;
+  setGlobalBuff: (team: Team, buff: 'minerHustle' | 'trainingHaste' | 'archidonRain' | 'healAll', duration: number) => void;
   getStatueModel: (team: Team) => string;
   nextProjectileId: () => number;
+}
+
+export type DamageCause =
+  | 'melee'
+  | 'arrow'
+  | 'spear'
+  | 'magic_blast'
+  | 'pyro'
+  | 'giant_smash'
+  | 'earthquake'
+  | 'dot';
+
+export function unitHasSkin(u: BattleUnit, skinId: SkinId): boolean {
+  if (u.skin === skinId) return true;
+  return Boolean(u.multiSkins && u.multiSkins.includes(skinId));
+}
+
+export function isGiantAudioType(type: UnitType): boolean {
+  return (
+    type === 'giant' ||
+    type === 'griffon' ||
+    type === 'giant_dead' ||
+    type === 'giant_spearton_dead' ||
+    type === 'stone_giant' ||
+    type === 'kai_rider' ||
+    type === 'final_boss'
+  );
 }
 
 export function spawnParticles(
@@ -102,26 +136,30 @@ export function applyDamageToUnit(
     isMagic?: boolean;
     isHeadshot?: boolean;
     knockback?: number;
+    knockbackDir?: number;
     stunDuration?: number;
+    pierceSavageStun?: boolean;
+    canStunGiants?: boolean;
     fromSkinProc?: boolean;
+    deathCause?: DamageCause;
+    projectileVx?: number;
+    onBlockedByShield?: (completeBlock: boolean) => void;
   } = {}
 ): number {
   if (target.state === 'dead' || target.state === 'garrisoned') return 0;
 
   let dmg = rawDamage;
   const targetStats = UNIT_STATS[target.type];
+  const scale = target.sizeScale * (target.unitScaleOverride ?? 1);
 
   // Official Stick War: Legacy User Control: directly controlled units deal 2x damage!
-  if (attacker && attacker.isUserControlled && !opts.fromSkinProc) {
-    dmg *= 2.0;
-    // Official Tournament Archidon Avatar: User-Controlled Archidon deals +180% more damage!
-    if (
+  // Tournament Archidon Avatar deals 2.8x total under User Control (NOT 2.0 x 2.8 = 5.6x!).
+  if (attacker && attacker.isUserControlled && !opts.fromSkinProc && rawDamage > 0) {
+    const isArchidonAvatar =
       attacker.team === 'player' &&
       ctx.tournamentAvatar === 'archidon' &&
-      (attacker.type === 'archidon' || attacker.type === 'golden_archidon' || attacker.type === 'elite_archidon')
-    ) {
-      dmg *= 2.8;
-    }
+      (attacker.type === 'archidon' || attacker.type === 'golden_archidon' || attacker.type === 'elite_archidon');
+    dmg *= isArchidonAvatar ? 2.8 : 2.0;
   }
 
   // Official SW:L Giant deals 2.5x damage vs other Giants!
@@ -129,19 +167,35 @@ export function applyDamageToUnit(
     attacker &&
     (attacker.type === 'giant' || attacker.type === 'griffon' || attacker.type === 'stone_giant') &&
     (targetStats.role === 'giant' || targetStats.role === 'boss') &&
-    !opts.fromSkinProc
+    !opts.fromSkinProc &&
+    rawDamage > 0
   ) {
     dmg *= 2.5;
   }
 
   // Official SW:L Savage skin: 1.3x damage vs Deads!
-  if (attacker && attacker.skin === 'savage' && targetStats.isDead) {
+  if (attacker && unitHasSkin(attacker, 'savage') && targetStats.isDead && rawDamage > 0) {
     dmg *= 1.3;
   }
 
-  // Official SW:L Headshot bonus (~3x base arrow damage: 10 -> 32)!
-  if (opts.isHeadshot) {
-    dmg *= 3.0;
+  // Authentic SW:L Backstab Multiplier (1.5x-1.8x when a melee attacker strikes from behind!)
+  let isBackstab = false;
+  if (attacker && !opts.isRanged && !opts.isMagic && !opts.fromSkinProc && rawDamage > 0) {
+    const behindTarget = Math.sign(target.x - attacker.x) === target.facing && attacker.facing === target.facing;
+    if (behindTarget && targetStats.role !== 'boss') {
+      isBackstab = true;
+      const backstabMult =
+        attacker.type === 'swordwrath' || attacker.type === 'elite_swordwrath' || attacker.type === 'clubman'
+          ? 1.8
+          : 1.5;
+      dmg *= backstabMult;
+    }
+  }
+
+  // Official SW:L Headshot bonus (~3.0x normal Archidon; ~1.65x Golden Archidon so it hits ~57-75!)
+  if (opts.isHeadshot && rawDamage > 0) {
+    const hsMult = attacker && attacker.type === 'golden_archidon' ? 1.65 : 3.0;
+    dmg *= hsMult;
   }
 
   // Official Tournament Giant Avatar: Giants unconditionally block every 3rd hit!
@@ -149,108 +203,176 @@ export function applyDamageToUnit(
     target.team === 'player' &&
     ctx.tournamentAvatar === 'giant' &&
     (target.type === 'giant' || target.type === 'griffon' || target.type === 'stone_giant') &&
-    !opts.fromSkinProc
+    !opts.fromSkinProc &&
+    rawDamage > 0
   ) {
     target.hitsTakenCount = (target.hitsTakenCount || 0) + 1;
     if (target.hitsTakenCount % 3 === 0) {
       soundEngine.playShieldBlock();
-      addFloatingText(ctx, target.x, target.y, 70 * target.sizeScale, 'BLOCK!', '#ffe866', 1.0, 0.65);
+      addFloatingText(ctx, target.x, target.y, 70 * scale, 'BLOCK!', '#ffe866', 1.0, 0.65);
       spawnParticles(ctx, target.x + target.facing * 20, target.y, 44, 5, 'spark', '#ffe680', 95, 3.5, 0.35);
+      opts.onBlockedByShield?.(true);
       return 0;
     }
   }
 
-  // Blocking & Spearton shield mechanics
-  if (!opts.isMagic && !opts.fromSkinProc) {
-    const facingAttacker = !attacker || Math.sign(attacker.x - target.x) === target.facing;
-    if (target.isBlocking && facingAttacker) {
-      if (target.type === 'spearton' || target.type === 'golden_spearton' || target.type === 'elite_spearton') {
+  // Blocking & Spearton Shield mechanics (Active Block ALSO retains/enhances passive complete-block!)
+  const isSpeartonType =
+    target.type === 'spearton' || target.type === 'golden_spearton' || target.type === 'elite_spearton';
+  if (!opts.isMagic && !opts.fromSkinProc && rawDamage > 0) {
+    const incomingFromFront =
+      opts.projectileVx !== undefined
+        ? Math.sign(opts.projectileVx) === -target.facing
+        : !attacker || Math.sign(attacker.x - target.x) === target.facing;
+
+    if (incomingFromFront) {
+      if (target.isBlocking && isSpeartonType) {
+        // Holding Block enhances passive complete-block chance instead of overriding it!
+        const activeCompleteBlockChance = target.blockChance > 0 ? Math.min(0.65, target.blockChance + 0.15) : 0;
+        target.shieldRecoilTimer = 0.16;
+        soundEngine.playShieldBlock();
+        if (activeCompleteBlockChance > 0 && Math.random() < activeCompleteBlockChance) {
+          spawnParticles(ctx, target.x + target.facing * 12, target.y, 28, 5, 'spark', '#fff2b0', 90, 3.2, 0.28);
+          opts.onBlockedByShield?.(true);
+          return 0;
+        }
         dmg *= 0.3; // 70% damage reduction in Shield Wall!
-        soundEngine.playShieldBlock();
         spawnParticles(ctx, target.x + target.facing * 12, target.y, 26, 4, 'spark', '#ffe680', 90, 3, 0.3);
-      } else if (target.type === 'swordwrath' || target.type === 'clubman' || target.type === 'elite_swordwrath' || target.type === 'minion') {
-        dmg *= 0.6; // Official SW:L 40% damage reduction!
+        opts.onBlockedByShield?.(false);
+      } else if (
+        target.isBlocking &&
+        (target.type === 'swordwrath' || target.type === 'clubman' || target.type === 'elite_swordwrath')
+      ) {
+        dmg *= 0.6; // Official SW:L 40% damage reduction! (Minions removed from blocking!)
         soundEngine.playShieldBlock();
+      } else if (target.blockChance > 0 && Math.random() < target.blockChance) {
+        // Upgraded Spearton / Native Spearman passive shield complete-block chance!
+        target.shieldRecoilTimer = 0.16;
+        soundEngine.playShieldBlock();
+        spawnParticles(ctx, target.x + target.facing * 12, target.y, 26, 4, 'spark', '#e8eef5', 75, 3, 0.25);
+        opts.onBlockedByShield?.(true);
+        return 0;
       }
-    } else if (target.blockChance > 0 && Math.random() < target.blockChance && facingAttacker) {
-      // Upgraded Spearton passive shield block chance (10%/20%/30% complete block!)
-      dmg = 0;
-      soundEngine.playShieldBlock();
-      spawnParticles(ctx, target.x + target.facing * 12, target.y, 26, 4, 'spark', '#e8eef5', 75, 3, 0.25);
-      return 0;
     }
   }
 
-  dmg = Math.max(1, Math.round(dmg));
+  // Allow exact 0-damage abilities (e.g. Deadkai Reaper pull) without clamping 0 -> 1!
+  if (rawDamage <= 0) {
+    dmg = 0;
+  } else {
+    dmg = Math.max(1, Math.round(dmg));
+  }
+
   target.hp -= dmg;
   target.hitFlashTimer = 0.14;
 
-  // Blood / hit visual feedback
-  spawnParticles(
-    ctx,
-    target.x,
-    target.y,
-    24 * target.sizeScale,
-    opts.isHeadshot ? 12 : 5,
-    'blood',
-    targetStats.isDead ? '#4f8f3b' : '#b81414',
-    opts.isHeadshot ? 165 : 105,
-    opts.isHeadshot ? 4.5 : 3.2,
-    0.55
-  );
+  // Blood / hit visual feedback (headshot blood spawns at true head height 54 * s!)
+  if (dmg > 0) {
+    const bloodZ = opts.isHeadshot ? 54 * scale : 24 * scale;
+    spawnParticles(
+      ctx,
+      target.x,
+      target.y,
+      bloodZ,
+      opts.isHeadshot ? 12 : 5,
+      'blood',
+      targetStats.isDead ? '#4f8f3b' : '#b81414',
+      opts.isHeadshot ? 165 : 105,
+      opts.isHeadshot ? 4.5 : 3.2,
+      0.55
+    );
+    if (ctx.bloodEnabled && (opts.isHeadshot || dmg >= 20 || target.hp <= 0)) {
+      ctx.addGroundDecal({
+        kind: targetStats.isDead ? 'undead_blood' : 'blood',
+        x: target.x + (Math.random() - 0.5) * 18,
+        y: target.y,
+        angle: (Math.random() - 0.5) * 0.5,
+        scale: opts.isHeadshot ? 1.15 : Math.min(1.3, 0.65 + dmg / 65),
+        life: 18,
+        maxLife: 18,
+      });
+    }
 
-  if (opts.isHeadshot) {
-    addFloatingText(ctx, target.x, target.y, 58 * target.sizeScale, `HEADSHOT! -${dmg}`, '#ff3b3b', 1.25, 1.1);
-  } else if (dmg >= 35 || (attacker && attacker.isUserControlled)) {
-    addFloatingText(ctx, target.x + (Math.random() - 0.5) * 16, target.y, 44 * target.sizeScale, `-${dmg}`, '#ffe28a', 0.92, 0.72);
+    if (opts.isHeadshot) {
+      addFloatingText(ctx, target.x, target.y, 58 * scale, `HEADSHOT! -${dmg}`, '#ff3b3b', 1.25, 1.1);
+    } else if (isBackstab && (dmg >= 24 || (attacker && attacker.isUserControlled))) {
+      addFloatingText(ctx, target.x, target.y, 50 * scale, `BACKSTAB! -${dmg}`, '#ffae42', 1.02, 0.82);
+    } else if (dmg >= 35 || (attacker && attacker.isUserControlled)) {
+      addFloatingText(ctx, target.x + (Math.random() - 0.5) * 16, target.y, 44 * scale, `-${dmg}`, '#ffe28a', 0.92, 0.72);
+    }
   }
 
-  // Knockback & stun
+  // Knockback & stun (Savage uses Stun Reduction 0.35x; Stone Giant pierces Savage; Magikill Blast can stun Giants!)
   const kbResist = targetStats.knockbackResist ?? 0;
-  const immuneStun =
-    targetStats.stunImmune ||
-    target.skin === 'savage' ||
-    (target.isBlocking && (target.type === 'spearton' || target.type === 'golden_spearton'));
+  const speartonBlockStunImmune = target.isBlocking && isSpeartonType;
+  const giantStunImmune =
+    Boolean(targetStats.stunImmune) && !(opts.canStunGiants && target.type !== 'final_boss');
+  const immuneStun = speartonBlockStunImmune || giantStunImmune;
 
-  if (opts.knockback && kbResist < 1 && !immuneStun) {
-    const dir = attacker ? Math.sign(target.x - attacker.x) || attacker.facing : -target.facing;
+  if (opts.knockback && kbResist < 1 && !speartonBlockStunImmune) {
+    const dir =
+      opts.knockbackDir !== undefined
+        ? opts.knockbackDir
+        : attacker
+        ? Math.sign(target.x - attacker.x) || attacker.facing
+        : -target.facing;
     target.vx += dir * opts.knockback * (1 - kbResist);
   }
   if (opts.stunDuration && !immuneStun) {
-    target.stunTimer = Math.max(target.stunTimer, opts.stunDuration);
-    if (target.state !== 'crawling') target.state = 'stunned';
+    let appliedStun = opts.stunDuration;
+    if (targetStats.stunImmune && opts.canStunGiants) {
+      appliedStun *= 0.65;
+    }
+    if (unitHasSkin(target, 'savage') && !opts.pierceSavageStun && attacker?.type !== 'stone_giant') {
+      appliedStun *= 0.35;
+    }
+    if (appliedStun > 0.05) {
+      target.stunTimer = Math.max(target.stunTimer, appliedStun);
+      if (!target.isCrawling && target.state !== 'crawling') {
+        target.state = 'stunned';
+      }
+    }
   }
 
-  // Skin procs on attacker & defender (authentic 1:1 SW:L skins!)
+  // Skin procs on attacker & defender (authentic 1:1 SW:L skins + Hacker.exe multiSkins!)
   if (attacker && !opts.fromSkinProc) {
-    // Ice skin: slow; UC short freeze (~1s, does not freeze living Giants)
-    if (attacker.skin === 'ice') {
+    // Ice skin: slow; UC short freeze (~1s). ONLY living Giants (giant, griffon, final_boss) are frost-immune!
+    // Giant Deads, Giant Spearton Deads & Stone Giants CAN be chilled & frozen!
+    if (unitHasSkin(attacker, 'ice')) {
       const livingGiant = target.type === 'giant' || target.type === 'griffon' || target.type === 'final_boss';
       if (!livingGiant) {
         target.slowTimer = Math.max(target.slowTimer, 3.5);
-        if (attacker.isUserControlled && !targetStats.stunImmune) {
+        if (attacker.isUserControlled) {
           target.freezeTimer = Math.max(target.freezeTimer, 1.0);
-          spawnParticles(ctx, target.x, target.y, 24, 6, 'ice', '#b8f2ff', 80, 4, 0.45);
+          spawnParticles(ctx, target.x, target.y, 24 * scale, 6, 'ice', '#b8f2ff', 80, 4, 0.45);
         }
       }
     }
 
-    // Lava skin on attacker: UC inflicts Burn DoT (13 seconds!)
-    if (attacker.skin === 'lava' && attacker.isUserControlled) {
-      target.burnTimer = Math.max(target.burnTimer, 13.0);
+    // Lava skin on attacker: UC Burn = 62.5% of attacker's attack damage every 4.0s for 13s, first tick immediate!
+    if (unitHasSkin(attacker, 'lava') && attacker.isUserControlled && rawDamage > 0) {
+      const burnTickDmg = Math.max(1, Math.round(attacker.damage * 0.625));
+      target.lavaBurnDmg = Math.max(target.lavaBurnDmg || 0, burnTickDmg);
+      target.burnTimer = 13.0;
+      target.lavaBurnTickTimer = 4.0;
+      if (target.hp > 0) {
+        target.hp -= burnTickDmg;
+        spawnParticles(ctx, target.x, target.y, 26 * scale, 4, 'spark', '#ff6d1f', 65, 3.2, 0.35);
+        addFloatingText(ctx, target.x, target.y, 40 * scale, `-${burnTickDmg}`, '#ff7b24', 0.85, 0.65);
+      }
     }
 
     // Official SW:L Lava skin on defender: reflects 25% of ALL damage taken (including ranged arrows, excluding Magic Blast!)
-    if (target.skin === 'lava' && !opts.isMagic && attacker.state !== 'dead') {
+    if (unitHasSkin(target, 'lava') && !opts.isMagic && dmg > 0 && attacker.state !== 'dead') {
       const refl = Math.max(1, Math.round(dmg * 0.25));
       attacker.hp -= refl;
       attacker.hitFlashTimer = 0.1;
       spawnParticles(ctx, attacker.x, attacker.y, 22, 4, 'spark', '#ff7b24', 75, 3, 0.35);
-      if (attacker.hp <= 0) handleUnitDeath(ctx, attacker, target, false);
+      if (attacker.hp <= 0) handleUnitDeath(ctx, attacker, target, false, { deathCause: 'dot' });
     }
 
     // Official SW:L Vamp skin: 20% Life Drain on damage dealt
-    if (attacker.skin === 'vamp' && attacker.hp > 0) {
+    if (unitHasSkin(attacker, 'vamp') && dmg > 0 && attacker.hp > 0) {
       const heal = Math.round(dmg * 0.2);
       if (heal > 0) {
         attacker.hp = Math.min(attacker.maxHp, attacker.hp + heal);
@@ -258,44 +380,71 @@ export function applyDamageToUnit(
       }
     }
 
-    // Official SW:L Voltaic skin: UC lightning deals 60 base up to 90 w/ charge (+10% splash); AI auto-releases at 100 charge!
-    if (attacker.skin === 'voltaic') {
+    // Official SW:L Voltaic skin:
+    // - Player non-UC units build charge & HOLD at 100 until User Controlled (only enemy AI auto-releases at 100!)
+    // - Splash 10% ONLY when consuming built-up Voltaic Charge (charge > 0)!
+    if (unitHasSkin(attacker, 'voltaic') && rawDamage > 0) {
       if (attacker.isUserControlled) {
+        const hadCharge = attacker.voltaicCharge > 0;
         const chargeBonus = Math.round((Math.min(100, attacker.voltaicCharge) / 100) * 30);
         attacker.voltaicCharge = 0;
-        triggerVoltaicBolt(ctx, attacker, target, 60 + chargeBonus);
+        triggerVoltaicBolt(ctx, attacker, target, 60 + chargeBonus, hadCharge);
       } else {
-        attacker.voltaicCharge += 34;
-        if (attacker.voltaicCharge >= 100) {
+        attacker.voltaicCharge = Math.min(100, attacker.voltaicCharge + 34);
+        if (attacker.team === 'enemy' && attacker.voltaicCharge >= 100) {
           attacker.voltaicCharge = 0;
-          triggerVoltaicBolt(ctx, attacker, target, 65);
+          triggerVoltaicBolt(ctx, attacker, target, 65, true);
         }
       }
     }
 
     // Pyroblaze skin: UC applies up to 5 explosive tags!
-    if (attacker.skin === 'pyroblaze' && attacker.isUserControlled) {
+    if (unitHasSkin(attacker, 'pyroblaze') && attacker.isUserControlled && rawDamage > 0) {
       target.pyroTags = Math.min(5, target.pyroTags + 1);
-      spawnParticles(ctx, target.x, target.y, 28, 3, 'spark', '#ff9e2c', 65, 3, 0.35);
+      spawnParticles(ctx, target.x, target.y, 28 * scale, 3, 'spark', '#ff9e2c', 65, 3, 0.35);
     }
   }
 
   // Death check
   if (target.hp <= 0) {
-    handleUnitDeath(ctx, target, attacker, !!opts.isHeadshot);
+    const strikeFromFront =
+      opts.projectileVx !== undefined
+        ? Math.sign(opts.projectileVx) === -target.facing
+        : attacker
+        ? Math.sign(attacker.x - target.x) === target.facing
+        : true;
+    const hitDir: 1 | -1 =
+      opts.projectileVx !== undefined
+        ? opts.projectileVx >= 0
+          ? 1
+          : -1
+        : attacker
+        ? target.x >= attacker.x
+          ? 1
+          : -1
+        : target.facing === 1
+        ? -1
+        : 1;
+    handleUnitDeath(ctx, target, attacker, Boolean(opts.isHeadshot), {
+      deathCause: opts.deathCause,
+      strikeFromFront,
+      hitDir,
+    });
   }
   return dmg;
 }
 
 export function triggerVoltaicBolt(
   ctx: CombatContext,
-  attacker: BattleUnit,
+  attacker: BattleUnit | null,
   primaryTarget: BattleUnit,
-  damage: number
+  damage: number,
+  doSplash = true
 ): void {
   soundEngine.playLightning();
   const x = primaryTarget.x;
   const y = primaryTarget.y;
+  const sourceTeam: Team = attacker ? attacker.team : primaryTarget.team === 'player' ? 'enemy' : 'player';
   ctx.particles.push({
     x,
     y,
@@ -312,13 +461,15 @@ export function triggerVoltaicBolt(
     kind: 'lightning',
   });
   spawnParticles(ctx, x, y, 22, 10, 'spark', '#8ee6ff', 150, 3.5, 0.4);
-  // Official SW:L Voltaic: full lightning damage to primary target, 10% splash to nearby foes!
   applyDamageToUnit(ctx, attacker, primaryTarget, damage, { isMagic: true, fromSkinProc: true });
-  const splashDmg = Math.max(4, Math.round(damage * 0.1));
-  for (const u of ctx.units) {
-    if (u.id !== primaryTarget.id && u.team !== attacker.team && u.state !== 'dead' && u.state !== 'garrisoned') {
-      if (Math.abs(u.x - x) < 95) {
-        applyDamageToUnit(ctx, attacker, u, splashDmg, { isMagic: true, fromSkinProc: true });
+  // 10% splash ONLY when consuming built-up Voltaic Charge!
+  if (doSplash) {
+    const splashDmg = Math.max(4, Math.round(damage * 0.1));
+    for (const u of ctx.units) {
+      if (u.id !== primaryTarget.id && u.team !== sourceTeam && u.state !== 'dead' && u.state !== 'garrisoned') {
+        if (Math.abs(u.x - x) < 95) {
+          applyDamageToUnit(ctx, attacker, u, splashDmg, { isMagic: true, fromSkinProc: true });
+        }
       }
     }
   }
@@ -330,10 +481,20 @@ export function triggerPyroExplosion(
   x: number,
   y: number,
   radius: number,
-  damage: number
+  damage: number,
+  visitedIds: Set<number> = new Set<number>()
 ): void {
-  soundEngine.playMagicBlast();
+  soundEngine.playPyroExplosion();
   ctx.shakeCamera(7);
+  ctx.addGroundDecal({
+    kind: 'scorch',
+    x,
+    y,
+    angle: Math.random() * Math.PI * 2,
+    scale: Math.max(0.9, Math.min(1.8, radius / 100)),
+    life: 16,
+    maxLife: 16,
+  });
   ctx.particles.push({
     x,
     y,
@@ -351,43 +512,171 @@ export function triggerPyroExplosion(
   });
   spawnParticles(ctx, x, y, 22, 18, 'spark', '#ffaa22', 200, 5, 0.55);
   spawnParticles(ctx, x, y, 24, 10, 'smoke', '#3a2a24', 90, 9, 0.7);
+
+  const chainTargets: Array<{ x: number; y: number; tags: number }> = [];
   for (const u of ctx.units) {
     if (u.team !== sourceTeam && u.state !== 'dead' && u.state !== 'garrisoned') {
       if (Math.abs(u.x - x) <= radius) {
-        applyDamageToUnit(ctx, null, u, damage, { isMagic: true, knockback: 140, stunDuration: 0.5, fromSkinProc: true });
+        const radialDir = u.x === x ? (sourceTeam === 'player' ? 1 : -1) : Math.sign(u.x - x);
+        if ((UNIT_STATS[u.type].knockbackResist ?? 0) < 1) {
+          u.jumpVz = Math.max(u.jumpVz, 220 + Math.random() * 80);
+          u.jumpZ = Math.max(u.jumpZ, 4);
+        }
+        applyDamageToUnit(ctx, null, u, damage, {
+          isMagic: true,
+          knockback: 165,
+          knockbackDir: radialDir,
+          stunDuration: 0.5,
+          fromSkinProc: true,
+          deathCause: 'pyro',
+        });
+        // Pyroblaze Chain Detonation: surviving enemies with pyroTags immediately detonate!
+        if (u.state !== 'dead' && u.pyroTags > 0 && !visitedIds.has(u.id)) {
+          visitedIds.add(u.id);
+          const tags = u.pyroTags;
+          u.pyroTags = 0;
+          chainTargets.push({ x: u.x, y: u.y, tags });
+        }
       }
     }
   }
+
+  for (const ct of chainTargets) {
+    triggerPyroExplosion(ctx, sourceTeam, ct.x, ct.y, 115, 36 * ct.tags, visitedIds);
+  }
+}
+
+function getSalvageScrapDrops(t: UnitType): number {
+  if (t === 'giant' || t === 'griffon' || t === 'stone_giant' || t === 'giant_dead' || t === 'giant_spearton_dead') {
+    return 8;
+  }
+  if (t === 'magikill' || t === 'deadkai') return 5;
+  if (t === 'spearton' || t === 'elite_spearton' || t === 'golden_spearton' || t === 'spearton_dead') return 3;
+  if (t === 'archidon' || t === 'elite_archidon' || t === 'golden_archidon') return 2;
+  return 1;
+}
+
+function mapUndeadSpawn(t: UnitType): { deadType: UnitType; dmg: number } {
+  if (t === 'archidon' || t === 'golden_archidon' || t === 'elite_archidon') {
+    return { deadType: 'toxic_dead', dmg: 3 };
+  }
+  if (t === 'spearton') {
+    return { deadType: 'spearton_dead', dmg: 6 };
+  }
+  if (t === 'elite_spearton' || t === 'golden_spearton') {
+    return { deadType: 'spearton_dead', dmg: 4 };
+  }
+  if (t === 'giant') {
+    return { deadType: 'giant_dead', dmg: 60 };
+  }
+  if (t === 'griffon') {
+    return { deadType: 'giant_dead', dmg: 30 };
+  }
+  if (t === 'swordwrath' || t === 'elite_swordwrath') {
+    return { deadType: 'dead', dmg: 15 };
+  }
+  return { deadType: 'dead', dmg: 7 };
 }
 
 export function handleUnitDeath(
   ctx: CombatContext,
   victim: BattleUnit,
   killer: BattleUnit | null,
-  isHeadshot: boolean
+  isHeadshot: boolean,
+  meta: {
+    deathCause?: DamageCause;
+    strikeFromFront?: boolean;
+    hitDir?: 1 | -1;
+  } = {}
 ): void {
   if (victim.state === 'dead') return;
 
-  // Authentic Stick War: Legacy Dead crawling mechanic!
+  // Authentic Stick War: Legacy Crawling Dead mechanic (100% deterministic on non-headshot first death!)
   if (
     !isHeadshot &&
-    victim.state !== 'crawling' &&
-    (victim.type === 'dead' || victim.type === 'riser_dead' || victim.type === 'toxic_dead') &&
-    Math.random() < 0.42
+    !victim.isCrawling &&
+    (victim.type === 'dead' || victim.type === 'riser_dead' || victim.type === 'toxic_dead')
   ) {
+    victim.isCrawling = true;
     victim.state = 'crawling';
-    victim.hp = Math.round(victim.maxHp * 0.35);
-    victim.moveSpeed *= 0.45;
-    victim.damage = Math.max(4, Math.round(victim.damage * 0.7));
+    victim.hp = Math.max(1, Math.round(victim.maxHp * 0.35));
+    victim.attackAnimProgress = 0;
+    victim.attackDealtHit = false;
+    victim.stunTimer = 0;
+    // Crawling Toxic Dead switches to melee attack that does NOT inflict Poison
+    if (victim.type === 'toxic_dead') {
+      victim.attackRange = 44;
+    }
     addFloatingText(ctx, victim.x, victim.y, 35, 'CRAWLING!', '#7ec850', 0.85, 0.7);
+    if (ctx.bloodEnabled) {
+      ctx.addGroundDecal({
+        kind: 'undead_blood',
+        x: victim.x,
+        y: victim.y,
+        angle: (Math.random() - 0.5) * 0.4,
+        scale: 0.9,
+        life: 16,
+        maxLife: 16,
+      });
+    }
     return;
   }
 
+  const stats = UNIT_STATS[victim.type];
   victim.hp = 0;
   victim.state = 'dead';
-  victim.deathTimer = 2.6;
   victim.isUserControlled = false;
-  soundEngine.playUnitDeath(victim.type === 'giant' || victim.type === 'griffon' || victim.type === 'giant_dead' || victim.type === 'final_boss');
+  victim.isBlocking = false;
+  victim.spearThrowAnim = 0;
+  victim.summonAnim = 0;
+  victim.headbuttAnimTimer = 0;
+  victim.deathDir = meta.hitDir ?? (killer ? (victim.x >= killer.x ? 1 : -1) : victim.facing === 1 ? -1 : 1);
+
+  // Determine exact SW:L Death Animation Kind
+  let deathKind: DeathKind = 'collapse';
+  if (victim.type === 'meric') {
+    deathKind = 'smoke';
+  } else if (stats.role === 'giant' || stats.role === 'boss') {
+    deathKind = 'kneel';
+  } else if (isHeadshot) {
+    deathKind = meta.strikeFromFront === false ? 'headshot_back' : 'headshot_front';
+  } else if (
+    meta.deathCause === 'magic_blast' ||
+    meta.deathCause === 'pyro' ||
+    meta.deathCause === 'giant_smash' ||
+    meta.deathCause === 'earthquake' ||
+    victim.jumpZ > 15 ||
+    Math.abs(victim.vx) > 160
+  ) {
+    deathKind = 'ragdoll';
+    if (victim.jumpVz < 120) {
+      victim.jumpVz = 210 + Math.random() * 85;
+      victim.jumpZ = Math.max(victim.jumpZ, 4);
+    }
+  } else if (
+    (victim.type === 'swordwrath' ||
+      victim.type === 'elite_swordwrath' ||
+      victim.type === 'archidon' ||
+      victim.type === 'golden_archidon' ||
+      victim.type === 'elite_archidon') &&
+    Math.random() < 0.3
+  ) {
+    deathKind = 'kneel';
+  } else {
+    deathKind = 'collapse';
+  }
+
+  victim.deathKind = deathKind;
+  victim.deathTimer = deathKind === 'smoke' ? 0.65 : stats.role === 'giant' || stats.role === 'boss' ? 3.2 : 2.6;
+
+  // Authentic death audio & Meric smoke puff
+  if (victim.type === 'meric') {
+    soundEngine.playMericDeath();
+    spawnParticles(ctx, victim.x, victim.y, 26, 16, 'smoke', '#e6ecf2', 115, 9, 0.72);
+    spawnParticles(ctx, victim.x, victim.y, 20, 10, 'smoke', '#424754', 90, 8, 0.65);
+  } else {
+    soundEngine.playUnitDeath(isGiantAudioType(victim.type));
+  }
 
   if (killer) {
     ctx.onKill(killer.team, victim, isHeadshot);
@@ -396,38 +685,51 @@ export function handleUnitDeath(
   }
 
   // Pyroblaze skin death explosion OR stacked pyro tags chain explosion!
-  if (victim.skin === 'pyroblaze') {
-    const dmg = victim.type === 'giant' ? 160 : 65;
-    triggerPyroExplosion(ctx, victim.team, victim.x, victim.y, 125, dmg);
+  const visited = new Set<number>([victim.id]);
+  if (unitHasSkin(victim, 'pyroblaze')) {
+    const dmg = stats.role === 'giant' || stats.role === 'boss' ? 160 : 65;
+    triggerPyroExplosion(ctx, victim.team, victim.x, victim.y, 125, dmg, visited);
   }
   if (victim.pyroTags > 0) {
+    const tags = victim.pyroTags;
+    victim.pyroTags = 0;
     const enemyOfVictim: Team = victim.team === 'player' ? 'enemy' : 'player';
-    triggerPyroExplosion(ctx, enemyOfVictim, victim.x, victim.y, 115, 36 * victim.pyroTags);
+    triggerPyroExplosion(ctx, enemyOfVictim, victim.x, victim.y, 115, 36 * tags, visited);
   }
 
-  // Salvage skin: UC kills drop collectible 20g scrap!
-  if (killer && killer.skin === 'salvage' && killer.isUserControlled) {
-    const drops = victim.type === 'giant' ? 4 : victim.type === 'spearton' ? 2 : 1;
+  // Salvage skin: BOTH dying Salvage units AND UC Salvage kills drop scaled 20g scrap!
+  if (unitHasSkin(victim, 'salvage')) {
+    const drops = getSalvageScrapDrops(victim.type);
     for (let i = 0; i < drops; i++) {
-      ctx.spawnScrap(victim.x + (Math.random() - 0.5) * 40, victim.y, 20);
+      ctx.spawnScrap(victim.x + (Math.random() - 0.5) * 60, victim.y, 20);
+    }
+  }
+  if (killer && unitHasSkin(killer, 'salvage') && killer.isUserControlled) {
+    const drops = getSalvageScrapDrops(victim.type);
+    for (let i = 0; i < drops; i++) {
+      ctx.spawnScrap(victim.x + (Math.random() - 0.5) * 50, victim.y, 20);
     }
   }
 
-  // Undead skin: reanimate as Dead! (Non-user effect on victim takes precedence over killer UC per SW:L wiki!)
-  const mapToDead = (t: UnitType): UnitType => {
-    if (t === 'archidon') return 'toxic_dead';
-    if (t === 'spearton' || t === 'elite_spearton' || t === 'golden_spearton') return 'spearton_dead';
-    if (t === 'giant' || t === 'griffon') return 'giant_dead';
-    return 'dead';
-  };
-  if (victim.skin === 'undead' && !UNIT_STATS[victim.type].isDead) {
-    const deadType = mapToDead(victim.type);
-    ctx.spawnUnit(deadType, victim.team, victim.x, victim.y, { skin: 'classic', isSummonedSpell: true });
-    addFloatingText(ctx, victim.x, victim.y, 50, 'REANIMATED!', '#8cf56c', 0.95, 0.9);
-  } else if (killer && killer.skin === 'undead' && killer.isUserControlled && !UNIT_STATS[victim.type].isDead) {
-    const deadType = mapToDead(victim.type);
-    ctx.spawnUnit(deadType, killer.team, victim.x, victim.y, { skin: 'classic', isSummonedSpell: true });
-    addFloatingText(ctx, victim.x, victim.y, 50, 'CONVERTED!', '#8cf56c', 0.95, 0.9);
+  // Undead skin: reanimate as Dead or convert slain enemy (including enemy Deads & Minions, EXEMPTING final_boss!)
+  if (victim.type !== 'final_boss') {
+    if (unitHasSkin(victim, 'undead') && !stats.isDead) {
+      const { deadType, dmg } = mapUndeadSpawn(victim.type);
+      const spawned = ctx.spawnUnit(deadType, victim.team, victim.x, victim.y, {
+        skin: 'classic',
+        isSummonedSpell: true,
+      });
+      spawned.damage = dmg;
+      addFloatingText(ctx, victim.x, victim.y, 50, 'REANIMATED!', '#8cf56c', 0.95, 0.9);
+    } else if (killer && unitHasSkin(killer, 'undead') && killer.isUserControlled && killer.team !== victim.team) {
+      const { deadType, dmg } = mapUndeadSpawn(victim.type);
+      const spawned = ctx.spawnUnit(deadType, killer.team, victim.x, victim.y, {
+        skin: 'classic',
+        isSummonedSpell: true,
+      });
+      spawned.damage = dmg;
+      addFloatingText(ctx, victim.x, victim.y, 50, 'CONVERTED!', '#8cf56c', 0.95, 0.9);
+    }
   }
 }
 
@@ -467,42 +769,17 @@ export function applyDamageToStatue(
   return dmg;
 }
 
-export function performEarthquake(ctx: CombatContext, caster: BattleUnit): void {
+/**
+ * Begins the Giant/Boss Earthquake stomp windup; the actual propagating EarthquakeWave
+ * launches cleanly at visual stomp touchdown (giantStompP >= 0.56) in GameEngine.updateSingleUnit!
+ */
+export function performEarthquake(_ctx: CombatContext, caster: BattleUnit): void {
   caster.earthquakeAnimTimer = 0.72;
-  soundEngine.playEarthquake();
-  ctx.shakeCamera(13);
-  const range = 440;
-  const dir = caster.facing;
-
-  // Jagged fissure particles along the ground
-  for (let d = 40; d <= range; d += 36) {
-    ctx.particles.push({
-      x: caster.x + dir * d,
-      y: caster.y,
-      z: 0,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      size: 26 + (d / range) * 14,
-      color: '#524034',
-      alpha: 1,
-      life: 0.75,
-      maxLife: 0.75,
-      gravity: 0,
-      kind: 'fissure',
-    });
-    spawnParticles(ctx, caster.x + dir * d, caster.y, 4, 3, 'smoke', '#8f7763', 70, 6, 0.5);
-  }
-
-  for (const u of ctx.units) {
-    if (u.team === caster.team || u.state === 'dead' || u.state === 'garrisoned') continue;
-    const dx = (u.x - caster.x) * dir;
-    if (dx > 10 && dx <= range) {
-      applyDamageToUnit(ctx, caster, u, caster.damage * 1.15, {
-        knockback: 220,
-        stunDuration: 1.5,
-      });
-    }
+  caster.stompHitApplied = false;
+  caster.isBlocking = false;
+  if (caster.state === 'attack') {
+    caster.state = 'idle';
+    caster.attackAnimProgress = 0;
   }
 }
 
@@ -510,7 +787,8 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
   soundEngine.playSpellVoice(spellId);
   const statue = team === 'player' ? ctx.playerStatue : ctx.enemyStatue;
   const model = ctx.getStatueModel(team);
-  const spawnX = team === 'player' ? statue.x + 70 : statue.x - 70;
+  const dir = team === 'player' ? 1 : -1;
+  const spawnX = statue.x + dir * 70;
   const enemyTeam: Team = team === 'player' ? 'enemy' : 'player';
 
   switch (spellId) {
@@ -526,22 +804,33 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
       break;
     }
     case 'swordwrath_rage': {
-      // Official SW:L: 10s base duration (20s with Swordwrath Statue!)
+      // Official SW:L: 10s base duration (20s with Swordwrath Statue + free Swordwrath at frontmost friendly unit!)
       const dur = model === 'swordwrath' ? 20 : 10;
+      let frontX: number | null = null;
       for (const u of ctx.units) {
-        if (u.team === team && (u.type === 'swordwrath' || u.type === 'clubman' || u.type === 'elite_swordwrath') && u.state !== 'dead') {
-          u.rageTimer = Math.max(u.rageTimer, dur);
-          spawnParticles(ctx, u.x, u.y, 26, 8, 'spark', '#ff3b2f', 110, 4, 0.55);
+        if (u.team === team && u.state !== 'dead' && u.state !== 'garrisoned') {
+          if (u.type !== 'miner') {
+            if (frontX === null || (team === 'player' ? u.x > frontX : u.x < frontX)) {
+              frontX = u.x;
+            }
+          }
+          if (u.type === 'swordwrath' || u.type === 'clubman' || u.type === 'elite_swordwrath') {
+            u.rageTimer = Math.max(u.rageTimer, dur);
+            spawnParticles(ctx, u.x, u.y, 26, 8, 'spark', '#ff3b2f', 110, 4, 0.55);
+          }
         }
       }
       if (model === 'swordwrath') {
-        ctx.spawnUnit('swordwrath', team, spawnX, 0.5, { isSummonedSpell: true });
+        const freeX = frontX !== null ? frontX : spawnX;
+        const freeSw = ctx.spawnUnit('swordwrath', team, freeX, 0.5, { isSummonedSpell: true });
+        freeSw.rageTimer = dur;
+        spawnParticles(ctx, freeX, 0.5, 26, 10, 'spark', '#ff3b2f', 115, 4, 0.55);
       }
       ctx.onBanner('SWORDWRATH RAGE!', '#ff4733');
       break;
     }
     case 'archidon_rain': {
-      // Official SW:L: 10s base duration (20s with Archidon Statue!)
+      // Official SW:L: 10s base duration (20s + 2x arrow volleys with Archidon Statue!)
       const dur = model === 'archidon' ? 20 : 10;
       ctx.setGlobalBuff(team, 'archidonRain', dur);
       if (model === 'archidon') {
@@ -551,11 +840,11 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
       break;
     }
     case 'spearton_madness': {
+      // Official SW:L: 20s base (40s w/ Spearton Statue); does NOT force-refill lost spears!
       const dur = model === 'spearton' ? 40 : 20;
       for (const u of ctx.units) {
         if (u.team === team && (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') && u.state !== 'dead') {
           u.madnessTimer = Math.max(u.madnessTimer, dur);
-          u.hasSpear = true;
           spawnParticles(ctx, u.x, u.y, 30, 8, 'spark', '#ff5733', 110, 4, 0.55);
         }
       }
@@ -568,20 +857,26 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
     case 'golden_archidon': {
       const count = model === 'king' ? 2 : 1;
       for (let i = 0; i < count; i++) {
-        ctx.spawnUnit('golden_archidon', team, spawnX + i * 28, 0.4 + i * 0.2, { isSummonedSpell: true });
+        ctx.spawnUnit('golden_archidon', team, spawnX + dir * i * 28, 0.4 + i * 0.2, { isSummonedSpell: true });
       }
       ctx.onBanner('GOLDEN ARCHIDON SUMMONED!', '#ffd84d');
       break;
     }
     case 'heal_all': {
-      const mult = model === 'magikill' ? 1.0 : 0.65;
+      // Official SW:L: HoT raining beams healing 100 HP per tick up to 100% HP & curing Poison!
+      // Magikill Statue doubles duration (12s vs 6s)!
+      const dur = model === 'magikill' ? 12 : 6;
+      ctx.setGlobalBuff(team, 'healAll', dur);
+      // Immediate first tick
       for (const u of ctx.units) {
         if (u.team === team && u.state !== 'dead') {
-          u.hp = Math.min(u.maxHp, u.hp + Math.round(u.maxHp * mult));
+          const before = u.hp;
+          u.hp = Math.min(u.maxHp, u.hp + 100);
           u.poisonTimer = 0;
-          u.burnTimer = 0;
-          u.slowTimer = 0;
-          spawnParticles(ctx, u.x, u.y, 26, 7, 'circle', '#5ef28f', 75, 4, 0.6);
+          spawnParticles(ctx, u.x, u.y, 32, 6, 'circle', '#5ef28f', 65, 4, 0.6);
+          if (u.hp > before) {
+            addFloatingText(ctx, u.x, u.y, 50, `+${Math.round(u.hp - before)}`, '#5ef28f', 0.9, 0.7);
+          }
         }
       }
       ctx.onBanner('HEAL ALL!', '#52e887');
@@ -590,7 +885,7 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
     case 'meric': {
       const count = model === 'meric' ? 2 : 1;
       for (let i = 0; i < count; i++) {
-        ctx.spawnUnit('meric', team, spawnX + i * 28, 0.45 + i * 0.15, { isSummonedSpell: true });
+        ctx.spawnUnit('meric', team, spawnX + dir * i * 28, 0.45 + i * 0.15, { isSummonedSpell: true });
       }
       ctx.onBanner('MERIC SUMMONED!', '#6ed4ff');
       break;
@@ -598,19 +893,20 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
     case 'golden_spearton': {
       const count = model === 'king' ? 2 : 1;
       for (let i = 0; i < count; i++) {
-        ctx.spawnUnit('golden_spearton', team, spawnX + i * 32, 0.45 + i * 0.15, { isSummonedSpell: true });
+        ctx.spawnUnit('golden_spearton', team, spawnX + dir * i * 32, 0.45 + i * 0.15, { isSummonedSpell: true });
       }
       ctx.onBanner('IS THERE NO ONE ELSE!', '#ffd24c');
       break;
     }
     case 'summon_elite': {
-      ctx.spawnUnit('elite_spearton', team, spawnX + 20, 0.35, { isSummonedSpell: true });
-      ctx.spawnUnit('elite_spearton', team, spawnX + 20, 0.65, { isSummonedSpell: true });
-      ctx.spawnUnit('elite_swordwrath', team, spawnX + 45, 0.28, { isSummonedSpell: true });
-      ctx.spawnUnit('elite_swordwrath', team, spawnX + 45, 0.5, { isSummonedSpell: true });
-      ctx.spawnUnit('elite_swordwrath', team, spawnX + 45, 0.72, { isSummonedSpell: true });
-      ctx.spawnUnit('elite_archidon', team, spawnX - 10, 0.4, { isSummonedSpell: true });
-      ctx.spawnUnit('elite_archidon', team, spawnX - 10, 0.6, { isSummonedSpell: true });
+      // Official SW:L Summon The Elite: 4 fully-upgraded Speartons + 4 fully-upgraded Archidons (8 units, ZERO Swordwrath!)
+      const lanes = [0.2, 0.4, 0.6, 0.8];
+      for (let i = 0; i < 4; i++) {
+        ctx.spawnUnit('elite_spearton', team, spawnX + dir * (28 + (i % 2) * 18), lanes[i], { isSummonedSpell: true });
+      }
+      for (let i = 0; i < 4; i++) {
+        ctx.spawnUnit('elite_archidon', team, spawnX - dir * (12 + (i % 2) * 16), lanes[i], { isSummonedSpell: true });
+      }
       ctx.onBanner('THE ELITE HAVE ARRIVED!', '#ff7d38');
       break;
     }
@@ -622,14 +918,14 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
     case 'pouncer_dead': {
       const count = model === 'kai' ? 2 : 1;
       for (let i = 0; i < count; i++) {
-        ctx.spawnUnit('pouncer_dead', team, spawnX + i * 24, 0.4 + i * 0.2, { isSummonedSpell: true });
+        ctx.spawnUnit('pouncer_dead', team, spawnX + dir * i * 24, 0.4 + i * 0.2, { isSummonedSpell: true });
       }
       break;
     }
     case 'toxic_dead': {
       const count = model === 'kai' ? 2 : 1;
       for (let i = 0; i < count; i++) {
-        ctx.spawnUnit('toxic_dead', team, spawnX + i * 24, 0.4 + i * 0.2, { isSummonedSpell: true });
+        ctx.spawnUnit('toxic_dead', team, spawnX + dir * i * 24, 0.4 + i * 0.2, { isSummonedSpell: true });
       }
       break;
     }
@@ -641,7 +937,7 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
     }
     case 'statue_turret': {
       const dur = model === 'magikill' ? 40 : 20;
-      // Official SW:L: Restores 50% of Statue max HP and activates defensive turret laser!
+      // Official SW:L: Restores 50% of Statue max HP and activates defensive twin-eye turret lasers!
       statue.hp = Math.min(statue.maxHp, statue.hp + Math.round(statue.maxHp * 0.5));
       statue.turretTimer = Math.max(statue.turretTimer, dur);
       ctx.onBanner('STATUE TURRET ONLINE!', '#ff5268');
@@ -650,17 +946,18 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
     case 'stone_giant': {
       const count = model === 'kai' ? 2 : 1;
       for (let i = 0; i < count; i++) {
-        ctx.spawnUnit('stone_giant', team, spawnX + i * 48, 0.5, { isSummonedSpell: true });
+        ctx.spawnUnit('stone_giant', team, spawnX + dir * i * 48, 0.5, { isSummonedSpell: true });
       }
       ctx.onBanner('STONE GIANT SUMMONED!', '#b0bcc9');
       break;
     }
     case 'lightning_storm': {
-      soundEngine.playLightning();
+      // Official SW:L: Reduces enemy HP down to 50% of maxHp (never halving below 50% maxHp) + inflicts Burn!
       ctx.shakeCamera(14);
       for (const u of ctx.units) {
         if (u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned') {
-          const strikeDmg = Math.max(20, Math.round(u.hp * 0.5));
+          const halfMax = Math.round(u.maxHp * 0.5);
+          const strikeDmg = u.hp > halfMax ? u.hp - halfMax : 0;
           ctx.particles.push({
             x: u.x,
             y: u.y,
@@ -676,7 +973,18 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
             gravity: 0,
             kind: 'lightning',
           });
+          ctx.addGroundDecal({
+            kind: 'scorch',
+            x: u.x,
+            y: u.y,
+            angle: Math.random() * Math.PI * 2,
+            scale: 0.85,
+            life: 12,
+            maxLife: 12,
+          });
           applyDamageToUnit(ctx, null, u, strikeDmg, { isMagic: true, stunDuration: 0.8, fromSkinProc: true });
+          u.burnTimer = Math.max(u.burnTimer, 5.0);
+          u.burnTickTimer = 0.8;
         }
       }
       ctx.onBanner('LIGHTNING STORM!', '#7dd3ff');
