@@ -432,7 +432,6 @@ export function drawStickmanUnit(
       isZombieClass,
       bloodEnabled
     );
-    if (u.state === 'rising') ctx.restore();
     ctx.restore();
     return;
   }
@@ -465,7 +464,6 @@ export function drawStickmanUnit(
     ctx.scale(u.facing * s, s);
     drawPushupFlourish(ctx, u, visualSkin, bodyColor, gearColor, accentColor, isGoldUnit, time);
     ctx.restore();
-    if (u.state === 'rising') ctx.restore();
     drawWorldSpacePostBodyFX(ctx, u, screenX, baseY, s, time, visualSkin, isGiantClass);
     ctx.restore();
     drawUnitOverlays(ctx, u, screenX, baseY, s, time);

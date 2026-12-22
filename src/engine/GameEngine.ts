@@ -3313,7 +3313,7 @@ export class GameEngine {
           });
 
           // Apply Castle Archidon skin effects (Ice slow & Voltaic charge) when arrow hits!
-          if (p.isCastleArrow && dealt > 0 && u.state !== 'dead') {
+          if (p.isCastleArrow && dealt > 0 && (u.state as string) !== 'dead') {
             if (p.skin === 'ice') {
               const livingGiant = u.type === 'giant' || u.type === 'griffon' || u.type === 'final_boss';
               if (!livingGiant) {

@@ -531,7 +531,7 @@ export function triggerPyroExplosion(
           deathCause: 'pyro',
         });
         // Pyroblaze Chain Detonation: surviving enemies with pyroTags immediately detonate!
-        if (u.state !== 'dead' && u.pyroTags > 0 && !visitedIds.has(u.id)) {
+        if ((u.state as string) !== 'dead' && u.pyroTags > 0 && !visitedIds.has(u.id)) {
           visitedIds.add(u.id);
           const tags = u.pyroTags;
           u.pyroTags = 0;
