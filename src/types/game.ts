@@ -547,6 +547,7 @@ export interface BattleUnit {
   pyroTags: number; // 0..5
   hitFlashTimer: number;
   deathTimer: number;
+  deathDuration?: number; // initial deathTimer duration when unit dies (for accurate elapsed calculation)
   deathKind?: DeathKind;
   deathDir?: 1 | -1; // direction struck from for headshot front/back death
   riseProgress: number; // Riser dead emergence
@@ -559,11 +560,18 @@ export interface BattleUnit {
   aimAngle?: number; // local elevation rad (-0.22..1.18)
   bowDraw?: number; // 0..1 string pullback
   nockAnimTimer?: number; // Archidon quiver-reach & nock animation after shot
-  shieldRecoilTimer?: number; // Spearton shield kickback when deflecting arrow
+  shieldRecoilTimer?: number; // Spearton / Native Spearman shield kickback when deflecting hit
+  recoilTimer?: number; // optional generic hit/shield recoil timer (mirrors shieldRecoilTimer)
   mineAnimTimer?: number; // keeps UC Miner mining swing animating smoothly
+  mineSwingDur?: number; // actual computed mine swing/cycle duration (0.18..0.45s UC, 1.6/speed AI)
   depositAnimTimer?: number; // Miner gold-bag heave/deposit animation
-  spearThrowAnim?: number; // 0..1 windup/hurl animation timer for Spearton Spear Throw
-  summonAnim?: number; // 0..1 ritual timer for Magikill / Deadkai / Kai Rider summoning
+  spearThrowAnim?: number; // 0..1 windup/hurl animation timer for Spearton Spear Throw (counts UP)
+  summonAnim?: number; // 0..1 ritual timer for Magikill / Deadkai / Kai Rider summoning (counts UP)
+  mericBarrierActive?: boolean; // true ONLY while unit actually has an active Meric barrier
+  landingTimer?: number; // brief crouch/impact recovery timer (0.22->0 pounce / 0.16->0 leap)
+  crawlDropTimer?: number; // brief collapse-to-crawl transition timer (0.32->0)
+  effectiveMoveSpeed?: number; // actual effective ground move speed this tick (0 when stopped/stunned/frozen)
+  roarTimer?: number; // optional intro roar timer for griffon / final_boss
   haltClangTimer?: number; // Spearton spear-against-shield halt clang
   idleTime?: number;
   idleFlourish?: 'none' | 'pushup' | 'inspect' | 'shield_roll';
@@ -656,6 +664,8 @@ export interface GroundDecal {
   maxLife: number;
   skin?: SkinId;
   isGolden?: boolean;
+  color?: string;
+  unitType?: UnitType;
 }
 
 export interface EarthquakeWave {
