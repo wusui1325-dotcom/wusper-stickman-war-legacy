@@ -6091,3 +6091,688 @@ input, textarea {
 .wm-star-disc-btn {
   touch-action: manipulation;
 }
+
+
+/* ============================================================================
+   1:1 OFFICIAL SPELL BAR, ARMORY BOARD & WIZARD COUNTER SHOP OVERRIDES
+   ============================================================================ */
+
+/* --- 1. In-Battle 2-Row Translucent Pill Spell Bar (1000123745.jpg / 1000123746.jpg) --- */
+.swl-spell-bolt-btn {
+  z-index: 34;
+}
+
+.spell-drawer,
+.swl-spell-drawer {
+  position: fixed !important;
+  top: calc(var(--safe-top) + clamp(100px, 10.4vw, 116px)) !important;
+  left: calc(var(--safe-left) + 12px) !important;
+  width: auto !important;
+  max-width: calc(100vw - 24px) !important;
+  max-height: none !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  outline: none !important;
+  z-index: 31 !important;
+  overflow: visible !important;
+}
+
+.swl-official-spell-rows {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.swl-spell-pill-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 999px;
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.swl-spell-pill-row::-webkit-scrollbar { display: none; }
+
+.swl-spell-pill-row.row-order {
+  min-height: clamp(50px, 6vw, 60px);
+  background: linear-gradient(180deg, rgba(16, 20, 28, 0.84) 0%, rgba(10, 14, 20, 0.90) 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.55);
+  padding-right: 6px;
+}
+
+.swl-spell-pill-row.row-chaos {
+  min-height: clamp(44px, 5.2vw, 52px);
+  margin-left: 16px;
+  padding: 4px 12px 4px 6px;
+  background: linear-gradient(180deg, rgba(78, 104, 52, 0.78) 0%, rgba(56, 78, 36, 0.84) 100%);
+  border: 1.5px solid rgba(164, 208, 112, 0.25);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.swl-spell-bolt-spacer {
+  width: clamp(44px, 5.4vw, 54px);
+  flex-shrink: 0;
+}
+
+.swl-spell-dagger-badge {
+  width: 26px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-right: 2px;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.75));
+}
+
+.swl-spell-pill-icons {
+  display: flex;
+  align-items: center;
+  gap: clamp(5px, 0.9vw, 10px);
+}
+
+.swl-pill-spell-btn {
+  position: relative;
+  width: clamp(38px, 4.6vw, 48px);
+  height: clamp(38px, 4.6vw, 48px);
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+.swl-pill-spell-btn:hover:not(:disabled) {
+  transform: scale(1.12);
+  filter: drop-shadow(0 0 6px rgba(255, 224, 96, 0.85));
+}
+.swl-pill-spell-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.swl-pill-spell-btn.on-cd {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.swl-pill-spell-img {
+  width: 92%;
+  height: 92%;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.85));
+}
+
+.swl-pill-cd-sweep {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.swl-pill-cd-num {
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display, sans-serif);
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff;
+  text-shadow: 0 1px 3px #000;
+  pointer-events: none;
+}
+
+.swl-pill-qty-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  min-width: 18px;
+  padding: 0 4px;
+  height: 15px;
+  line-height: 15px;
+  border-radius: 4px;
+  background: rgba(8, 10, 14, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  text-align: center;
+  pointer-events: none;
+}
+.swl-pill-qty-badge:not(.has-stock) {
+  color: #f3a6ff;
+  border-color: rgba(214, 92, 255, 0.65);
+}
+
+.swl-spell-gem-circle {
+  width: clamp(42px, 5vw, 52px);
+  height: clamp(42px, 5vw, 52px);
+  border-radius: 50%;
+  margin-left: 4px;
+  padding: 6px;
+  border: 2.5px solid #2b0838;
+  background: radial-gradient(circle at 42% 35%, #f04dff 0%, #9b14c7 55%, #340745 100%);
+  box-shadow: 0 0 12px rgba(212, 54, 255, 0.65), inset 0 2px 6px rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.12s ease;
+}
+.swl-spell-gem-circle:hover { transform: scale(1.08); }
+.swl-spell-gem-circle img {
+  width: 84%;
+  height: 84%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.65));
+}
+
+.swl-spell-mini-tip {
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  margin-left: 18px;
+  border-radius: 999px;
+  background: rgba(14, 18, 26, 0.88);
+  border: 1px solid rgba(255, 214, 96, 0.45);
+  color: #f5ebd4;
+  font-size: 12px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* --- 2. Official Hanging Wooden Armory Board (1000123743.jpg) --- */
+.swl-arm-hotspot {
+  background: linear-gradient(180deg, #432b0e 0%, #2d1b06 100%) !important;
+  border: 3px solid #7d511c !important;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.72), 0 3px 8px rgba(0, 0, 0, 0.5) !important;
+  border-radius: 8px !important;
+}
+.swl-arm-hotspot.selected {
+  border-color: #ffe24a !important;
+  box-shadow: 0 0 0 2px rgba(255, 224, 72, 0.55), 0 0 14px rgba(255, 210, 48, 0.7), inset 0 2px 5px rgba(0, 0, 0, 0.6) !important;
+}
+
+.swl-native-armory-board {
+  position: relative;
+  width: min(460px, 46vw);
+  min-width: 310px;
+  background: linear-gradient(180deg, #a66c26 0%, #8a561a 48%, #734412 100%);
+  border: 3.5px solid #4a2a08;
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55), inset 0 2px 0 rgba(255, 220, 145, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.swl-board-ring {
+  position: absolute;
+  top: -13px;
+  width: 12px;
+  height: 16px;
+  border: 3px solid #7d8792;
+  border-radius: 6px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+.swl-board-ring.ring-l { left: 22px; }
+.swl-board-ring.ring-r { right: 22px; }
+
+.swl-nab-top-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.swl-nab-info-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff066 0%, #f5be0b 75%, #b87e00 100%);
+  border: 2.5px solid #3a2304;
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.swl-nab-info-i {
+  font-family: Georgia, serif;
+  font-weight: 900;
+  font-size: 20px;
+  color: #1a1204;
+  line-height: 1;
+}
+
+.swl-nab-points-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px 4px 8px;
+  background: linear-gradient(180deg, #4b2d0a 0%, #372006 100%);
+  border: 2px solid #2b1704;
+  border-radius: 8px;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.65);
+}
+.swl-nab-up-ico {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+.swl-nab-points-num {
+  font-family: var(--font-display, sans-serif);
+  font-size: 20px;
+  font-weight: 900;
+  color: #fff6d6;
+  text-shadow: 0 2px 3px #000;
+  min-width: 24px;
+  text-align: center;
+}
+
+.swl-nab-btn {
+  border-radius: 8px;
+  border: 2.5px solid #2c1805;
+  font-family: var(--font-display, sans-serif);
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.12s ease;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.42), inset 0 2px 0 rgba(255, 255, 255, 0.42);
+}
+.swl-nab-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+.swl-nab-btn:active:not(:disabled) { transform: translateY(1px); }
+
+.swl-nab-ready {
+  margin-left: auto;
+  min-width: 118px;
+  padding: 7px 20px;
+  font-size: 21px;
+  color: #fff;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.75);
+  background: linear-gradient(180deg, #ff4b3a 0%, #e01b10 55%, #b50c06 100%);
+  border-color: #540603;
+}
+
+.swl-nab-body-panel {
+  background: linear-gradient(180deg, #5e3b0c 0%, #4d2e07 100%);
+  border: 2.5px solid #351e04;
+  border-radius: 8px;
+  padding: 10px 12px;
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.58);
+  min-height: 112px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.swl-nab-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.swl-nab-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.swl-nab-shop {
+  padding: 6px 14px;
+  font-size: 16px;
+  color: #1f0e02;
+  background: linear-gradient(180deg, #ff9944 0%, #eb6412 100%);
+  border-color: #6b2604;
+}
+.swl-nab-skins {
+  padding: 6px 14px;
+  font-size: 16px;
+  color: #241702;
+  background: linear-gradient(180deg, #ffe94d 0%, #e6b800 100%);
+  border-color: #6b5200;
+}
+.swl-nab-upgrade {
+  min-width: 112px;
+  padding: 7px 18px;
+  font-size: 18px;
+  color: #fff;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.75);
+  background: linear-gradient(180deg, #62e639 0%, #24b012 58%, #16820a 100%);
+  border-color: #0b4a04;
+}
+.swl-nab-upgrade.is-disabled,
+.swl-nab-upgrade:disabled {
+  background: linear-gradient(180deg, #747a72 0%, #50564f 100%);
+  border-color: #2f332e;
+  color: #d6dcd4;
+  cursor: not-allowed;
+  opacity: 0.78;
+}
+
+/* --- 3. Official 4-Tab Rack + Wizard Counter Spells Shop (1000123744.jpg) --- */
+.swl-tab-pill.tab-purple {
+  background: linear-gradient(180deg, #d84dff 0%, #9816d6 100%);
+  border-color: #4f0973;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.swl-official-shop-stage {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  min-height: calc(100dvh - 68px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 18px clamp(14px, 3vw, 36px) clamp(16px, 3vh, 30px);
+  box-sizing: border-box;
+}
+
+.swl-shop-counter-area {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 56px 14px 12px;
+  max-width: 64%;
+}
+
+.swl-shop-orb-row {
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(10px, 1.8vw, 22px);
+  flex-wrap: wrap;
+}
+.swl-shop-orb-row.row-back {
+  padding-left: clamp(18px, 3vw, 44px);
+}
+
+.swl-counter-orb-btn {
+  position: relative;
+  width: clamp(72px, 8.2vw, 94px);
+  padding: 4px 2px 10px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: transform 0.14s ease;
+}
+.swl-counter-orb-btn:hover { transform: translateY(-4px) scale(1.05); }
+.swl-counter-orb-btn.selected::before {
+  content: '';
+  position: absolute;
+  inset: -10px -8px 4px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.72) 48%, rgba(255, 255, 255, 0) 76%);
+  clip-path: polygon(
+    50% 0%, 60% 24%, 85% 8%, 74% 35%, 100% 42%, 77% 57%, 94% 82%,
+    66% 74%, 58% 100%, 46% 76%, 20% 90%, 28% 62%, 0% 54%, 25% 39%, 10% 14%, 38% 26%
+  );
+  z-index: 0;
+  pointer-events: none;
+}
+
+.swl-counter-qty-tag {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  z-index: 4;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #ffd82b;
+  border: 2px solid #2b4c9e;
+  color: #1b2852;
+  font-family: var(--font-display, sans-serif);
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1.15;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
+}
+
+.swl-counter-orb-shell {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.swl-counter-crystal {
+  position: relative;
+  width: clamp(58px, 6.4vw, 72px);
+  height: clamp(58px, 6.4vw, 72px);
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 26%, rgba(220, 255, 255, 0.95) 0%, rgba(112, 232, 240, 0.85) 45%, rgba(44, 162, 186, 0.88) 88%, rgba(20, 96, 118, 0.95) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45), inset 0 -6px 10px rgba(10, 62, 82, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.swl-counter-crystal.chaos {
+  background: radial-gradient(circle at 34% 26%, rgba(242, 224, 255, 0.95) 0%, rgba(182, 112, 238, 0.84) 48%, rgba(104, 42, 158, 0.92) 92%);
+}
+.swl-counter-crystal::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: 11px;
+  width: 20px;
+  height: 11px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+  transform: rotate(-24deg);
+  pointer-events: none;
+}
+
+.swl-counter-orb-img {
+  width: 72%;
+  height: 72%;
+  object-fit: contain;
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
+}
+
+.swl-counter-bowl {
+  width: 76%;
+  height: 14px;
+  margin-top: -8px;
+  border-radius: 4px 4px 12px 12px;
+  background: linear-gradient(180deg, #8a5624 0%, #522e0e 100%);
+  border: 2px solid #2b1606;
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.55);
+  z-index: 1;
+}
+
+.swl-counter-price-tag {
+  position: relative;
+  z-index: 4;
+  margin-top: -5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px 2px 5px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #5e1d78 0%, #3a0e4d 100%);
+  border: 1.5px solid #cf66ff;
+  color: #fff;
+  font-family: var(--font-display, sans-serif);
+  font-size: 13px;
+  font-weight: 900;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.6);
+}
+.swl-counter-gem-ico {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+}
+
+.swl-shop-green-circle-arrow {
+  position: absolute;
+  right: -6px;
+  top: 42%;
+  transform: translateY(-50%);
+  width: clamp(50px, 5.5vw, 62px);
+  height: clamp(50px, 5.5vw, 62px);
+  border-radius: 50%;
+  border: 3.5px solid #164f06;
+  background: radial-gradient(circle at 38% 28%, #8dff52 0%, #36d615 58%, #1d9608 100%);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.55), inset 0 3px 6px rgba(255, 255, 255, 0.55);
+  color: #143304;
+  font-size: 28px;
+  font-weight: 900;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease;
+}
+.swl-shop-green-circle-arrow:hover { transform: translateY(-50%) scale(1.1); }
+.swl-shop-green-circle-arrow:active { transform: translateY(-50%) scale(0.94); }
+
+.swl-shop-parchment-card {
+  width: min(350px, 34vw);
+  min-width: 260px;
+  padding: 18px 20px 18px;
+  background: linear-gradient(180deg, #f7ecd0 0%, #ebd9ae 100%);
+  border: 2.5px solid #b59763;
+  border-radius: 10px 14px 8px 12px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58), inset 0 0 22px rgba(168, 128, 66, 0.25);
+  color: #24190a;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.swl-parchment-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1.5px dashed rgba(110, 82, 42, 0.35);
+  padding-bottom: 6px;
+}
+.swl-parchment-title {
+  margin: 0;
+  font-family: var(--font-display, sans-serif);
+  font-size: 20px;
+  font-weight: 900;
+  color: #1c1205;
+}
+.swl-parchment-owned {
+  font-size: 12px;
+  font-weight: 800;
+  color: #6b4b1e;
+}
+
+.swl-parchment-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+}
+.swl-parchment-icon {
+  width: 54px;
+  height: 54px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35));
+}
+.swl-parchment-desc {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 700;
+  color: #2a1d0d;
+}
+
+.swl-parchment-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+.swl-parchment-buy-btn {
+  position: relative;
+  min-width: 146px;
+  padding: 9px 24px 11px;
+  border-radius: 10px;
+  border: 2.5px solid #3c0a59;
+  background: linear-gradient(180deg, #b842e8 0%, #7d19ad 55%, #5b0d82 100%);
+  box-shadow: 0 4px 0 #2e0642, inset 0 2px 0 rgba(255, 255, 255, 0.45);
+  color: #fff;
+  font-family: var(--font-display, sans-serif);
+  font-size: 20px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+.swl-parchment-buy-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+.swl-parchment-buy-price {
+  position: absolute;
+  right: -12px;
+  bottom: -10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #480e66;
+  border: 1.5px solid #e07aff;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 900;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
+}
+.swl-parchment-buy-x3 {
+  padding: 9px 13px;
+  border-radius: 8px;
+  border: 2px solid #6b4d05;
+  background: linear-gradient(180deg, #ffe24a 0%, #d9a008 100%);
+  color: #241602;
+  font-weight: 900;
+  font-size: 15px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #523a02;
+}
+
+@media (max-width: 820px) {
+  .swl-official-shop-stage {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding-bottom: 12px;
+  }
+  .swl-shop-counter-area {
+    max-width: 100%;
+    padding: 8px 46px 8px 6px;
+  }
+  .swl-shop-parchment-card {
+    width: min(420px, 94vw);
+    padding: 12px 14px;
+  }
+  .swl-native-armory-board {
+    width: min(360px, 94vw);
+    min-width: 0;
+  }
+}

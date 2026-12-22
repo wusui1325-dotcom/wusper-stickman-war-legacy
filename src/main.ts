@@ -637,6 +637,26 @@ class StickWarApp {
     });
   }
 
+  private launchTournamentMatch(): void {
+    const save = saveManager.data;
+    const ts = save.tournamentState;
+    const oppId = saveManager.getCurrentTournamentOpponent();
+    if (!oppId) return;
+    this.prevMetaScreen = 'tournament_hub';
+    this.startBattle({
+      mode: 'tournament',
+      difficulty: ts.difficulty,
+      tournamentOpponent: getContestantById(oppId),
+      tournamentMatchType: ts.matchTypes[ts.round] || 'classic',
+      tournamentAvatar: ts.avatar || 'miner',
+      playerUpgrades: { ...ts.upgrades },
+      playerUnlockedUnits: [...ORDER_UNIT_LIST],
+      playerEquippedSkins: { ...save.equippedSkins },
+      playerStatueModel: save.equippedStatueModel,
+      playerStatueTexture: save.equippedStatueTexture,
+    });
+  }
+
   private handleBattleEnd(result: BattleResult): void {
     // Note: host already sent 'en' immediately in onMultiplayerBattleEndImmediate.
     const endlessDiff = saveManager.data.endlessSave.difficulty;
@@ -806,13 +826,16 @@ class StickWarApp {
     return `
       <div class="swl-wood-tabs-rack">
         <button class="swl-tab-pill tab-orange ${isSpells ? 'active' : ''}" data-open-shop-tab="spells">
-          ${lang === 'zh-TW' ? '法術' : 'SPELLS'}
+          ${lang === 'zh-TW' ? '咒語' : 'SPELLS'}
         </button>
         <button class="swl-tab-pill tab-gold ${isSkins ? 'active' : ''}" data-nav="skins">
-          ${lang === 'zh-TW' ? '皮膚' : 'SKINS'}
+          ${lang === 'zh-TW' ? '造型' : 'SKINS'}
         </button>
         <button class="swl-tab-pill tab-green ${isChests ? 'active' : ''}" data-open-shop-tab="chests">
-          ${lang === 'zh-TW' ? '寶箱' : 'CHESTS'}
+          ${lang === 'zh-TW' ? '箱子' : 'CHESTS'}
+        </button>
+        <button class="swl-tab-pill tab-purple" id="btn-tab-gem-store">
+          ${lang === 'zh-TW' ? '商店' : 'SHOP'}
         </button>
       </div>
     `;
@@ -951,10 +974,16 @@ class StickWarApp {
           : this.armoryTarget === 'tournament'
           ? 'tournament_hub'
           : 'campaign_map';
+      const armReadyNav =
+        this.armoryTarget === 'endless'
+          ? 'endless_launch'
+          : this.armoryTarget === 'tournament'
+          ? 'tournament_launch'
+          : 'campaign_map';
       html = `
         <div class="screen-full swl-armory-screen">
           ${this.renderWoodenTopBar(armBack, `<div class="swl-wood-title-sign">${t(UI_TEXT.armory, lang)}</div>`)}
-          ${renderArmoryHTML(save, this.armoryTarget, this.selectedArmoryKey, this.lastUpgradedKey, armBack)}
+          ${renderArmoryHTML(save, this.armoryTarget, this.selectedArmoryKey, this.lastUpgradedKey, armReadyNav)}
         </div>
       `;
     } else if (this.screen === 'skins') {
@@ -1067,6 +1096,10 @@ class StickWarApp {
         soundEngine.playClick();
         if (el.dataset.nav === 'endless_launch') {
           this.launchEndlessNight();
+          return;
+        }
+        if (el.dataset.nav === 'tournament_launch') {
+          this.launchTournamentMatch();
           return;
         }
         const next = el.dataset.nav as ScreenId;
@@ -1526,23 +1559,15 @@ class StickWarApp {
     });
     document.getElementById('btn-play-tournament-match')?.addEventListener('click', () => {
       soundEngine.playClick();
-      const save = saveManager.data;
-      const ts = save.tournamentState;
-      const oppId = saveManager.getCurrentTournamentOpponent();
-      if (!oppId) return;
-      this.prevMetaScreen = 'tournament_hub';
-      this.startBattle({
-        mode: 'tournament',
-        difficulty: ts.difficulty,
-        tournamentOpponent: getContestantById(oppId),
-        tournamentMatchType: ts.matchTypes[ts.round] || 'classic',
-        tournamentAvatar: ts.avatar || 'miner',
-        playerUpgrades: { ...ts.upgrades },
-        playerUnlockedUnits: [...ORDER_UNIT_LIST],
-        playerEquippedSkins: { ...save.equippedSkins },
-        playerStatueModel: save.equippedStatueModel,
-        playerStatueTexture: save.equippedStatueTexture,
-      });
+      this.launchTournamentMatch();
+    });
+    document.getElementById('btn-tab-gem-store')?.addEventListener('click', () => {
+      soundEngine.playGoldClink();
+      this.showToast(
+        saveManager.data.language === 'zh-TW'
+          ? '💎 本版本已開啟無限鑽石，可直接購買所有咒語與造型！'
+          : '💎 Infinite Gems enabled — buy any Spell or Skin freely!'
+      );
     });
 
     this.uiRoot.querySelectorAll<HTMLElement>('[data-play-weekly]').forEach((el) => {

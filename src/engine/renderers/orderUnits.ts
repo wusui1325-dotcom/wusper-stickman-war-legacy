@@ -1678,44 +1678,64 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
     return;
   }
 
-  // BLOCK STANCE (Swordwrath holds dead-vertical sword; Clubman braces studded wooden club — NEVER a sword!)
+  // BLOCK / PARRY STANCE (Two-handed crisp upright guard with impact recoil & deflection sparks!)
   if (u.isBlocking && !isMinion) {
-    drawIKArm(ctx, 0, 0, 13, -1, upperArm, foreArm, 1);
-    drawIKArm(ctx, -2, 1, 13, 3, upperArm, foreArm, 1);
+    const recoilP = (u.shieldRecoilTimer || 0) > 0 ? clamp((u.shieldRecoilTimer || 0) / 0.16, 0, 1) : 0;
+    const guardX = 12.5 - recoilP * 4.2;
+    const guardY = 0.5 + recoilP * 1.5;
+    const guardTilt = -0.10 - recoilP * 0.22;
+
+    drawIKArm(ctx, 0, 0, guardX, guardY - 1.5, upperArm, foreArm, 1);
+    drawIKArm(ctx, -2, 1.5, guardX - 1.0, guardY + 3.2, upperArm, foreArm, 1);
 
     if (isClubman) {
-      drawClubmanClub(13, 1, 0.14);
+      drawClubmanClub(guardX, guardY, 0.14 + guardTilt);
     } else if (skinSwordImg) {
       const sh = swordMeta.heightBase + u.weaponTier * 1.4;
       const sw = sh * (skinSwordImg.naturalWidth / skinSwordImg.naturalHeight);
       ctx.save();
-      ctx.translate(13, 1);
-      // Desired blade angle = 0 (strictly vertical up!) -> rotate by -naturalAngle!
-      ctx.rotate(-swordMeta.naturalAngle);
+      ctx.translate(guardX, guardY);
+      ctx.rotate(-swordMeta.naturalAngle + guardTilt);
       ctx.drawImage(skinSwordImg, -sw * swordMeta.pivotX, -sh * swordMeta.pivotY, sw, sh);
       ctx.restore();
     } else {
+      ctx.save();
+      ctx.translate(guardX, guardY);
+      ctx.rotate(guardTilt);
       ctx.strokeStyle = '#140f08';
       ctx.lineWidth = 4.4;
       ctx.beginPath();
-      ctx.moveTo(13, 8);
-      ctx.lineTo(13, -24);
+      ctx.moveTo(0, 7);
+      ctx.lineTo(0, -25);
       ctx.stroke();
       ctx.strokeStyle = visualSkin === 'classic' ? '#e0e6ed' : accentColor;
       ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.moveTo(13, 7);
-      ctx.lineTo(13, -23);
+      ctx.moveTo(0, 6);
+      ctx.lineTo(0, -24);
       ctx.stroke();
       ctx.fillStyle = '#c99b18';
-      ctx.fillRect(8, 1, 10, 3.4);
+      ctx.fillRect(-5, 0, 10, 3.4);
+      ctx.restore();
     }
 
-    ctx.strokeStyle = 'rgba(255, 248, 200, 0.72)';
-    ctx.lineWidth = 2;
+    // Crisp metallic parry arc + deflection sparks on hit
+    ctx.strokeStyle = recoilP > 0.25 ? 'rgba(255, 250, 180, 0.95)' : 'rgba(255, 248, 200, 0.65)';
+    ctx.lineWidth = recoilP > 0.25 ? 2.8 : 1.8;
     ctx.beginPath();
-    ctx.arc(15, -7, 12, -0.9, 0.9);
+    ctx.arc(guardX + 2.5, guardY - 8, 12.5, -0.88, 0.88);
     ctx.stroke();
+    if (recoilP > 0.3) {
+      ctx.strokeStyle = '#fff8bd';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) {
+        const a = -0.85 + i * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(guardX + 4, guardY - 8);
+        ctx.lineTo(guardX + 4 + Math.cos(a) * 11, guardY - 8 + Math.sin(a) * 11);
+        ctx.stroke();
+      }
+    }
     ctx.restore();
     return;
   }
@@ -1741,8 +1761,8 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
   const isArmShake = u.state === 'idle' && flourish === 'arm_shake';
   let desiredBladeAngle = isClubman
     ? 0.88 + Math.sin(u.animTime * 3.1 + u.id) * 0.04
-    : 0.85 - ucSaluteP * 0.95 + Math.sin(u.animTime * 3.1 + u.id) * 0.04;
-  let armRot = isClubman ? 0.56 : 0.08 - ucSaluteP * 0.85;
+    : 0.72 - ucSaluteP * 0.92 + Math.sin(u.animTime * 3.1 + u.id) * 0.035;
+  let armRot = isClubman ? 0.56 : 0.16 - ucSaluteP * 0.88;
   let isUpwardSlash = false;
 
   if (isInspecting) {
@@ -1759,9 +1779,21 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
     armRot = 0.28 + Math.sin(time * 6 + u.id) * 0.14;
     desiredBladeAngle = 0.95 + shVib;
   } else if (u.state === 'leap') {
-    const leapSnap = ap < 0.54 ? -0.2 * (ap / 0.54) : ap < 0.84 ? -0.2 + 0.48 * ((ap - 0.54) / 0.3) : 0.28 * (1 - (ap - 0.84) / 0.16);
-    armRot = swingAngle * 1.15 - 0.18;
-    desiredBladeAngle = armRot + 0.78 + leapSnap;
+    // 1:1 SW:L Swordwrath Leap Slam: high 2-hand overhead windup -> explosive dive slam -> crouched absorb
+    if (ap < 0.48) {
+      const t = smoothstep(ap / 0.48);
+      armRot = 0.16 - 2.44 * t;
+      desiredBladeAngle = armRot + 0.56 - 0.24 * t;
+    } else if (ap < 0.80) {
+      const t = (ap - 0.48) / 0.32;
+      const snap = t * t;
+      armRot = -2.28 + 3.76 * snap;
+      desiredBladeAngle = armRot + 0.32 + 0.74 * snap;
+    } else {
+      const t = smoothstep((ap - 0.80) / 0.20);
+      armRot = 1.48 - 1.32 * t;
+      desiredBladeAngle = armRot + 1.06 - 0.50 * t;
+    }
   } else if (u.state === 'attack') {
     if (isMinion) {
       // 3 distinct frantic erratic Minion hack variants!
@@ -1793,41 +1825,54 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
         desiredBladeAngle = armRot + 0.78 + (ap >= 0.28 && ap <= 0.6 ? 0.24 : 0);
       }
     } else if (u.attackVariant === 1) {
-      // Combo Hit 2: Reverse Upward Slash with wrist whip follow-through!
+      // Combo Hit 2: Fast Low-to-High Rising Uppercut Slash!
       isUpwardSlash = true;
-      armRot =
-        ap < 0.3
-          ? 0.98 * (ap / 0.3)
-          : ap < 0.6
-          ? 0.98 - 2.42 * ((ap - 0.3) / 0.3)
-          : -1.44 * (1 - (ap - 0.6) / 0.4);
-      const wristLag =
-        ap < 0.3
-          ? 0.2 * (ap / 0.3)
-          : ap < 0.6
-          ? 0.2 - 0.46 * ((ap - 0.3) / 0.3)
-          : -0.26 * (1 - (ap - 0.6) / 0.4);
-      desiredBladeAngle = armRot + 0.78 + wristLag;
+      if (ap < 0.28) {
+        const t = smoothstep(ap / 0.28);
+        armRot = 0.16 + 0.98 * t;
+        desiredBladeAngle = armRot + 0.58 + 0.32 * t;
+      } else if (ap < 0.56) {
+        const t = (ap - 0.28) / 0.28;
+        const whip = Math.min(1, t * 1.15);
+        armRot = 1.14 - 2.72 * whip;
+        desiredBladeAngle = armRot + 0.90 - 0.62 * whip;
+      } else {
+        const t = smoothstep((ap - 0.56) / 0.44);
+        armRot = -1.58 + 1.74 * t;
+        desiredBladeAngle = armRot + 0.28 + 0.28 * t;
+      }
     } else if (u.attackVariant === 2) {
-      // Combo Hit 3: Heavy Lunging Cleave with wrist snap follow-through!
-      armRot = swingAngle * 1.16 - 0.16;
-      const wristLead =
-        ap < 0.32
-          ? -0.24 * (ap / 0.32)
-          : ap < 0.62
-          ? -0.24 + 0.54 * ((ap - 0.32) / 0.3)
-          : 0.3 * (1 - (ap - 0.62) / 0.38);
-      desiredBladeAngle = armRot + 0.78 + wristLead;
+      // Combo Hit 3: Deep Backswing -> Lunging Heavy Horizontal/Diagonal Cleave!
+      if (ap < 0.30) {
+        const t = smoothstep(ap / 0.30);
+        armRot = 0.16 - 1.92 * t;
+        desiredBladeAngle = armRot + 0.56 - 0.32 * t;
+      } else if (ap < 0.58) {
+        const t = (ap - 0.30) / 0.28;
+        const snap = Math.min(1, t * 1.18);
+        armRot = -1.76 + 3.18 * snap;
+        desiredBladeAngle = armRot + 0.24 + 0.84 * snap;
+      } else {
+        const t = smoothstep((ap - 0.58) / 0.42);
+        armRot = 1.42 - 1.26 * t;
+        desiredBladeAngle = armRot + 1.08 - 0.52 * t;
+      }
     } else {
-      // Combo Hit 1: Crisp Overhead Downward Chop with wrist snap!
-      armRot = swingAngle;
-      const wristLead =
-        ap < 0.32
-          ? -0.22 * (ap / 0.32)
-          : ap < 0.62
-          ? -0.22 + 0.5 * ((ap - 0.32) / 0.3)
-          : 0.28 * (1 - (ap - 0.62) / 0.38);
-      desiredBladeAngle = armRot + 0.78 + wristLead;
+      // Combo Hit 1: Crisp Overhead Downward Chop with athletic wrist snap!
+      if (ap < 0.28) {
+        const t = smoothstep(ap / 0.28);
+        armRot = 0.16 - 2.18 * t;
+        desiredBladeAngle = armRot + 0.56 - 0.28 * t;
+      } else if (ap < 0.56) {
+        const t = (ap - 0.28) / 0.28;
+        const snap = Math.min(1, t * 1.18);
+        armRot = -2.02 + 3.28 * snap;
+        desiredBladeAngle = armRot + 0.28 + 0.74 * snap;
+      } else {
+        const t = smoothstep((ap - 0.56) / 0.44);
+        armRot = 1.26 - 1.10 * t;
+        desiredBladeAngle = armRot + 1.02 - 0.46 * t;
+      }
     }
   } else if (u.state === 'move') {
     if (isClubman) {
@@ -1839,9 +1884,9 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
       armRot = 0.78 + walkCycle * 0.22;
       desiredBladeAngle = 2.02 + walkCycle * 0.22;
     } else {
-      // FIXED Crouched Sprint Sword Carry: blade swept cleanly back-low behind hip!
-      armRot = 0.95 + walkCycle * 0.22;
-      desiredBladeAngle = 2.18 + walkCycle * 0.18;
+      // 1:1 SW:L Crouched Assassin Sprint: sword swept cleanly back-low behind hip with springy stride!
+      armRot = 1.08 + walkCycle * 0.24;
+      desiredBladeAngle = 2.34 + walkCycle * 0.20;
     }
   }
 

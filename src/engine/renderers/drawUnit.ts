@@ -509,20 +509,45 @@ export function drawStickmanUnit(
     ? 3.2
     : 0;
 
-  // Swordwrath / Clubman / Minion aggressive crouched sprint & 3-hit combo lunge
+  // Swordwrath / Clubman / Minion 1:1 SW:L crouched sprint, block brace, leap dive & 3-hit combo lunge
+  const isPureSwordwrath = u.type === 'swordwrath' || u.type === 'elite_swordwrath';
+  const swordBlockRecoil =
+    isPureSwordwrath && (u.shieldRecoilTimer || 0) > 0 ? clamp((u.shieldRecoilTimer || 0) / 0.16, 0, 1) : 0;
   const swordLean =
-    isSwordClass && u.state === 'attack'
-      ? atkP < 0.3
-        ? -3.2 * (atkP / 0.3)
-        : atkP < 0.58
-        ? -3.2 + 11.2 * ((atkP - 0.3) / 0.28)
-        : 8.0 * (1 - (atkP - 0.58) / 0.42)
+    isPureSwordwrath && u.state === 'leap'
+      ? atkP < 0.48
+        ? 5.5 + 4.0 * smoothstep(atkP / 0.48)
+        : atkP < 0.80
+        ? 9.5 + 3.2 * ((atkP - 0.48) / 0.32)
+        : 12.7 * (1 - smoothstep((atkP - 0.80) / 0.20)) + 3.2 * smoothstep((atkP - 0.80) / 0.20)
+      : isPureSwordwrath && u.isBlocking
+      ? -1.6 - swordBlockRecoil * 4.0
+      : isSwordClass && u.state === 'attack'
+      ? u.attackVariant === 1
+        ? atkP < 0.28
+          ? 3.8 * smoothstep(atkP / 0.28)
+          : atkP < 0.56
+          ? 3.8 + 4.4 * ((atkP - 0.28) / 0.28)
+          : 8.2 * (1 - smoothstep((atkP - 0.56) / 0.44)) + 2.8 * smoothstep((atkP - 0.56) / 0.44)
+        : u.attackVariant === 2
+        ? atkP < 0.30
+          ? -5.0 * smoothstep(atkP / 0.30)
+          : atkP < 0.58
+          ? -5.0 + 17.6 * ((atkP - 0.30) / 0.28)
+          : 12.6 * (1 - smoothstep((atkP - 0.58) / 0.42)) + 2.8 * smoothstep((atkP - 0.58) / 0.42)
+        : atkP < 0.28
+        ? -4.2 * smoothstep(atkP / 0.28)
+        : atkP < 0.56
+        ? -4.2 + 14.8 * ((atkP - 0.28) / 0.28)
+        : 10.6 * (1 - smoothstep((atkP - 0.56) / 0.44)) + 2.8 * smoothstep((atkP - 0.56) / 0.44)
       : isSwordClass && walking
       ? isMinion
         ? 5.5 + Math.sin(walkPhase * 2) * 1.4
-        : 9.2 // Aggressive ~26° crouched SW:L Swordwrath sprint!
+        : isPureSwordwrath && (u.rageTimer > 0 || (u.effectiveMoveSpeed ?? u.moveSpeed) >= 95)
+        ? 11.4 + Math.sin(walkPhase * 2) * 1.4
+        : 8.4 + Math.sin(walkPhase * 2) * 0.9
       : isSwordClass
-      ? 2.8
+      ? 3.2
       : 0;
 
   // Magikill / Meric / Deadkai elder cast lean (raise high -> firm ground slam!)

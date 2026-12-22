@@ -253,7 +253,7 @@ export function renderArmoryHTML(
   target: 'campaign' | 'endless' | 'tournament',
   selectedKey: ArmorySelectionKey = 'minerPickaxe',
   lastUpgradedKey: ArmorySelectionKey | null = null,
-  readyNav: 'campaign_map' | 'endless_hub' | 'endless_launch' | 'tournament_hub' = 'campaign_map'
+  readyNav: 'campaign_map' | 'endless_hub' | 'endless_launch' | 'tournament_hub' | 'tournament_launch' = 'campaign_map'
 ): string {
   const lang = save.language;
   const es = save.endlessSave;
@@ -427,23 +427,33 @@ export function renderArmoryHTML(
           </div>
         </div>
 
-        <!-- 1:1 OFFICIAL STICK WAR: LEGACY WOODEN UPGRADE PANEL (Upgrade_Points_Panel_(SWL).png!) -->
+        <!-- 1:1 OFFICIAL STICK WAR: LEGACY HANGING WOODEN ARMORY BOARD -->
         <div class="swl-armory-board-col">
-          <div class="swl-official-armory-panel ${lastUpgradedKey === selTrack.key ? 'plank-flash' : ''}" style="background-image:url('${ASSETS.ui.armoryPanel}');">
-            <!-- Top-left: Live Upgrade Points number inside dark brown slot -->
-            <div class="swl-ap-points" title="${lang === 'zh-TW' ? '可用升級點數' : 'Available Upgrade Points'}">${holder.upgradePoints}</div>
+          <div class="swl-native-armory-board ${lastUpgradedKey === selTrack.key ? 'plank-flash' : ''}">
+            <div class="swl-board-ring ring-l" aria-hidden="true"></div>
+            <div class="swl-board-ring ring-r" aria-hidden="true"></div>
 
-            <!-- Top-right: Glossy Red READY button overlay -->
-            <button
-              type="button"
-              class="swl-ap-hotspot swl-ap-ready"
-              data-nav="${readyNav}"
-              title="${lang === 'zh-TW' ? '準備完成並返回' : 'Ready — Return'}"
-              aria-label="READY"
-            ></button>
+            <!-- Top Plank: Info scroll badge + Upgrade Points + Big Red READY button -->
+            <div class="swl-nab-top-row">
+              <div class="swl-nab-info-badge" title="${lang === 'zh-TW' ? '點擊兵種旁槽位選擇升級項目' : 'Select any upgrade slot beside a unit'}">
+                <span class="swl-nab-info-i">i</span>
+              </div>
+              <div class="swl-nab-points-box" title="${lang === 'zh-TW' ? '可用升級點數' : 'Available Upgrade Points'}">
+                <img src="${ASSETS.ui.upgradePoint}" class="swl-nab-up-ico" alt="+" />
+                <span class="swl-nab-points-num">${holder.upgradePoints}</span>
+              </div>
+              <button
+                type="button"
+                class="swl-nab-btn swl-nab-ready"
+                data-nav="${readyNav}"
+                title="${readyNav === 'tournament_launch' ? (lang === 'zh-TW' ? '就緒並開打！' : 'Ready — Start Match!') : readyNav === 'endless_launch' ? (lang === 'zh-TW' ? '就緒並進入下一夜！' : 'Ready — Next Night!') : (lang === 'zh-TW' ? '準備完成' : 'Ready')}"
+              >
+                ${lang === 'zh-TW' ? '就緒' : 'READY'}
+              </button>
+            </div>
 
-            <!-- Center: Large Recessed Wooden Info Board -->
-            <div class="swl-ap-info-board">
+            <!-- Middle Recessed Dark-Brown Wooden Info Panel -->
+            <div class="swl-nab-body-panel">
               <div class="swl-ap-info-head">
                 <div class="arm-detail-head-left">
                   <div class="arm-detail-ico-box swl-ap-ico-box">${armoryTrackIconSVG(selTrack.key)}</div>
@@ -485,36 +495,36 @@ export function renderArmoryHTML(
               </div>
             </div>
 
-            <!-- Bottom-left: Glossy Orange SHOP button overlay -->
-            <button
-              type="button"
-              class="swl-ap-hotspot swl-ap-shop"
-              data-nav="shop"
-              title="${t(UI_TEXT.shop, lang)}"
-              aria-label="SHOP"
-            ></button>
-
-            <!-- Bottom-mid-left: Glossy Yellow SKINS button overlay -->
-            <button
-              type="button"
-              class="swl-ap-hotspot swl-ap-skins"
-              data-nav="skins"
-              title="${t(UI_TEXT.skins, lang)}"
-              aria-label="SKINS"
-            ></button>
-
-            <!-- Bottom-right: Glossy Green UPGRADE button overlay -->
-            <button
-              type="button"
-              class="swl-ap-hotspot swl-ap-upgrade ${selCanBuy ? 'can-buy' : 'is-disabled'}"
-              data-upgrade-key="${selTrack.key}"
-              data-upgrade-target="${target}"
-              ${selCanBuy ? '' : 'disabled'}
-              title="${selLocked ? t(UI_TEXT.locked, lang) : selLv >= 3 ? t(UI_TEXT.maxed, lang) : lang === 'zh-TW' ? '升級 (+1)' : 'UPGRADE'}"
-              aria-label="UPGRADE"
-            >
-              ${selLocked ? `<span class="swl-ap-btn-state">🔒</span>` : selLv >= selMaxLv ? `<span class="swl-ap-btn-state">${isBarricadeSel ? '✓' : 'MAX'}</span>` : ''}
-            </button>
+            <!-- Bottom Row: Orange SHOP + Yellow SKINS + Green UPGRADE -->
+            <div class="swl-nab-foot-row">
+              <div class="swl-nab-foot-left">
+                <button type="button" class="swl-nab-btn swl-nab-shop" data-nav="shop">
+                  ${lang === 'zh-TW' ? '商店' : 'SHOP'}
+                </button>
+                <button type="button" class="swl-nab-btn swl-nab-skins" data-nav="skins">
+                  ${lang === 'zh-TW' ? '造型' : 'SKINS'}
+                </button>
+              </div>
+              <button
+                type="button"
+                class="swl-nab-btn swl-nab-upgrade ${selCanBuy ? 'can-buy' : 'is-disabled'}"
+                data-upgrade-key="${selTrack.key}"
+                data-upgrade-target="${target}"
+                ${selCanBuy ? '' : 'disabled'}
+              >
+                ${
+                  selLocked
+                    ? `🔒 ${lang === 'zh-TW' ? '未解鎖' : 'LOCKED'}`
+                    : selLv >= selMaxLv
+                    ? isBarricadeSel
+                      ? `✓ ${lang === 'zh-TW' ? '已啟用' : 'ACTIVE'}`
+                      : 'MAX'
+                    : lang === 'zh-TW'
+                    ? '升級'
+                    : 'UPGRADE'
+                }
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -754,55 +764,68 @@ export function renderShopHTML(
   const spOwned = save.spellInventory[activeSpell] || 0;
   const spCanBuy = save.gems >= spObj.cost;
 
-  const orbsHtml = pageSpells
-    .map((id) => {
-      const sp = SPELLS[id];
-      const count = save.spellInventory[id] || 0;
-      const isSel = id === activeSpell;
-      return `
-        <button type="button" class="swl-table-orb-btn ${isSel ? 'selected' : ''}" data-select-spell="${id}">
-          <span class="swl-table-inv-badge">${count}</span>
-          <div class="swl-table-orb-bowl">
-            <img src="${ASSETS.spells[id]}" alt="${t(sp.name, lang)}" class="swl-table-orb-img" />
+  const renderCounterOrb = (id: SpellId) => {
+    const sp = SPELLS[id];
+    const count = save.spellInventory[id] || 0;
+    const isSel = id === activeSpell;
+    return `
+      <button type="button" class="swl-counter-orb-btn ${isSel ? 'selected' : ''}" data-select-spell="${id}" title="${t(sp.name, lang)}">
+        <span class="swl-counter-qty-tag">${count}</span>
+        <div class="swl-counter-orb-shell">
+          <div class="swl-counter-crystal ${spellPage}">
+            <img src="${ASSETS.spells[id]}" alt="${t(sp.name, lang)}" class="swl-counter-orb-img" />
           </div>
-          <span class="swl-table-price-badge">
-            <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" />${sp.cost}
-          </span>
-        </button>
-      `;
-    })
-    .join('');
+          <div class="swl-counter-bowl"></div>
+        </div>
+        <span class="swl-counter-price-tag">
+          <img src="${ASSETS.ui.gemIcon}" class="swl-counter-gem-ico" alt="" />
+          <span>${sp.cost}</span>
+        </span>
+      </button>
+    `;
+  };
+
+  const splitIdx = Math.ceil(pageSpells.length / 2);
+  const topRowOrbs = pageSpells.slice(0, splitIdx).map(renderCounterOrb).join('');
+  const botRowOrbs = pageSpells.slice(splitIdx).map(renderCounterOrb).join('');
 
   return `
-    <div class="swl-spells-storefront ${spellPage}">
+    <div class="swl-spells-storefront swl-official-shop ${spellPage}">
       <div class="swl-storefront-backdrop" style="background-image:url('${spellPage === 'order' ? ASSETS.ui.orderSpellsShop : ASSETS.ui.chaosSpellsShop}');"></div>
-      <div class="swl-storefront-inner">
-        <div class="swl-storefront-top-row">
-          <div class="swl-shop-cloth-badge ${spellPage}">
-            ${spellPage === 'order' ? `👑 ${t(UI_TEXT.orderSpells, lang)}` : `💀 ${t(UI_TEXT.chaosSpells, lang)}`}
-          </div>
-          <button type="button" class="swl-shop-page-arrow ${spellPage === 'order' ? 'to-chaos' : 'to-order'}" data-shop-page="${spellPage === 'order' ? 'chaos' : 'order'}" title="Switch Order / Chaos Spells">
-            <span>${spellPage === 'order' ? '▶' : '◀'}</span>
+      <div class="swl-official-shop-stage">
+        <!-- Left/Center Counter: 2 Staggered Rows of Cyan Crystal Orbs + Big Green Page Flip Arrow -->
+        <div class="swl-shop-counter-area">
+          <div class="swl-shop-orb-row row-back">${topRowOrbs}</div>
+          <div class="swl-shop-orb-row row-front">${botRowOrbs}</div>
+          <button
+            type="button"
+            class="swl-shop-green-circle-arrow"
+            data-shop-page="${spellPage === 'order' ? 'chaos' : 'order'}"
+            title="${lang === 'zh-TW' ? (spellPage === 'order' ? '切換至混沌咒語' : '切換至秩序咒語') : (spellPage === 'order' ? 'Chaos Spells' : 'Order Spells')}"
+          >
+            <span>${spellPage === 'order' ? '❯' : '❮'}</span>
           </button>
         </div>
 
-        <div class="swl-storefront-orbs-table ${spellPage}">
-          ${orbsHtml}
-        </div>
-
-        <div class="swl-spell-buy-plank">
-          <div class="swl-spell-buy-info">
-            <img src="${ASSETS.spells[activeSpell]}" class="swl-spell-buy-thumb" alt="" />
-            <div>
-              <h3 class="swl-spell-buy-title">${t(spObj.name, lang)} <span class="swl-owned-inline">(${lang === 'zh-TW' ? '持有' : 'Owned'}: ${spOwned})</span></h3>
-              <p class="swl-spell-buy-desc">${t(spObj.description, lang)}</p>
-            </div>
+        <!-- Bottom-Right: Official Torn Cream Parchment Scroll Detail Card -->
+        <div class="swl-shop-parchment-card">
+          <div class="swl-parchment-head">
+            <h3 class="swl-parchment-title">${t(spObj.name, lang)}</h3>
+            <span class="swl-parchment-owned">${lang === 'zh-TW' ? '持有' : 'Owned'}: ${spOwned}</span>
           </div>
-          <div class="swl-spell-buy-btns">
-            <button class="swl-btn-purple" data-buy-spell="${activeSpell}" data-qty="1" ${spCanBuy ? '' : 'disabled'}>
-              <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> ${spObj.cost} · ${t(UI_TEXT.buy, lang)}
+          <div class="swl-parchment-body">
+            <img src="${ASSETS.spells[activeSpell]}" class="swl-parchment-icon" alt="${t(spObj.name, lang)}" />
+            <p class="swl-parchment-desc">${t(spObj.description, lang)}</p>
+          </div>
+          <div class="swl-parchment-actions">
+            <button type="button" class="swl-parchment-buy-btn" data-buy-spell="${activeSpell}" data-qty="1" ${spCanBuy ? '' : 'disabled'}>
+              <span class="swl-parchment-buy-lbl">${t(UI_TEXT.buy, lang)}</span>
+              <span class="swl-parchment-buy-price">
+                <img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" alt="" />
+                <span>${spObj.cost}</span>
+              </span>
             </button>
-            <button class="swl-btn-gold swl-btn-sm" data-buy-spell="${activeSpell}" data-qty="3" ${save.gems >= spObj.cost * 3 ? '' : 'disabled'}>
+            <button type="button" class="swl-parchment-buy-x3" data-buy-spell="${activeSpell}" data-qty="3" ${save.gems >= spObj.cost * 3 ? '' : 'disabled'}>
               ×3
             </button>
           </div>
@@ -1311,11 +1334,10 @@ export function renderTournamentHTML(
                 </div>
               </div>
               <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-                <button class="swl-btn-gold ${ts.upgradePoints > 0 ? 'swl-pulse-cta' : ''}" id="btn-open-tournament-armory" type="button">
+                <button class="swl-btn-gold swl-pulse-cta" id="btn-open-tournament-armory" type="button">
                   <img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" />
-                  ${lang === 'zh-TW' ? '軍械庫加點' : 'UPGRADES'} ${ts.upgradePoints > 0 ? `(+${ts.upgradePoints})` : '✓'}
+                  ${lang === 'zh-TW' ? '確認對手 · 前往軍械庫' : 'CONFIRM OPPONENT · ARMORY'} ${ts.upgradePoints > 0 ? `(+${ts.upgradePoints})` : ''}
                 </button>
-                <button class="swl-btn-blue" id="btn-play-tournament-match">⚔️ ${lang === 'zh-TW' ? '開始本輪對戰' : 'PLAY MATCH'}</button>
                 <button class="swl-btn-sm swl-btn-wood" id="btn-forfeit-tournament">${t(UI_TEXT.surrender, lang)}</button>
               </div>
             </div>`

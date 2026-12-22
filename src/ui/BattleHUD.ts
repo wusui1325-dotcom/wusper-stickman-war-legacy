@@ -418,95 +418,57 @@ export class BattleHUDController {
   ): void {
     if (!this.spellDrawerEl) return;
     const lang = save.language;
-    const isOrder = this.spellDrawerTab === 'order';
-    const filtered = SPELL_LIST.filter((id) => SPELLS[id].category === this.spellDrawerTab);
-    this.spellDrawerEl.classList.toggle('is-order', isOrder);
-    this.spellDrawerEl.classList.toggle('is-chaos', !isOrder);
+    const orderSpells = SPELL_LIST.filter((id) => SPELLS[id].category === 'order');
+    const chaosSpells = SPELL_LIST.filter((id) => SPELLS[id].category === 'chaos');
 
-    const items = filtered
-      .map((id) => {
-        const sp = SPELLS[id];
-        const inv = save.spellInventory[id] || 0;
-        const rem = engine.spellCooldowns[id] || 0;
-        const cdSec = Math.ceil(rem);
-        const cdPct = rem > 0 ? Math.min(100, (rem / sp.cooldown) * 100) : 0;
-        const orbUrl = ASSETS.spells[id];
-        const ownedCls = inv > 0 ? 'has-stock' : '';
-        return `
-        <button type="button" class="swl-orb-slot ${sp.category} ${ownedCls} ${rem > 0 ? 'on-cd' : ''}" data-cast-spell="${id}" title="${t(sp.name, lang)} — ${t(sp.description, lang)}" ${rem <= 0 ? '' : 'disabled'}>
-          <span class="swl-orb-qty-tag ${ownedCls}" data-spell-qty="${id}">${inv}</span>
-          <div class="swl-orb-bowl-stage">
-            <div class="swl-crystal-orb ${sp.category}">
-              <img src="${orbUrl}" alt="${t(sp.name, lang)}" class="swl-orb-emblem" />
-              <div class="swl-orb-cd-sweep" data-spell-cd-sweep="${id}" style="opacity:${rem > 0 ? 1 : 0}; background:conic-gradient(rgba(10,14,24,0.78) ${cdPct * 3.6}deg, transparent 0deg);"></div>
-              <span class="swl-orb-cd-num" data-spell-cd-num="${id}" style="display:${rem > 0 ? 'flex' : 'none'};">${cdSec}s</span>
-            </div>
-            <div class="swl-wood-pedestal"></div>
-          </div>
-          <span class="swl-orb-price-pill ${inv > 0 ? 'owned' : ''}" data-spell-cost="${id}">
-            ${inv > 0
-              ? (lang === 'zh-TW' ? '施放' : 'CAST')
-              : `<img src="${ASSETS.ui.gemIcon}" class="swl-pill-gem-ico" alt="" /><span class="swl-pill-cost-num">${sp.cost}</span>`
-            }
-          </span>
-          <span class="swl-orb-label">${t(sp.name, lang)}</span>
+    const renderSpellIconBtn = (id: SpellId) => {
+      const sp = SPELLS[id];
+      const inv = save.spellInventory[id] || 0;
+      const rem = engine.spellCooldowns[id] || 0;
+      const cdSec = Math.ceil(rem);
+      const cdPct = rem > 0 ? Math.min(100, (rem / sp.cooldown) * 100) : 0;
+      const orbUrl = ASSETS.spells[id];
+      const ownedCls = inv > 0 ? 'has-stock' : '';
+      return `
+        <button type="button" class="swl-pill-spell-btn ${sp.category} ${ownedCls} ${rem > 0 ? 'on-cd' : ''}" data-cast-spell="${id}" title="${t(sp.name, lang)} — ${t(sp.description, lang)}" ${rem <= 0 ? '' : 'disabled'}>
+          <img src="${orbUrl}" alt="${t(sp.name, lang)}" class="swl-pill-spell-img" />
+          <div class="swl-pill-cd-sweep" data-spell-cd-sweep="${id}" style="opacity:${rem > 0 ? 1 : 0}; background:conic-gradient(rgba(10,14,24,0.82) ${cdPct * 3.6}deg, transparent 0deg);"></div>
+          <span class="swl-pill-cd-num" data-spell-cd-num="${id}" style="display:${rem > 0 ? 'flex' : 'none'};">${cdSec}s</span>
+          <span class="swl-pill-qty-badge ${ownedCls}" data-spell-qty="${id}">${inv > 0 ? inv : sp.cost}</span>
         </button>
       `;
-      })
-      .join('');
+    };
 
-    const firstSpell = SPELLS[filtered[0]];
-    const factionCrest = isOrder
-      ? `<span class="swl-shelf-crest order">${svgIcon('crown', 20)}</span>`
-      : `<span class="swl-shelf-crest chaos">${svgIcon('skull', 20)}</span>`;
+    const orderItems = orderSpells.map(renderSpellIconBtn).join('');
+    const chaosItems = chaosSpells.map(renderSpellIconBtn).join('');
 
+    // 1:1 Official Stick War: Legacy 2-Row Horizontal Translucent Pill Spell Bar
+    // Row 1: Dark translucent pill extending right of yellow lightning bolt + 9 Order spells + purple Gem circle
+    // Row 2: Olive-green translucent pill with hanging dagger emblem on left + 9 Chaos/Summon spells
     this.spellDrawerEl.innerHTML = `
-      <div class="swl-spellbar-main">
-        <div class="swl-spellbar-shelf ${isOrder ? 'order-cloth-runner' : 'chaos-cloth-runner'}">
-          ${factionCrest}
-          <div class="swl-spellbar-orbs">${items}</div>
-        </div>
-        <button type="button" class="swl-bar-switch-btn ${isOrder ? 'to-chaos' : 'to-order'}" data-spell-tab="${isOrder ? 'chaos' : 'order'}" title="${lang === 'zh-TW' ? (isOrder ? '切換至混沌法術' : '切換至秩序法術') : (isOrder ? 'Switch to Chaos Spells' : 'Switch to Order Spells')}">
-          ${isOrder ? svgIcon('chevronRight', 24) : svgIcon('chevronLeft', 24)}
-        </button>
-      </div>
-      <div class="swl-spellbar-strip">
-        <div class="swl-strip-tabs">
-          <button type="button" class="swl-strip-tab order ${isOrder ? 'active' : ''}" data-spell-tab="order">
-            ${svgIcon('crown', 13)} ${lang === 'zh-TW' ? '秩序' : 'ORDER'}
-          </button>
-          <button type="button" class="swl-strip-tab chaos ${!isOrder ? 'active' : ''}" data-spell-tab="chaos">
-            ${svgIcon('skull', 13)} ${lang === 'zh-TW' ? '混沌' : 'CHAOS'}
+      <div class="swl-official-spell-rows">
+        <div class="swl-spell-pill-row row-order">
+          <div class="swl-spell-bolt-spacer"></div>
+          <div class="swl-spell-pill-icons">${orderItems}</div>
+          <button type="button" class="swl-spell-gem-circle" id="btn-spell-gem-info" title="${lang === 'zh-TW' ? '鑽石無限 · 點擊任一法術即可施放' : 'Infinite Gems · Tap any spell to cast'}">
+            <img src="${ASSETS.ui.gemIcon}" alt="Gems" />
           </button>
         </div>
-        <div class="swl-strip-tip" id="swl-spell-drawer-tip">
-          <strong class="swl-drawer-tip-name">${t(firstSpell.name, lang)}</strong>
-          <span class="swl-drawer-tip-desc">${t(firstSpell.description, lang)}</span>
-          <span class="swl-drawer-cd-tag">${svgIcon('clock', 12)} ${firstSpell.cooldown}s</span>
+        <div class="swl-spell-pill-row row-chaos">
+          <div class="swl-spell-dagger-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 44" width="18" height="34">
+              <polygon points="12,42 7,26 12,18 17,26" fill="#d9cbb0" stroke="#3c2a14" stroke-width="1.6"/>
+              <line x1="12" y1="20" x2="12" y2="39" stroke="#7a684a" stroke-width="1.2"/>
+              <rect x="6" y="13" width="12" height="4" rx="1.5" fill="#d8a228" stroke="#3c2a14" stroke-width="1.2"/>
+              <rect x="10" y="4" width="4" height="10" rx="1" fill="#6b4423" stroke="#2c1a0a" stroke-width="1.2"/>
+              <circle cx="12" cy="4" r="3" fill="#e5b93a" stroke="#3c2a14" stroke-width="1.1"/>
+            </svg>
+          </div>
+          <div class="swl-spell-pill-icons">${chaosItems}</div>
         </div>
-        <div class="swl-strip-right">
-          <span class="swl-gem-badge"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" alt="" /> ∞</span>
-          <button type="button" class="swl-red-x-btn swl-strip-close" id="btn-close-spells" title="${lang === 'zh-TW' ? '關閉法術欄' : 'Close Spells'}">
-            ${svgIcon('close', 14)}
-          </button>
-        </div>
+        <div class="swl-spell-mini-tip" id="swl-spell-drawer-tip" style="display:none;"></div>
       </div>
     `;
-
-    this.spellDrawerEl.querySelectorAll<HTMLButtonElement>('[data-spell-tab]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.spellDrawerTab = btn.dataset.spellTab as 'order' | 'chaos';
-        this.renderSpellDrawer(engine, save, onCastSpell);
-      });
-    });
-
-    document.getElementById('btn-close-spells')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.spellDrawerOpen = false;
-      document.getElementById('btn-spell-drawer')?.classList.remove('is-open');
-      if (this.spellDrawerEl) this.spellDrawerEl.style.display = 'none';
-    });
 
     const tipEl = this.spellDrawerEl.querySelector<HTMLElement>('#swl-spell-drawer-tip');
     this.spellDrawerEl.querySelectorAll<HTMLButtonElement>('[data-cast-spell]').forEach((btn) => {
@@ -514,6 +476,7 @@ export class BattleHUDController {
       const showTip = () => {
         if (!tipEl) return;
         const sp = SPELLS[sid];
+        tipEl.style.display = 'inline-flex';
         tipEl.innerHTML = `<strong class="swl-drawer-tip-name">${t(sp.name, lang)}</strong><span class="swl-drawer-tip-desc">${t(sp.description, lang)}</span><span class="swl-drawer-cd-tag">${svgIcon('clock', 12)} ${sp.cooldown}s</span>`;
       };
       btn.addEventListener('pointerenter', showTip);
@@ -525,6 +488,13 @@ export class BattleHUDController {
         onCastSpell(sid);
         this.syncSpellDrawerCooldowns(engine, save);
       });
+    });
+
+    document.getElementById('btn-spell-gem-info')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!tipEl) return;
+      tipEl.style.display = 'inline-flex';
+      tipEl.innerHTML = `<strong class="swl-drawer-tip-name">${lang === 'zh-TW' ? '💎 鑽石法術' : '💎 Gem Spells'}</strong><span class="swl-drawer-tip-desc">${lang === 'zh-TW' ? '庫存為 0 時自動以鑽石施放（目前無限鑽石）' : 'Auto-casts with gems when inventory is 0 (Infinite Gems)'}</span>`;
     });
   }
 
@@ -545,7 +515,8 @@ export class BattleHUDController {
       const qtyEl = btn.querySelector<HTMLElement>(`[data-spell-qty="${id}"]`);
       if (qtyEl) {
         qtyEl.classList.toggle('has-stock', hasStock);
-        if (qtyEl.textContent !== String(inv)) qtyEl.textContent = String(inv);
+        const wantTxt = String(hasStock ? inv : sp.cost);
+        if (qtyEl.textContent !== wantTxt) qtyEl.textContent = wantTxt;
       }
 
       const sweep = btn.querySelector<HTMLElement>(`[data-spell-cd-sweep="${id}"]`);
