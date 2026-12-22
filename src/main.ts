@@ -28,6 +28,7 @@ import { drawSkinPreviewStickman, drawStatuePreviewCanvas } from './engine/Stick
 import { renderTitleBackground } from './ui/TitleBackground';
 import { renderInamortaMapHTML, renderStageScrollModalHTML } from './ui/InamortaMap';
 import {
+  ArmorySelectionKey,
   renderAchievementsHTML,
   renderArmoryHTML,
   renderChestRewardModalHTML,
@@ -93,8 +94,8 @@ class StickWarApp {
   private shopPage: 'order' | 'chaos' = 'order';
   private selectedSpellId: SpellId | undefined = undefined;
   private armoryTarget: 'campaign' | 'endless' | 'tournament' = 'campaign';
-  private selectedArmoryKey: keyof ArmoryUpgrades = 'minerPickaxe';
-  private lastUpgradedKey: keyof ArmoryUpgrades | null = null;
+  private selectedArmoryKey: ArmorySelectionKey = 'minerPickaxe';
+  private lastUpgradedKey: ArmorySelectionKey | null = null;
   private lastRenderedScreen: ScreenId | null = null;
   private selectedContestantId: string | undefined = undefined;
   private selectedTournamentAvatar: TournamentAvatarId = 'miner';
@@ -613,9 +614,36 @@ class StickWarApp {
     window.setTimeout(() => curtain.remove(), 620);
   }
 
+  private launchEndlessNight(): void {
+    const save = saveManager.data;
+    const es = save.endlessSave;
+    if (!es.active) return;
+    this.prevMetaScreen = 'endless_hub';
+    this.startBattle({
+      mode: 'endless_deads',
+      difficulty: es.difficulty,
+      endlessNight: es.night,
+      playerUpgrades: { ...es.upgrades },
+      playerUnlockedUnits: [...ORDER_UNIT_LIST],
+      playerEquippedSkins: { ...save.equippedSkins },
+      playerStatueModel: save.equippedStatueModel,
+      playerStatueTexture: save.equippedStatueTexture,
+      initialPlayerArmy: [...es.survivingArmy],
+      initialPlayerGold: es.gold,
+      initialPlayerStatueHp: es.statueHp,
+      barricadeActiveTonight: es.barricadeActiveTonight,
+      barricadeLevel: es.barricadeLevel,
+      barricadeHp: es.barricadeHp,
+    });
+  }
+
   private handleBattleEnd(result: BattleResult): void {
     // Note: host already sent 'en' immediately in onMultiplayerBattleEndImmediate.
+    const endlessDiff = saveManager.data.endlessSave.difficulty;
     const newAch = saveManager.recordBattleResult(result);
+    if (result.mode === 'endless_deads') {
+      result.endlessTotalKills = saveManager.data.endlessSave.endlessKills;
+    }
     const lang = saveManager.data.language;
 
     const modalWrap = document.createElement('div');
@@ -633,7 +661,12 @@ class StickWarApp {
 
     modalWrap.querySelector('#btn-result-retry')?.addEventListener('click', () => {
       soundEngine.playClick();
-      if (this.lastBattleConfig) this.startBattle(this.lastBattleConfig);
+      if (result.mode === 'endless_deads' && !result.victory) {
+        saveManager.startNewEndlessRun(endlessDiff);
+        this.launchEndlessNight();
+      } else if (this.lastBattleConfig) {
+        this.startBattle(this.lastBattleConfig);
+      }
     });
 
     modalWrap.querySelector('#btn-result-continue')?.addEventListener('click', () => {
@@ -943,14 +976,11 @@ class StickWarApp {
         </div>
       `;
     } else if (this.screen === 'endless_hub') {
+      const endlessActive = save.endlessSave.active;
       html = `
-        <div class="screen-full">
-          ${this.renderWoodenTopBar('modes', save.endlessSave.active ? `<div class="swl-wood-title-sign">${svgIcon('moon', 17)} ${t(UI_TEXT.endlessDeads, lang)}</div>` : '')}
-          ${
-            save.endlessSave.active
-              ? `<div class="meta-body">${renderEndlessHubHTML(save, this.selectedArmoryKey)}</div>`
-              : renderEndlessHubHTML(save, this.selectedArmoryKey)
-          }
+        <div class="screen-full ${endlessActive ? 'swl-armory-screen is-endless-armory' : ''}">
+          ${this.renderWoodenTopBar('modes', endlessActive ? `<div class="swl-wood-title-sign">${svgIcon('moon', 17)} ${t(UI_TEXT.endlessDeads, lang)} · Night ${save.endlessSave.night}</div>` : '')}
+          ${renderEndlessHubHTML(save, this.selectedArmoryKey, this.lastUpgradedKey)}
         </div>
       `;
     } else if (this.screen === 'tournament_hub') {
@@ -1014,15 +1044,20 @@ class StickWarApp {
     this.uiRoot.querySelectorAll<HTMLCanvasElement>('.skin-preview-canvas').forEach((cv) => {
       const unit = cv.dataset.unit as OrderUnitType;
       const skin = (cv.dataset.skin as SkinId) || 'classic';
-      const tier = Number(cv.dataset.tier || 3);
+      const tier = Number(cv.dataset.tier ?? 3);
       const selected = cv.dataset.selected === '1';
-      drawSkinPreviewStickman(cv, unit, skin, tier, selected);
+      const wTier = cv.dataset.weaponTier !== undefined ? Number(cv.dataset.weaponTier) : undefined;
+      const aTier = cv.dataset.armorTier !== undefined ? Number(cv.dataset.armorTier) : undefined;
+      const sTier = cv.dataset.shieldTier !== undefined ? Number(cv.dataset.shieldTier) : undefined;
+      drawSkinPreviewStickman(cv, unit, skin, tier, selected, wTier, aTier, sTier);
     });
     this.uiRoot.querySelectorAll<HTMLCanvasElement>('.statue-preview-canvas').forEach((cv) => {
       const model = cv.dataset.model || 'classic';
       const texKey = (cv.dataset.tex as StatueTextureId) || 'classic';
       const tex = STATUE_TEXTURES[texKey] || STATUE_TEXTURES.classic;
-      drawStatuePreviewCanvas(cv, model, tex.stoneColor, tex.highlightColor, texKey);
+      const crownLv = cv.dataset.crown !== undefined ? Number(cv.dataset.crown) : undefined;
+      const healthLv = cv.dataset.health !== undefined ? Number(cv.dataset.health) : undefined;
+      drawStatuePreviewCanvas(cv, model, tex.stoneColor, tex.highlightColor, texKey, crownLv, healthLv);
     });
   }
 
@@ -1030,6 +1065,10 @@ class StickWarApp {
     this.uiRoot.querySelectorAll<HTMLElement>('[data-nav]').forEach((el) => {
       el.addEventListener('click', () => {
         soundEngine.playClick();
+        if (el.dataset.nav === 'endless_launch') {
+          this.launchEndlessNight();
+          return;
+        }
         const next = el.dataset.nav as ScreenId;
         if (this.screen === 'multiplayer_hub' && next !== 'multiplayer_hub' && this.mp.status !== 'idle') {
           this.mp.destroy();
@@ -1232,11 +1271,15 @@ class StickWarApp {
 
     this.uiRoot.querySelectorAll<HTMLElement>('[data-select-upgrade]').forEach((el) => {
       el.addEventListener('click', () => {
-        const key = el.dataset.selectUpgrade as keyof ArmoryUpgrades;
+        const key = el.dataset.selectUpgrade as ArmorySelectionKey;
         const target = (el.dataset.upgradeTarget as 'campaign' | 'endless' | 'tournament') || this.armoryTarget;
         // Clicking an ALREADY selected hotspot upgrades it directly by +1 for super smooth 1-tap upgrading!
         if (this.selectedArmoryKey === key && !el.classList.contains('locked')) {
-          if (saveManager.spendUpgradePoint(target, key)) {
+          const ok =
+            key === 'endlessBarricade'
+              ? saveManager.buyBarricadeTonight()
+              : saveManager.spendUpgradePoint(target, key);
+          if (ok) {
             this.lastUpgradedKey = key;
             soundEngine.playGoldClink();
             this.renderUI();
@@ -1251,9 +1294,13 @@ class StickWarApp {
 
     this.uiRoot.querySelectorAll<HTMLElement>('[data-upgrade-key]').forEach((el) => {
       el.addEventListener('click', () => {
-        const key = el.dataset.upgradeKey as keyof ArmoryUpgrades;
+        const key = el.dataset.upgradeKey as ArmorySelectionKey;
         const target = el.dataset.upgradeTarget as 'campaign' | 'endless' | 'tournament';
-        if (saveManager.spendUpgradePoint(target, key)) {
+        const ok =
+          key === 'endlessBarricade'
+            ? saveManager.buyBarricadeTonight()
+            : saveManager.spendUpgradePoint(target, key);
+        if (ok) {
           this.lastUpgradedKey = key;
           soundEngine.playGoldClink();
         } else {
@@ -1397,34 +1444,21 @@ class StickWarApp {
       el.addEventListener('click', () => {
         soundEngine.playClick();
         saveManager.startNewEndlessRun(el.dataset.startEndless as Difficulty);
-        this.renderUI();
+        this.launchEndlessNight();
       });
     });
     document.getElementById('btn-upgrade-barricade')?.addEventListener('click', () => {
-      soundEngine.playClick();
-      saveManager.upgradeEndlessBarricade();
+      if (saveManager.buyBarricadeTonight()) {
+        this.lastUpgradedKey = 'endlessBarricade';
+        soundEngine.playGoldClink();
+      } else {
+        soundEngine.playClick();
+      }
       this.renderUI();
     });
     document.getElementById('btn-play-endless-night')?.addEventListener('click', () => {
       soundEngine.playClick();
-      const save = saveManager.data;
-      const es = save.endlessSave;
-      this.prevMetaScreen = 'endless_hub';
-      this.startBattle({
-        mode: 'endless_deads',
-        difficulty: es.difficulty,
-        endlessNight: es.night,
-        playerUpgrades: { ...es.upgrades },
-        playerUnlockedUnits: [...ORDER_UNIT_LIST],
-        playerEquippedSkins: { ...save.equippedSkins },
-        playerStatueModel: save.equippedStatueModel,
-        playerStatueTexture: save.equippedStatueTexture,
-        initialPlayerArmy: [...es.survivingArmy],
-        initialPlayerGold: es.gold,
-        initialPlayerStatueHp: es.statueHp,
-        barricadeLevel: es.barricadeLevel,
-        barricadeHp: es.barricadeHp,
-      });
+      this.launchEndlessNight();
     });
 
     this.uiRoot.querySelectorAll<HTMLElement>('[data-select-contestant]').forEach((el) => {

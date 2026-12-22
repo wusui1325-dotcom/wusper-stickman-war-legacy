@@ -612,6 +612,7 @@ export function computeUnitEffectiveStats(
   let mineSpeedMult = 1;
   let weaponTier = 0;
   let armorTier = 0;
+  let shieldTier = 0;
   let maxMinions = 2;
 
   switch (type) {
@@ -659,7 +660,8 @@ export function computeUnitEffectiveStats(
       hp = Math.round(400 * (1 + upgrades.speartonHelmet * 0.2) * (1 + upgrades.speartonShield * 0.1));
       blockChance = upgrades.speartonShield * 0.1;
       weaponTier = upgrades.speartonSpear;
-      armorTier = Math.max(upgrades.speartonHelmet, upgrades.speartonShield);
+      armorTier = upgrades.speartonHelmet;
+      shieldTier = upgrades.speartonShield;
       break;
     }
     case 'magikill': {
@@ -735,6 +737,7 @@ export function computeUnitEffectiveStats(
       blockChance = 0.25 + upgrades.speartonShield * 0.1;
       weaponTier = 3;
       armorTier = 3;
+      shieldTier = 3;
       break;
     }
     case 'golden_archidon': {
@@ -750,7 +753,10 @@ export function computeUnitEffectiveStats(
     case 'elite_archidon': {
       weaponTier = 3;
       armorTier = 3;
-      if (type === 'elite_spearton') blockChance = 0.3;
+      if (type === 'elite_spearton') {
+        shieldTier = 3;
+        blockChance = 0.3;
+      }
       break;
     }
     case 'minion': {
@@ -784,6 +790,7 @@ export function computeUnitEffectiveStats(
     mineSpeedMult,
     weaponTier,
     armorTier,
+    shieldTier,
     maxMinions,
     cost,
     trainTime,

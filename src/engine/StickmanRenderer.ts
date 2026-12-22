@@ -1085,42 +1085,23 @@ export function drawStickmanUnit(
     ctx.fill();
   }
 
-  // Deadkai grinning white skull face inside dark cyan head (exact deadkai.png!)
+  // Deadkai grinning skull face (official extracted eq_deadkai_skull.png!)
   if (u.type === 'deadkai') {
-    ctx.fillStyle = '#efe9dc';
-    ctx.beginPath();
-    ctx.ellipse(headX + 2.2, headY + 0.5, headR * 0.62, headR * 0.68, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#0d151c';
-    ctx.beginPath();
-    ctx.ellipse(headX + 4.4, headY - 1.2, 1.9, 1.5, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#0d151c';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(headX + 1.0, headY + 3.2);
-    ctx.lineTo(headX + 6.4, headY + 2.4);
-    ctx.stroke();
+    const dkSkull = getLoadedImage(ASSETS.equip.deadkaiSkull);
+    if (dkSkull) {
+      const dh = headR * 2.45;
+      const dw = dh * (dkSkull.naturalWidth / dkSkull.naturalHeight);
+      ctx.drawImage(dkSkull, headX - dw * 0.45, headY - dh * 0.5, dw, dh);
+    }
   }
 
-  // Kai Rider (Giantlord Sightless): grey stone blindfold plate & jagged white bone teeth!
+  // Kai Rider (Giantlord Sightless): official extracted iron eyeplate, straps & teeth (eq_kai_visor.png!)
   if (u.type === 'kai_rider') {
-    ctx.fillStyle = '#9aa0a6';
-    ctx.strokeStyle = '#36393d';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.roundRect(headX - 2, headY - 5.5, headR + 4.5, 6.2, 2.5);
-    ctx.fill();
-    ctx.stroke();
-    // Jagged white bone teeth grin below blindfold
-    ctx.fillStyle = '#f2ece0';
-    for (let t = 0; t < 4; t++) {
-      ctx.beginPath();
-      ctx.moveTo(headX + 1 + t * 2.5, headY + 2.2);
-      ctx.lineTo(headX + 2.2 + t * 2.5, headY + 5.6);
-      ctx.lineTo(headX + 3.5 + t * 2.5, headY + 2.2);
-      ctx.closePath();
-      ctx.fill();
+    const kv = getLoadedImage(ASSETS.equip.kaiVisor);
+    if (kv) {
+      const dh = headR * 2.65;
+      const dw = dh * (kv.naturalWidth / kv.naturalHeight);
+      ctx.drawImage(kv, headX - dw * 0.48, headY - dh * 0.46, dw, dh);
     }
   }
 
@@ -2018,8 +1999,9 @@ function drawPushupFlourish(
 
   // Weapon / shield resting neatly on turf beside the training soldier
   if (u.type === 'spearton' || u.type === 'elite_spearton') {
+    const shTier = u.shieldTier ?? u.armorTier;
     const shieldUrl =
-      visualSkin !== 'classic' ? ASSETS.skinSpShields[visualSkin] : u.armorTier >= 1 ? ASSETS.equip.speartonShield : undefined;
+      visualSkin !== 'classic' ? ASSETS.skinSpShields[visualSkin] : shTier >= 1 ? ASSETS.equip.speartonShield : undefined;
     const sImg = shieldUrl ? getLoadedImage(shieldUrl) : null;
     ctx.save();
     ctx.translate(-32, -8);
@@ -2182,34 +2164,20 @@ function drawMericClericRobe(
   shoulderX: number,
   shoulderY: number,
   walkCycle: number,
-  isAlly: boolean,
+  _isAlly: boolean,
   time: number
 ): void {
-  // Exact meric.png 1:1: flowing jet-black cloak, crisp golden yellow trim, royal-blue inner hem!
-  const sway = walkCycle * 4.5 + Math.sin(time * 3.4) * 1.6;
+  // Official extracted Meric cleric robe (eq_meric_robe.png!)
+  const robeImg = getLoadedImage(ASSETS.equip.mericRobe);
+  const sway = walkCycle * 0.05 + Math.sin(time * 3.2) * 0.02;
   ctx.save();
-  // Royal blue inner hem lining
-  ctx.fillStyle = isAlly ? '#1e33a8' : '#7a1932';
-  ctx.beginPath();
-  ctx.moveTo(shoulderX - 2, shoulderY + 4);
-  ctx.quadraticCurveTo(hipX - 4, hipY + 12, hipX - 18 - sway * 0.5, -1);
-  ctx.lineTo(hipX + 11, -1);
-  ctx.quadraticCurveTo(shoulderX + 7, hipY, shoulderX + 4, shoulderY + 4);
-  ctx.closePath();
-  ctx.fill();
-
-  // Sweeping black outer cloak with crisp gold border
-  ctx.fillStyle = isAlly ? '#0d0f14' : '#2e0e14';
-  ctx.strokeStyle = '#f2cc3a';
-  ctx.lineWidth = 2.0;
-  ctx.beginPath();
-  ctx.moveTo(shoulderX - 4, shoulderY + 1);
-  ctx.quadraticCurveTo(hipX - 9, hipY + 9, hipX - 21 - sway * 0.6, -1.5);
-  ctx.lineTo(hipX - 4 - sway * 0.2, -1.5);
-  ctx.quadraticCurveTo(hipX + 4, hipY + 6, shoulderX + 6, shoulderY + 2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+  if (robeImg) {
+    const dh = Math.max(54, Math.abs(shoulderY) + 12);
+    const dw = dh * (robeImg.naturalWidth / robeImg.naturalHeight);
+    ctx.translate(shoulderX - 2, shoulderY - 9);
+    ctx.rotate(sway);
+    ctx.drawImage(robeImg, -dw * 0.66, 0, dw, dh);
+  }
   ctx.restore();
 }
 
@@ -2266,110 +2234,42 @@ function drawDeadkaiMantle(
   ctx: CanvasRenderingContext2D,
   shoulderX: number,
   shoulderY: number,
-  hipX: number,
-  hipY: number,
+  _hipX: number,
+  _hipY: number,
   time: number
 ): void {
-  // Exact deadkai.png: spiked faded-bronze jagged dorsal mantle flaring behind back!
-  const flutter = Math.sin(time * 5.2) * 2.2;
+  // Official extracted Deadkai bone-wing mantle (eq_deadkai_mantle.png!)
+  const mantleImg = getLoadedImage(ASSETS.equip.deadkaiMantle);
+  if (!mantleImg) return;
+  const flutter = Math.sin(time * 5.2) * 0.05;
+  const dh = 30;
+  const dw = dh * (mantleImg.naturalWidth / mantleImg.naturalHeight);
   ctx.save();
-  ctx.fillStyle = '#806944';
-  ctx.strokeStyle = '#332818';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(shoulderX - 3, shoulderY + 2);
-  ctx.lineTo(shoulderX - 18, shoulderY - 12 + flutter);
-  ctx.lineTo(shoulderX - 14, shoulderY - 1);
-  ctx.lineTo(shoulderX - 23, shoulderY + 2 + flutter * 0.8);
-  ctx.lineTo(shoulderX - 15, shoulderY + 9);
-  ctx.lineTo(hipX - 18, hipY + 2 + flutter * 0.5);
-  ctx.lineTo(hipX - 2, hipY + 3);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+  ctx.translate(shoulderX - 2, shoulderY + 4);
+  ctx.rotate(flutter);
+  ctx.drawImage(mantleImg, -dw * 0.92, -dh * 0.52, dw, dh);
   ctx.restore();
 }
 
 function drawMountedDeadkai(
   ctx: CanvasRenderingContext2D,
   u: BattleUnit,
-  hipX: number,
-  hipY: number,
+  _hipX: number,
+  _hipY: number,
   shoulderX: number,
   shoulderY: number,
   time: number,
   summonP: number
 ): void {
-  // Exact kai_rider.png: leather-gold saddle harness strapped to Giantlord Sightless + miniature articulated Deadkai rider!
-  const mountX = shoulderX - 10;
-  const mountY = shoulderY + 2;
+  // Official extracted Kai Rider saddle + Deadkai rider + bone-wings + scythe (eq_kai_rider_top.png!)
+  const riderImg = getLoadedImage(ASSETS.equip.kaiRiderTop);
+  if (!riderImg) return;
+  const bob = summonP > 0 ? -Math.sin(summonP * Math.PI) * 5.5 : Math.sin(time * 4 + u.id) * 1.1;
+  const dh = 54;
+  const dw = dh * (riderImg.naturalWidth / riderImg.naturalHeight);
   ctx.save();
-  // Saddle harness straps across Giantlord's back
-  ctx.strokeStyle = '#997a3d';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.moveTo(mountX - 2, mountY + 3);
-  ctx.lineTo(shoulderX + 6, shoulderY + 8);
-  ctx.moveTo(mountX - 4, mountY + 12);
-  ctx.lineTo(hipX + 4, hipY - 2);
-  ctx.stroke();
-
-  // Saddle backrest quiver-chair
-  ctx.fillStyle = '#8f723b';
-  ctx.strokeStyle = '#362912';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(mountX - 9, mountY - 5, 12, 18, 3);
-  ctx.fill();
-  ctx.stroke();
-
-  // Articulated miniature Deadkai rider perched in saddle!
-  const rx = mountX - 2;
-  const ry = mountY - 6;
-  const raise = summonP > 0 ? Math.sin(summonP * Math.PI) * 9 : Math.sin(time * 4 + u.id) * 1.4;
-  ctx.strokeStyle = '#153445';
-  ctx.fillStyle = '#153445';
-  ctx.lineWidth = 4.6;
-  ctx.beginPath();
-  ctx.moveTo(rx - 2, ry + 5);
-  ctx.lineTo(rx + 1, ry - 9);
-  ctx.stroke();
-  // Rider skull head
-  ctx.beginPath();
-  ctx.arc(rx + 2, ry - 14, 4.6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#f2ecdf';
-  ctx.beginPath();
-  ctx.arc(rx + 3.4, ry - 14, 2.7, 0, Math.PI * 2);
-  ctx.fill();
-  // Rider arm + copper-cyan scythe/spear banner
-  ctx.strokeStyle = '#153445';
-  ctx.lineWidth = 3.4;
-  ctx.beginPath();
-  ctx.moveTo(rx + 1, ry - 7);
-  ctx.lineTo(rx + 8, ry - 11 - raise);
-  ctx.stroke();
-  ctx.strokeStyle = '#d4b34a';
-  ctx.lineWidth = 2.0;
-  ctx.beginPath();
-  ctx.moveTo(rx + 5, ry + 2 - raise * 0.5);
-  ctx.lineTo(rx + 11, ry - 25 - raise);
-  ctx.stroke();
-  // Glowing scythe blade + tattered cyan war-pennant
-  ctx.fillStyle = '#53d1e6';
-  ctx.beginPath();
-  ctx.moveTo(rx - 8, ry - 4);
-  ctx.lineTo(rx - 26, ry - 11 + Math.sin(time * 7) * 2.5);
-  ctx.lineTo(rx - 18, ry + 1);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#e08e45';
-  ctx.beginPath();
-  ctx.moveTo(rx + 11, ry - 25 - raise);
-  ctx.quadraticCurveTo(rx + 22, ry - 24 - raise, rx + 20, ry - 16 - raise);
-  ctx.quadraticCurveTo(rx + 15, ry - 21 - raise, rx + 10, ry - 22 - raise);
-  ctx.closePath();
-  ctx.fill();
+  ctx.translate(shoulderX - 10, shoulderY + 12 + bob);
+  ctx.drawImage(riderImg, -dw * 0.55, -dh * 0.78, dw, dh);
   ctx.restore();
 }
 
@@ -2883,7 +2783,7 @@ function drawArchidonQuiver(
   }
 
   // Loading fallback only
-  const qCol = isGoldUnit || u.armorTier >= 2 ? '#f5c218' : visualSkin === 'classic' ? '#7a4a1e' : gearColor;
+  const qCol = isGoldUnit || u.weaponTier >= 2 ? '#f5c218' : visualSkin === 'classic' ? '#7a4a1e' : gearColor;
   ctx.fillStyle = qCol;
   ctx.strokeStyle = '#241608';
   ctx.lineWidth = 1.6;
@@ -2895,7 +2795,7 @@ function drawArchidonQuiver(
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = isGoldUnit || u.armorTier >= 2 ? '#fff4a6' : accentColor;
+  ctx.fillStyle = isGoldUnit || u.weaponTier >= 2 ? '#fff4a6' : accentColor;
   ctx.fillRect(-5.5, -12.5, 11, 2.5);
   ctx.restore();
 }
@@ -2960,102 +2860,52 @@ function drawHeadgear(
     }
   }
 
-  // 5. FINAL BOSS — Colossal Cracked Bone-Grey Minion Skull Mask (official `eq_minion_helm.png` scaled to titan!)
+  // 5. FINAL BOSS — Official Extracted Bone-Grey Skull Mask (`eq_final_boss_mask.png`)
   if (u.type === 'final_boss') {
-    const img = getLoadedImage(ASSETS.equip.minionHelm);
+    const img = getLoadedImage(ASSETS.equip.finalBossMask) || getLoadedImage(ASSETS.equip.minionHelm);
     if (img) {
       const aspect = img.naturalWidth / img.naturalHeight;
-      const drawH = 35;
+      const drawH = 34;
       const drawW = drawH * aspect;
-      ctx.drawImage(img, hx - drawW * 0.44, hy - drawH * 0.62, drawW, drawH);
-      // Faint fierce crimson glint inside hollow eye socket
-      ctx.fillStyle = 'rgba(255, 58, 36, 0.88)';
-      ctx.beginPath();
-      ctx.arc(hx + 5.5, hy - 0.5, 2.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.drawImage(img, hx - drawW * 0.46, hy - drawH * 0.62, drawW, drawH);
       return;
     }
   }
 
-  // 6. GRIFFON THE GREAT — Scarred Bronze-Steel Horned Titan Mask (matching griffon.png 1:1!)
+  // 6. GRIFFON THE GREAT — Official Extracted Bronze-Steel Welded Titan Mask (`eq_griffon_mask.png`)
   if (u.type === 'griffon') {
-    ctx.save();
-    ctx.fillStyle = '#5a534a';
-    ctx.strokeStyle = '#1b1714';
-    ctx.lineWidth = 1.8;
-    // Curved dark steel brow-horns
-    ctx.beginPath();
-    ctx.moveTo(hx - 6, hy - hr + 2);
-    ctx.quadraticCurveTo(hx - 13, hy - hr - 11, hx - 2, hy - hr - 10);
-    ctx.lineTo(hx + 3, hy - hr + 1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Heavy iron war mask covering face
-    ctx.fillStyle = '#6f685e';
-    ctx.beginPath();
-    ctx.arc(hx + 1, hy, hr + 2.4, Math.PI * 0.68, Math.PI * 2.28);
-    ctx.lineTo(hx + hr + 2, hy + 8);
-    ctx.lineTo(hx + 2, hy + 10);
-    ctx.lineTo(hx - hr, hy + 5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Battle scar & bronze cheek rivets
-    ctx.strokeStyle = '#241e19';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(hx - 2, hy - 7);
-    ctx.lineTo(hx + 7, hy + 5);
-    ctx.stroke();
-    // Glowing golden-amber eyes
-    ctx.fillStyle = '#ffbe32';
-    ctx.beginPath();
-    ctx.ellipse(hx + 5.5, hy - 1.5, 3.3, 1.9, -0.22, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    return;
+    const img = getLoadedImage(ASSETS.equip.griffonMask);
+    if (img) {
+      const aspect = img.naturalWidth / img.naturalHeight;
+      const drawH = 27;
+      const drawW = drawH * aspect;
+      ctx.drawImage(img, hx - drawW * 0.48, hy - drawH * 0.5, drawW, drawH);
+      return;
+    }
   }
 
-  // 7. STONE GIANT — Cracked Monumental Stone Spearton Statue Helmet (matching stone_giant.png 1:1!)
+  // 7. STONE GIANT — Official Extracted Cracked Stone Corinthian Helmet (`eq_stone_giant_helm.png`)
   if (u.type === 'stone_giant') {
-    ctx.save();
-    // Chipped stone mohawk crest
-    ctx.fillStyle = '#a2a8b0';
-    ctx.strokeStyle = '#363a40';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(hx - hr - 7, hy + 3);
-    ctx.quadraticCurveTo(hx - hr - 8, hy - hr - 12, hx + hr + 4, hy - hr - 9);
-    ctx.lineTo(hx + hr + 1, hy - hr - 2);
-    ctx.lineTo(hx + 3, hy - hr + 1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Cracked stone Corinthian helmet
-    ctx.fillStyle = '#8b929c';
-    ctx.beginPath();
-    ctx.arc(hx, hy - 1, hr + 2.8, Math.PI * 0.82, Math.PI * 2.15);
-    ctx.lineTo(hx + hr + 2.5, hy + 8.5);
-    ctx.lineTo(hx + 2, hy + 5);
-    ctx.lineTo(hx - hr - 2, hy + 8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Deep weathered cracks + glowing red eye slit
-    ctx.strokeStyle = '#2d3036';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(hx - 4, hy - 8);
-    ctx.lineTo(hx + 1, hy - 3);
-    ctx.lineTo(hx - 2, hy + 2);
-    ctx.stroke();
-    ctx.fillStyle = '#ff3824';
-    ctx.beginPath();
-    ctx.ellipse(hx + 5.5, hy - 1, 3.2, 1.8, -0.15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    return;
+    const img = getLoadedImage(ASSETS.equip.stoneGiantHelm);
+    if (img) {
+      const aspect = img.naturalWidth / img.naturalHeight;
+      const drawH = 31;
+      const drawW = drawH * aspect;
+      ctx.drawImage(img, hx - drawW * 0.5, hy - drawH * 0.62, drawW, drawH);
+      return;
+    }
+  }
+
+  // 7B. SPEARTON DEAD & GIANT SPEARTON DEAD — Official Extracted Red-Crested Battered Helmet (`eq_spearton_dead_helm.png`)
+  if (u.type === 'spearton_dead' || u.type === 'giant_spearton_dead') {
+    const img = getLoadedImage(ASSETS.equip.speartonDeadHelm);
+    if (img) {
+      const aspect = img.naturalWidth / img.naturalHeight;
+      const drawH = 26;
+      const drawW = drawH * aspect;
+      ctx.drawImage(img, hx - drawW * 0.5, hy - drawH * 0.66, drawW, drawH);
+      return;
+    }
   }
 
   // 8. SKINNED SPEARTONS WITH OFFICIAL EXTRACTED HELMET PNGs (leaf, ice, savage, vamp, pyroblaze)!
@@ -3501,44 +3351,13 @@ function drawHeadgear(
     return;
   }
 
-  // 14. MERIC — Iconic Black Cleric Hood with Gold Trim & Pale Face Silhouette (exact meric.png!)
+  // 14. MERIC — Hood & pale face already rendered by official eq_meric_robe.png!
   if (u.type === 'meric') {
-    ctx.save();
-    ctx.fillStyle = '#0d0f14';
-    ctx.strokeStyle = '#f2cc3a';
-    ctx.lineWidth = 1.9;
-    ctx.beginPath();
-    ctx.arc(hx - 1, hy, hr + 3.2, Math.PI * 0.58, Math.PI * 2.18);
-    ctx.lineTo(hx + hr + 1, hy + 5);
-    ctx.lineTo(hx - hr - 2, hy + 6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Pale-white face crescent peeking cleanly inside hood!
-    ctx.fillStyle = '#f2f0eb';
-    ctx.beginPath();
-    ctx.arc(hx + 4.4, hy + 0.5, hr * 0.52, -Math.PI * 0.45, Math.PI * 0.45);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
     return;
   }
 
-  // 15. MINER / ARCHIDON / OTHER SKINNED HELMETS & FLOURISHES
-  if (u.type === 'miner' && visualSkin === 'classic' && u.armorTier >= 2) {
-    ctx.fillStyle = '#f0c419';
-    ctx.strokeStyle = '#473404';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(hx - hr - 3, hy - 2.5);
-    ctx.lineTo(hx + hr + 4, hy - 6.5);
-    ctx.lineTo(hx + hr + 1, hy - 1);
-    ctx.lineTo(hx - hr - 2, hy + 1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    return;
-  }
+  // 15. ARCHIDON / OTHER SKINNED HELMETS & FLOURISHES
+  // (Classic Miner Bag upgrades only affect the gold sack, never adding headgear!)
 
   if (
     (u.type === 'archidon' || u.type === 'elite_archidon') &&
@@ -4174,7 +3993,7 @@ function drawWeaponsAndArms(
         ? getLoadedImage(ASSETS.equip.goldSpeartonShield)
         : skinShieldUrl
         ? getLoadedImage(skinShieldUrl)
-        : visualSkin === 'classic' && u.armorTier >= 1
+        : visualSkin === 'classic' && (u.shieldTier ?? u.armorTier) >= 1
         ? getLoadedImage(ASSETS.equip.speartonShield)
         : null;
 
@@ -4235,34 +4054,12 @@ function drawWeaponsAndArms(
 
       const staffTopX = handX + 1;
       const staffTopY = sy - 20 - waveRaise;
-      // Tall silver shaft
-      ctx.strokeStyle = '#c8d0dc';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.moveTo(handX - 1, -1 - waveRaise * 0.45);
-      ctx.lineTo(staffTopX, staffTopY);
-      ctx.stroke();
-      // Silver crescent prongs cradling glowing purple orb!
-      ctx.fillStyle = '#aeb8c6';
-      ctx.strokeStyle = '#3c4452';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(staffTopX, staffTopY - 6, 8.2, 0.25, Math.PI - 0.25);
-      ctx.quadraticCurveTo(staffTopX, staffTopY - 1, staffTopX + 7.5, staffTopY - 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Radiant purple orb
-      const orbR = 4.6 + Math.sin(time * 8) * 0.6 + (u.state === 'attack' ? 1.5 : 0);
-      ctx.fillStyle = '#9b4dff';
-      ctx.beginPath();
-      ctx.arc(staffTopX, staffTopY - 7, orbR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#e5ccff';
-      ctx.beginPath();
-      ctx.arc(staffTopX - 1.4, staffTopY - 8.4, orbR * 0.4, 0, Math.PI * 2);
-      ctx.fill();
+      const mStaffImg = getLoadedImage(ASSETS.equip.mericStaff);
+      if (mStaffImg) {
+        const sh = 66;
+        const sw = sh * (mStaffImg.naturalWidth / mStaffImg.naturalHeight);
+        ctx.drawImage(mStaffImg, handX - sw * 0.56, staffTopY - 15, sw, sh);
+      }
 
       // Green & gold `+` healing cross sparkles on heal staff wave (NEVER purple necromancer ring!)
       if (u.state === 'attack' && ap >= 0.16 && ap <= 0.88) {
@@ -4309,26 +4106,15 @@ function drawWeaponsAndArms(
         1
       );
 
-      // Gold-handled bone-pronged scythe (exact deadkai.png!)
+      // Official extracted Deadkai golden scythe (eq_deadkai_scythe.png!)
       const topX = handX + 3;
       const topY = sy - 22 - raise;
-      ctx.strokeStyle = '#d4b44c';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.moveTo(handX - 4, -1 - raise * 0.4);
-      ctx.lineTo(topX, topY);
-      ctx.stroke();
-      // Sweeping glowing copper-orange crescent scythe blade
-      ctx.fillStyle = '#e38a46';
-      ctx.strokeStyle = '#3b2110';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(topX, topY);
-      ctx.quadraticCurveTo(topX - 18, topY - 8, topX - 24, topY + 6);
-      ctx.quadraticCurveTo(topX - 13, topY - 1, topX + 2, topY + 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      const dkScytheImg = getLoadedImage(ASSETS.equip.deadkaiScythe);
+      if (dkScytheImg) {
+        const sh = 58;
+        const sw = sh * (dkScytheImg.naturalWidth / dkScytheImg.naturalHeight);
+        ctx.drawImage(dkScytheImg, handX - sw * 0.25, topY - 10, sw, sh);
+      }
       // Necromantic purple surge at scythe crest during attack / summon
       if (isSummoning || (u.state === 'attack' && ap >= 0.2 && ap <= 0.72)) {
         ctx.save();
@@ -4568,105 +4354,50 @@ function drawWeaponsAndArms(
     ctx.rotate(clubArmRot);
     drawIKArm(ctx, 0, 0, 18, 1, upperArm, foreArm, 1);
 
-    // 5A. KAI RIDER — UPROOTED JAGGED PINE TREE TRUNK (matching kai_rider.png 1:1!)
+    // 5A. KAI RIDER — Official Extracted Uprooted Pine Tree (`eq_kai_tree.png`)
     if (u.type === 'kai_rider') {
-      ctx.save();
-      ctx.translate(16, 0);
-      ctx.rotate(-0.48);
-      ctx.strokeStyle = '#3d2a1d';
-      ctx.lineWidth = 6.2;
-      ctx.beginPath();
-      ctx.moveTo(0, 8);
-      ctx.lineTo(-4, -36);
-      ctx.stroke();
-      // Jagged dead pine branches & gnarled roots at club head
-      ctx.strokeStyle = '#291c13';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(-3, -18);
-      ctx.lineTo(-16, -24);
-      ctx.moveTo(-3, -24);
-      ctx.lineTo(10, -30);
-      ctx.moveTo(-4, -30);
-      ctx.lineTo(-18, -38);
-      ctx.moveTo(-4, -34);
-      ctx.lineTo(8, -42);
-      ctx.moveTo(-4, -36);
-      ctx.lineTo(-9, -46);
-      ctx.stroke();
-      ctx.restore();
-      ctx.restore();
-      return;
-    }
-
-    // 5B. GRIFFON THE GREAT — FLAMING VOLCANIC MAGMA CLUB (matching griffon.png 1:1!)
-    if (u.type === 'griffon') {
-      ctx.save();
-      ctx.translate(16, 1);
-      ctx.rotate(-0.45);
-      // Charred jagged obsidian club shaft
-      ctx.fillStyle = '#2b1008';
-      ctx.strokeStyle = '#ff6d14';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(-3, 7);
-      ctx.lineTo(-11, -34);
-      ctx.lineTo(7, -38);
-      ctx.lineTo(4, 7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Roaring molten magma flames erupting off club head!
-      ctx.fillStyle = '#ff6a0a';
-      ctx.beginPath();
-      ctx.moveTo(-12, -22);
-      ctx.lineTo(-22, -36);
-      ctx.lineTo(-10, -34);
-      ctx.lineTo(-6, -48 + Math.sin(time * 14) * 3);
-      ctx.lineTo(3, -36);
-      ctx.lineTo(14, -42);
-      ctx.lineTo(8, -24);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#fff054';
-      ctx.beginPath();
-      ctx.moveTo(-7, -26);
-      ctx.lineTo(-4, -40);
-      ctx.lineTo(4, -28);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      ctx.restore();
-      return;
-    }
-
-    // 5C. FINAL BOSS — COLOSSAL STUDDED OBSIDIAN SKULL-BREAKER WAR CLUB (matching final_boss.png 1:1!)
-    if (u.type === 'final_boss') {
-      ctx.save();
-      ctx.translate(16, 1);
-      ctx.rotate(-0.45);
-      ctx.fillStyle = '#15151a';
-      ctx.strokeStyle = '#6e737d';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(-3.5, 8);
-      ctx.lineTo(-10, -36);
-      ctx.lineTo(9, -36);
-      ctx.lineTo(4, 8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Gleaming steel bone-breaker studs lining both sides!
-      ctx.fillStyle = '#dfe5ee';
-      for (let i = 0; i < 4; i++) {
-        const syOff = -14 - i * 6.5;
-        ctx.beginPath();
-        ctx.arc(-8.5, syOff, 2.3, 0, Math.PI * 2);
-        ctx.arc(7.5, syOff, 2.3, 0, Math.PI * 2);
-        ctx.arc(-0.5, syOff - 2, 2.0, 0, Math.PI * 2);
-        ctx.fill();
+      const kTree = getLoadedImage(ASSETS.equip.kaiTree);
+      if (kTree) {
+        const ch = 46;
+        const cw = ch * (kTree.naturalWidth / kTree.naturalHeight);
+        ctx.save();
+        ctx.translate(16, 1);
+        ctx.rotate(0.75);
+        ctx.drawImage(kTree, -cw * 0.68, -ch * 0.58, cw, ch);
+        ctx.restore();
       }
       ctx.restore();
+      return;
+    }
+
+    // 5B. GRIFFON THE GREAT — Official Extracted Flaming Volcanic Magma Club (`eq_griffon_club.png`)
+    if (u.type === 'griffon') {
+      const gClub = getLoadedImage(ASSETS.equip.griffonClub);
+      if (gClub) {
+        const ch = 46;
+        const cw = ch * (gClub.naturalWidth / gClub.naturalHeight);
+        ctx.save();
+        ctx.translate(16, 1);
+        ctx.rotate(0.32);
+        ctx.drawImage(gClub, -cw * 0.82, -ch * 0.85, cw, ch);
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 5C. FINAL BOSS — Official Extracted Studded War Club (`eq_final_boss_club.png`)
+    if (u.type === 'final_boss') {
+      const fbClub = getLoadedImage(ASSETS.equip.finalBossClub);
+      if (fbClub) {
+        const ch = 46;
+        const cw = ch * (fbClub.naturalWidth / fbClub.naturalHeight);
+        ctx.save();
+        ctx.translate(16, 1);
+        ctx.rotate(0.24);
+        ctx.drawImage(fbClub, -cw * 0.82, -ch * 0.86, cw, ch);
+        ctx.restore();
+      }
       ctx.restore();
       return;
     }
@@ -5395,34 +5126,15 @@ function drawStoneGiantShield(
   sy: number,
   bashGlow: boolean
 ): void {
-  // Exact stone_giant.png: colossal cracked round stone Spearton shield with chipped bite!
+  // Official extracted Stone Giant cracked stone shield (`eq_stone_giant_shield.png`)
   ctx.save();
   ctx.translate(sx, sy);
-  ctx.fillStyle = '#8b929c';
-  ctx.strokeStyle = '#383d44';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.arc(0, 0, 19, 0.25, Math.PI * 1.85);
-  ctx.lineTo(10, -2);
-  ctx.lineTo(16, 4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  // Carved Spearton lambda chevron & stone fissures
-  ctx.strokeStyle = '#b4bbc4';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.moveTo(-10, 7);
-  ctx.lineTo(0, -8);
-  ctx.lineTo(9, 7);
-  ctx.stroke();
-  ctx.strokeStyle = '#2d3138';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(-12, -9);
-  ctx.lineTo(-2, -1);
-  ctx.lineTo(5, 12);
-  ctx.stroke();
+  const shImg = getLoadedImage(ASSETS.equip.stoneGiantShield);
+  if (shImg) {
+    const sh = 40;
+    const sw = sh * (shImg.naturalWidth / shImg.naturalHeight);
+    ctx.drawImage(shImg, -sw * 0.5, -sh * 0.5, sw, sh);
+  }
   if (bashGlow) {
     ctx.strokeStyle = 'rgba(225, 240, 255, 0.8)';
     ctx.lineWidth = 3;
@@ -5434,30 +5146,14 @@ function drawStoneGiantShield(
 }
 
 function drawSpeartonDeadShield(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  // Exact spearton_dead.png: battered circular wooden-plank hoplite shield w/ cracked rusted iron rim!
+  // Official extracted Spearton Dead wooden hoplite shield (`eq_spearton_dead_shield.png`)
+  const shImg = getLoadedImage(ASSETS.equip.speartonDeadShield);
+  if (!shImg) return;
+  const sh = 36;
+  const sw = sh * (shImg.naturalWidth / shImg.naturalHeight);
   ctx.save();
   ctx.translate(sx, sy);
-  ctx.fillStyle = '#6e4214';
-  ctx.strokeStyle = '#7c8288';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 15, 17, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.strokeStyle = '#301a06';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(-8, -14);
-  ctx.lineTo(-8, 14);
-  ctx.moveTo(0, -16);
-  ctx.lineTo(0, 16);
-  ctx.moveTo(8, -14);
-  ctx.lineTo(8, 14);
-  ctx.stroke();
-  ctx.fillStyle = '#a89652';
-  ctx.beginPath();
-  ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.drawImage(shImg, -sw * 0.5, -sh * 0.5, sw, sh);
   ctx.restore();
 }
 
@@ -5477,7 +5173,7 @@ function drawCustomSkinShield(
   ctx.translate(sx, sy);
 
   // Classic Lv0 Base Wooden Plank Shield with 2 horizontal bolted bars!
-  if (visualSkin === 'classic' && !isGoldUnit && u.armorTier <= 0) {
+  if (visualSkin === 'classic' && !isGoldUnit && (u.shieldTier ?? u.armorTier) <= 0) {
     ctx.fillStyle = '#733e06';
     ctx.strokeStyle = '#381c02';
     ctx.lineWidth = 2.2;
@@ -5757,7 +5453,19 @@ function getPreviewAssetUrls(unitType: BattleUnit['type'], skin: SkinId): string
   } else if (unitType === 'toxic_dead') {
     urls.push(ASSETS.equip.toxicDeadHelm);
   } else if (unitType === 'final_boss') {
-    urls.push(ASSETS.equip.minionHelm);
+    urls.push(ASSETS.equip.finalBossMask, ASSETS.equip.finalBossClub);
+  } else if (unitType === 'griffon') {
+    urls.push(ASSETS.equip.griffonMask, ASSETS.equip.griffonClub);
+  } else if (unitType === 'stone_giant') {
+    urls.push(ASSETS.equip.stoneGiantHelm, ASSETS.equip.stoneGiantShield);
+  } else if (unitType === 'kai_rider') {
+    urls.push(ASSETS.equip.kaiVisor, ASSETS.equip.kaiRiderTop, ASSETS.equip.kaiTree);
+  } else if (unitType === 'spearton_dead' || unitType === 'giant_spearton_dead') {
+    urls.push(ASSETS.equip.speartonDeadHelm, ASSETS.equip.speartonDeadShield);
+  } else if (unitType === 'deadkai') {
+    urls.push(ASSETS.equip.deadkaiSkull, ASSETS.equip.deadkaiMantle, ASSETS.equip.deadkaiScythe);
+  } else if (unitType === 'meric') {
+    urls.push(ASSETS.equip.mericRobe, ASSETS.equip.mericStaff);
   }
   return urls;
 }
@@ -5769,7 +5477,8 @@ export function drawSkinPreviewStickman(
   tier = 3,
   selected = false,
   weaponTierArg?: number,
-  armorTierArg?: number
+  armorTierArg?: number,
+  shieldTierArg?: number
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -5777,7 +5486,7 @@ export function drawSkinPreviewStickman(
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  // Resolve separate weaponTier & armorTier (from explicit args OR canvas data-weapon-tier / data-armor-tier!)
+  // Resolve separate weaponTier, armorTier & shieldTier (from explicit args OR canvas dataset!)
   const resolvedWeaponTier =
     weaponTierArg !== undefined
       ? weaponTierArg
@@ -5790,10 +5499,25 @@ export function drawSkinPreviewStickman(
       : canvas.dataset.armorTier !== undefined
       ? Number(canvas.dataset.armorTier)
       : tier;
+  const resolvedShieldTier =
+    shieldTierArg !== undefined
+      ? shieldTierArg
+      : canvas.dataset.shieldTier !== undefined
+      ? Number(canvas.dataset.shieldTier)
+      : resolvedArmorTier;
 
   const redraw = () => {
     if (canvas.isConnected) {
-      drawSkinPreviewStickman(canvas, unitType, skin, tier, selected, resolvedWeaponTier, resolvedArmorTier);
+      drawSkinPreviewStickman(
+        canvas,
+        unitType,
+        skin,
+        tier,
+        selected,
+        resolvedWeaponTier,
+        resolvedArmorTier,
+        resolvedShieldTier
+      );
     }
   };
   for (const url of getPreviewAssetUrls(unitType, skin)) {
@@ -5816,20 +5540,20 @@ export function drawSkinPreviewStickman(
   if (isMiniBadge) {
     scale = (isGiant ? 0.72 : 0.78) * (h / 76);
   } else if (isGiant) {
-    // Giant fills ~84..90% of canvas height (scaling smoothly with Giant Growth Lv0..3!)
-    const growthBonus = 1 + clamp(resolvedArmorTier, 0, 3) * 0.032;
-    scale = Math.min((h * 0.82 * growthBonus) / 82, (w * 0.94) / 76);
+    // Giant fills ~84..92% of canvas height (scaling smoothly with Giant Growth Lv0..3!)
+    const growthBonus = 1 + clamp(resolvedArmorTier, 0, 3) * 0.04;
+    scale = Math.min((h * 0.84 * growthBonus) / 82, (w * 0.94) / 76);
   } else {
-    // Normal units occupy ~50..54% of canvas height so Giant genuinely towers ~1.65-1.75x taller!
+    // Normal units stand tall & clear on Armory pedestals (~62..68% of canvas height)
     const unitRatio: Partial<Record<BattleUnit['type'], number>> = {
-      miner: 0.48,
-      swordwrath: 0.5,
-      archidon: 0.5,
-      spearton: 0.53,
-      magikill: 0.52,
+      miner: 0.60,
+      swordwrath: 0.63,
+      archidon: 0.63,
+      spearton: 0.66,
+      magikill: 0.66,
     };
-    const r = unitRatio[unitType] ?? 0.5;
-    scale = Math.min((h * r) / 72, (w * 0.85) / 68);
+    const r = unitRatio[unitType] ?? 0.62;
+    scale = Math.min((h * r) / 72, (w * 0.88) / 64);
   }
 
   const mock: BattleUnit = {
@@ -5870,6 +5594,7 @@ export function drawSkinPreviewStickman(
     blockChance: 0,
     weaponTier: resolvedWeaponTier,
     armorTier: resolvedArmorTier,
+    shieldTier: resolvedShieldTier,
     stunTimer: 0,
     slowTimer: 0,
     freezeTimer: 0,

@@ -1046,6 +1046,7 @@ export class GameEngine {
       blockChance: eff.blockChance,
       weaponTier: eff.weaponTier,
       armorTier: eff.armorTier,
+      shieldTier: eff.shieldTier,
       stunTimer: 0,
       slowTimer: 0,
       freezeTimer: 0,
@@ -3610,8 +3611,8 @@ export class GameEngine {
         starsEarned = cfg.difficulty === 'insane' ? 3 : cfg.difficulty === 'hard' ? 2 : 1;
         upgradePointsEarned = cfg.stage.rewardPoints;
       } else if (cfg.mode === 'endless_deads') {
-        const night = cfg.endlessNight || 1;
-        gemsEarned = Math.round((25 + night * 15) * diffBonus);
+        // Official SW:L Endless Deads: 10 Gems & +2 Upgrade Points per night survived
+        gemsEarned = 10;
         starsEarned = 1;
         upgradePointsEarned = 2;
       } else if (cfg.mode === 'tournament') {
@@ -3629,7 +3630,7 @@ export class GameEngine {
       .filter((u) => u.team === 'player' && u.state !== 'dead' && u.hp > 0 && u.type !== 'minion')
       .map((u) => ({
         type: u.type,
-        hpRatio: Math.min(1, Math.max(0.35, u.hp / u.maxHp + 0.15)),
+        hpRatio: Math.min(1, Math.max(0.05, u.hp / u.maxHp)),
         skin: u.skin,
         isSummonedSpell: u.isSummonedSpell,
       }));

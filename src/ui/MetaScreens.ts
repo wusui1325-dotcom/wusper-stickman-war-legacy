@@ -24,8 +24,10 @@ import { t, UI_TEXT } from '../data/i18n';
 import { ASSETS, getPortraitUrl } from '../assets/AssetLoader';
 import { saveManager } from '../state/SaveManager';
 
+export type ArmorySelectionKey = keyof ArmoryUpgrades | 'endlessBarricade';
+
 interface ArmoryTrack {
-  key: keyof ArmoryUpgrades;
+  key: ArmorySelectionKey;
   shortTag: { 'zh-TW': string; en: string };
   label: { 'zh-TW': string; en: string };
   desc: { 'zh-TW': string; en: string };
@@ -33,6 +35,18 @@ interface ArmoryTrack {
   boxLeft: number;
   boxTop: number;
 }
+
+const ENDLESS_BARRICADE_TRACK: ArmoryTrack = {
+  key: 'endlessBarricade',
+  shortTag: { 'zh-TW': '路障', en: 'Wall' },
+  label: { 'zh-TW': '防禦路障 (本夜限定)', en: 'Barricade (Tonight)' },
+  desc: {
+    'zh-TW': '消耗 1 點升級點數：本夜於戰場中央架設防禦路障、立即獲得 +500 黃金，並完全治癒雕像與所有存活部隊。',
+    en: 'Costs 1 Upgrade Point: builds a battlefield Barricade for tonight, grants +500 Gold, and fully heals your Statue & surviving army.',
+  },
+  boxLeft: -4,
+  boxTop: 76,
+};
 
 const ARMORY_GROUPS: Array<{
   unit: OrderUnitType | 'statue';
@@ -78,16 +92,16 @@ const ARMORY_GROUPS: Array<{
         shortTag: { 'zh-TW': '鎬', en: 'Pick' },
         label: { 'zh-TW': '礦工十字鎬', en: 'Miner Pick Axe' },
         desc: { 'zh-TW': '每級提升 +20% 採礦速度與揮鎬效率', en: '+20% mining rate per level.' },
-        boxLeft: 4,
-        boxTop: 14,
+        boxLeft: 68,
+        boxTop: 4,
       },
       {
         key: 'minerBag',
         shortTag: { 'zh-TW': '袋', en: 'Bag' },
         label: { 'zh-TW': '礦工金礦袋', en: 'Miner Bag' },
-        desc: { 'zh-TW': '每級提升 +20% 金礦負重上限 (40 → 55 → 75 → 100)', en: '+20% Miner bag size per level (40 → 55 → 75 → 100 Gold).' },
+        desc: { 'zh-TW': '每級提升 +20% 金礦負重上限 (100 → 120 → 140 → 160)', en: '+20% Miner bag size per level (100 → 160 Gold).' },
         boxLeft: 2,
-        boxTop: 58,
+        boxTop: 46,
       },
     ],
   },
@@ -100,16 +114,16 @@ const ARMORY_GROUPS: Array<{
         shortTag: { 'zh-TW': '盔', en: 'Helm' },
         label: { 'zh-TW': '劍士頭盔', en: 'Swordwrath Helmet' },
         desc: { 'zh-TW': '每級 +20% 生命值與 +10% 移動速度', en: '+20% health & +10% footspeed per level.' },
-        boxLeft: 4,
-        boxTop: 52,
+        boxLeft: 2,
+        boxTop: 4,
       },
       {
         key: 'swordwrathSword',
         shortTag: { 'zh-TW': '劍', en: 'Sword' },
         label: { 'zh-TW': '劍士利劍', en: 'Swordwrath Sword' },
         desc: { 'zh-TW': '每級提升 +20% 劍士攻擊傷害與連擊威力', en: '+20% Swordwrath damage per level.' },
-        boxLeft: 66,
-        boxTop: 22,
+        boxLeft: 70,
+        boxTop: 14,
       },
     ],
   },
@@ -118,20 +132,12 @@ const ARMORY_GROUPS: Array<{
     title: { 'zh-TW': '弓箭手', en: 'Archidon' },
     tracks: [
       {
-        key: 'archidonHelmet',
-        shortTag: { 'zh-TW': '盔', en: 'Helm' },
-        label: { 'zh-TW': '弓箭手頭盔', en: 'Archidon Helmet' },
-        desc: { 'zh-TW': '每級提升生命值與拉弓射擊速度', en: '+15% health & faster bow draw rate per level.' },
-        boxLeft: 6,
-        boxTop: 16,
-      },
-      {
         key: 'archidonBow',
         shortTag: { 'zh-TW': '弓', en: 'Bow' },
         label: { 'zh-TW': '弓箭手長弓與箭袋', en: 'Archidon Bow & Quiver' },
         desc: { 'zh-TW': '每級 +20% 弓箭傷害 (Lv3 解鎖熾熱火焰箭!)', en: '+20% Archidon damage per level (Lv3 unlocks Fire Arrows!).' },
-        boxLeft: 64,
-        boxTop: 24,
+        boxLeft: 68,
+        boxTop: 8,
       },
     ],
   },
@@ -145,23 +151,23 @@ const ARMORY_GROUPS: Array<{
         label: { 'zh-TW': '矛士斯巴達頭盔', en: 'Spearton Helmet' },
         desc: { 'zh-TW': '每級大幅提升 +20% 矛士最大生命值', en: '+20% Spearton health per level.' },
         boxLeft: 32,
-        boxTop: 2,
+        boxTop: -4,
       },
       {
         key: 'speartonShield',
         shortTag: { 'zh-TW': '盾', en: 'Shield' },
         label: { 'zh-TW': '矛士大圓盾', en: 'Spearton Shield' },
         desc: { 'zh-TW': '每級 +10% 生命值與 +10% 自動舉盾格擋機率', en: '+10% health & +10% block chance per level.' },
-        boxLeft: 4,
-        boxTop: 46,
+        boxLeft: 0,
+        boxTop: 48,
       },
       {
         key: 'speartonSpear',
         shortTag: { 'zh-TW': '矛', en: 'Spear' },
         label: { 'zh-TW': '矛士戰矛', en: 'Spearton Spear' },
         desc: { 'zh-TW': '每級提升 +25% 矛刺與擲矛傷害', en: '+25% Spearton melee & spear throw damage per level.' },
-        boxLeft: 66,
-        boxTop: 28,
+        boxLeft: 72,
+        boxTop: 22,
       },
     ],
   },
@@ -174,16 +180,16 @@ const ARMORY_GROUPS: Array<{
         shortTag: { 'zh-TW': '帽', en: 'Hat' },
         label: { 'zh-TW': '巫師尖帽 (僕從上限)', en: 'Magikill Hat (Minions)' },
         desc: { 'zh-TW': '每級 +1 名召喚僕從上限 (2 → 3 → 4 → 5 名)', en: '+1 max summoned Minions per level (2 → 5).' },
-        boxLeft: 6,
-        boxTop: 10,
+        boxLeft: 2,
+        boxTop: 4,
       },
       {
         key: 'magikillStaff',
         shortTag: { 'zh-TW': '杖', en: 'Staff' },
         label: { 'zh-TW': '巫師魔杖 (爆裂法術)', en: 'Magikill Staff' },
         desc: { 'zh-TW': '每級 +15% 爆裂衝擊傷害與眩暈時間', en: '+15% Magikill Blast damage & stun time per level.' },
-        boxLeft: 64,
-        boxTop: 14,
+        boxLeft: 70,
+        boxTop: 10,
       },
     ],
   },
@@ -195,24 +201,18 @@ const ARMORY_GROUPS: Array<{
         key: 'giantGrowth',
         shortTag: { 'zh-TW': '體', en: 'Size' },
         label: { 'zh-TW': '巨人成長', en: 'Giant Growth' },
-        desc: { 'zh-TW': '每級 +30% 巨人生命值與體型威懾 (1000 → 1900 HP)', en: '+30% Giant health & size per level (1000 → 1900 HP).' },
-        boxLeft: 6,
-        boxTop: 42,
-      },
-      {
-        key: 'giantClub',
-        shortTag: { 'zh-TW': '棒', en: 'Club' },
-        label: { 'zh-TW': '巨人巨木棒', en: 'Giant Club' },
-        desc: { 'zh-TW': '每級提升範圍砸擊與地震衝擊傷害', en: '+24% Giant club & earthquake splash damage per level.' },
-        boxLeft: 64,
-        boxTop: 16,
+        desc: { 'zh-TW': '每級 +30% 巨人生命值與體型成長 (1000 → 1900 HP)', en: '+30% Giant health & size per level (1000 → 1900 HP).' },
+        boxLeft: 2,
+        boxTop: 28,
       },
     ],
   },
 ];
 
-function armoryTrackIconSVG(key: keyof ArmoryUpgrades): string {
+function armoryTrackIconSVG(key: ArmorySelectionKey): string {
   switch (key) {
+    case 'endlessBarricade':
+      return `<svg viewBox="0 0 24 24" class="arm-ico-svg"><path d="M3 19h18M5 19V7l2-2 2 2v12M11 19V6l2-2 2 2v13M17 19V7l2-2 2 2v12M4 11h16M4 15h16" stroke="#e0a96d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
     case 'statueCrown':
       return `<svg viewBox="0 0 32 32" class="arm-ico-svg"><path d="M4 23L7 10l6 6 3-8 3 8 6-6 3 13z" fill="#ffd836" stroke="#241304" stroke-width="2" stroke-linejoin="round"/><rect x="5" y="23" width="22" height="4" rx="1.5" fill="#e6a817" stroke="#241304" stroke-width="1.8"/></svg>`;
     case 'castleArchidon':
@@ -251,53 +251,73 @@ function armoryTrackIconSVG(key: keyof ArmoryUpgrades): string {
 export function renderArmoryHTML(
   save: GlobalSaveData,
   target: 'campaign' | 'endless' | 'tournament',
-  selectedKey: keyof ArmoryUpgrades = 'minerPickaxe',
-  lastUpgradedKey: keyof ArmoryUpgrades | null = null,
-  readyNav: 'campaign_map' | 'endless_hub' | 'tournament_hub' = 'campaign_map'
+  selectedKey: ArmorySelectionKey = 'minerPickaxe',
+  lastUpgradedKey: ArmorySelectionKey | null = null,
+  readyNav: 'campaign_map' | 'endless_hub' | 'endless_launch' | 'tournament_hub' = 'campaign_map'
 ): string {
   const lang = save.language;
+  const es = save.endlessSave;
   const holder =
     target === 'campaign'
       ? saveManager.activeSlot
       : target === 'endless'
-      ? save.endlessSave
+      ? es
       : save.tournamentState;
   const unlocked =
     target === 'campaign' ? saveManager.activeSlot.unlockedUnits : ORDER_UNIT_LIST;
 
   // Find selected track & group
   let selGroup = ARMORY_GROUPS[1];
-  let selTrack = selGroup.tracks[0];
-  for (const g of ARMORY_GROUPS) {
-    const f = g.tracks.find((tr) => tr.key === selectedKey);
-    if (f) {
-      selGroup = g;
-      selTrack = f;
-      break;
+  let selTrack: ArmoryTrack = selGroup.tracks[0];
+  if (target === 'endless' && selectedKey === 'endlessBarricade') {
+    selGroup = ARMORY_GROUPS[0];
+    selTrack = ENDLESS_BARRICADE_TRACK;
+  } else {
+    for (const g of ARMORY_GROUPS) {
+      const f = g.tracks.find((tr) => tr.key === selectedKey);
+      if (f) {
+        selGroup = g;
+        selTrack = f;
+        break;
+      }
     }
   }
+  const isBarricadeSel = selTrack.key === 'endlessBarricade';
   const selLocked = selGroup.unit !== 'statue' && !unlocked.includes(selGroup.unit);
-  const selLv = holder.upgrades[selTrack.key];
-  const selCanBuy = !selLocked && selLv < 3 && holder.upgradePoints > 0;
-  const selCanMax = !selLocked && selLv < 2 && holder.upgradePoints >= 2;
-  const selCanUndo = !selLocked && selLv > 0;
+  const selLv = isBarricadeSel
+    ? es.barricadeActiveTonight
+      ? 1
+      : 0
+    : holder.upgrades[selTrack.key as keyof ArmoryUpgrades];
+  const selMaxLv = isBarricadeSel ? 1 : 3;
+  const selCanBuy = !selLocked && selLv < selMaxLv && holder.upgradePoints > 0;
+  const selCanMax = !isBarricadeSel && !selLocked && selLv < 2 && holder.upgradePoints >= 2;
+  const selCanUndo = !isBarricadeSel && !selLocked && selLv > 0;
 
   const renderHotspot = (tr: ArmoryTrack, isLocked: boolean) => {
-    const lv = holder.upgrades[tr.key];
+    const isBar = tr.key === 'endlessBarricade';
+    const lv = isBar
+      ? es.barricadeActiveTonight
+        ? 1
+        : 0
+      : holder.upgrades[tr.key as keyof ArmoryUpgrades];
+    const maxLv = isBar ? 1 : 3;
     const isSel = tr.key === selTrack.key;
     const isFlash = tr.key === lastUpgradedKey;
-    const canUp = !isLocked && lv < 3 && holder.upgradePoints > 0;
-    const pips = [0, 1, 2]
-      .map((i) => `<span class="arm-box-pip ${i < lv ? 'on' : ''}"></span>`)
-      .join('');
+    const canUp = !isLocked && lv < maxLv && holder.upgradePoints > 0;
+    const pips = isBar
+      ? `<span class="arm-box-pip ${lv > 0 ? 'on' : ''}"></span>`
+      : [0, 1, 2]
+          .map((i) => `<span class="arm-box-pip ${i < lv ? 'on' : ''}"></span>`)
+          .join('');
     return `
       <button
         type="button"
-        class="swl-arm-hotspot ${isSel ? 'selected' : ''} ${lv >= 3 ? 'maxed' : ''} ${isLocked ? 'locked' : ''} ${isFlash ? 'just-upgraded' : ''}"
+        class="swl-arm-hotspot ${isSel ? 'selected' : ''} ${lv >= maxLv ? 'maxed' : ''} ${isLocked ? 'locked' : ''} ${isFlash ? 'just-upgraded' : ''}"
         style="left:${tr.boxLeft}%; top:${tr.boxTop}%;"
         data-select-upgrade="${tr.key}"
         data-upgrade-target="${target}"
-        title="${t(tr.label, lang)} (Lv ${lv}/3)${isSel && canUp ? (lang === 'zh-TW' ? ' — 再次點擊直接升級' : ' — Tap again to upgrade') : ''}"
+        title="${t(tr.label, lang)} (${isBar ? (lv > 0 ? 'ACTIVE' : '1 PT') : `Lv ${lv}/3`})${isSel && canUp ? (lang === 'zh-TW' ? ' — 再次點擊直接升級' : ' — Tap again to upgrade') : ''}"
       >
         ${canUp ? `<img src="${ASSETS.ui.upgradePoint}" class="arm-up-badge" alt="+" />` : ''}
         <span class="arm-box-ico">${armoryTrackIconSVG(tr.key)}</span>
@@ -310,16 +330,36 @@ export function renderArmoryHTML(
   const statueGroup = ARMORY_GROUPS[0];
   const unitGroups = ARMORY_GROUPS.slice(1);
 
-  const statueHotspots = statueGroup.tracks.map((tr) => renderHotspot(tr, false)).join('');
+  const statueTracks =
+    target === 'endless'
+      ? [...statueGroup.tracks, ENDLESS_BARRICADE_TRACK]
+      : statueGroup.tracks;
+  const statueHotspots = statueTracks.map((tr) => renderHotspot(tr, false)).join('');
+
+  // Exact per-part tier lookup so upgrading 1 part NEVER alters any other part's visual model!
+  const getUnitPartTiers = (u: OrderUnitType): { w: number; a: number; s: number } => {
+    const up = holder.upgrades;
+    switch (u) {
+      case 'miner':
+        return { w: up.minerPickaxe, a: up.minerBag, s: 0 };
+      case 'swordwrath':
+        return { w: up.swordwrathSword, a: up.swordwrathHelmet, s: 0 };
+      case 'archidon':
+        return { w: up.archidonBow, a: 0, s: 0 };
+      case 'spearton':
+        return { w: up.speartonSpear, a: up.speartonHelmet, s: up.speartonShield };
+      case 'magikill':
+        return { w: up.magikillStaff, a: up.magikillMinions, s: 0 };
+      case 'giant':
+        return { w: 0, a: up.giantGrowth, s: 0 };
+    }
+  };
 
   const pedestalsHtml = unitGroups
     .map((grp) => {
       const unitType = grp.unit as OrderUnitType;
       const isLocked = !unlocked.includes(unitType);
-      const primaryTier = Math.max(
-        0,
-        ...grp.tracks.map((tr) => holder.upgrades[tr.key])
-      );
+      const pt = getUnitPartTiers(unitType);
       const hasFlash = grp.tracks.some((tr) => tr.key === lastUpgradedKey);
       const hotspots = grp.tracks.map((tr) => renderHotspot(tr, isLocked)).join('');
       const isGiant = unitType === 'giant';
@@ -330,9 +370,11 @@ export function renderArmoryHTML(
               class="skin-preview-canvas swl-arm-unit-canvas ${isGiant ? 'is-giant' : ''}"
               data-unit="${unitType}"
               data-skin="${save.equippedSkins[unitType]}"
-              data-tier="${primaryTier}"
-              width="126"
-              height="148"
+              data-weapon-tier="${pt.w}"
+              data-armor-tier="${pt.a}"
+              data-shield-tier="${pt.s}"
+              width="${isGiant ? 168 : 148}"
+              height="${isGiant ? 188 : 170}"
             ></canvas>
             ${hotspots}
             ${isLocked ? `<div class="arm-lock-pill">🔒</div>` : ''}
@@ -345,13 +387,29 @@ export function renderArmoryHTML(
     })
     .join('');
 
-  const detailPips = [0, 1, 2]
-    .map((i) => `<span class="pip ${i < selLv ? 'filled' : ''}"></span>`)
-    .join('');
+  const detailPips = isBarricadeSel
+    ? `<span class="pip ${selLv > 0 ? 'filled' : ''}"></span>`
+    : [0, 1, 2]
+        .map((i) => `<span class="pip ${i < selLv ? 'filled' : ''}"></span>`)
+        .join('');
+
+  const endlessStatusBarHtml =
+    target === 'endless'
+      ? `
+        <div class="swl-endless-armory-pill">
+          <span class="eap-night">Night ${es.night} · ${es.difficulty.toUpperCase()}</span>
+          <span>🪙 ${es.gold}</span>
+          <span>🗿 ${es.statueHp}</span>
+          <span>👥 ${es.survivingArmy.length}</span>
+          ${es.barricadeActiveTonight ? `<span class="eap-wall-on">🪵 ${lang === 'zh-TW' ? '路障已備' : 'Wall Ready'}</span>` : ''}
+        </div>
+      `
+      : '';
 
   return `
-    <div class="swl-armory-stage">
-      <!-- UPPER HALF: Statue + 3 Red Upgrade Boxes (left) & Hanging Wooden Detail Board (right) -->
+    <div class="swl-armory-stage ${target === 'endless' ? 'is-endless-armory' : ''}">
+      ${endlessStatusBarHtml}
+      <!-- UPPER HALF: Statue + Upgrade Boxes (left) & Hanging Wooden Detail Board (right) -->
       <div class="swl-armory-upper">
         <div class="swl-armory-statue-zone">
           <div class="swl-arm-statue-hotspots">${statueHotspots}</div>
@@ -360,8 +418,10 @@ export function renderArmoryHTML(
               class="statue-preview-canvas swl-arm-statue-canvas"
               data-model="${save.equippedStatueModel}"
               data-tex="${save.equippedStatueTexture}"
-              width="150"
-              height="190"
+              data-crown="${holder.upgrades.statueCrown}"
+              data-health="${holder.upgrades.statueHealth}"
+              width="160"
+              height="200"
             ></canvas>
             <div class="swl-stone-slab statue-slab">${t(statueGroup.title, lang)}</div>
           </div>
@@ -392,7 +452,19 @@ export function renderArmoryHTML(
                     <h3 class="arm-detail-title swl-ap-title">${t(selTrack.label, lang)}</h3>
                   </div>
                 </div>
-                <div class="arm-detail-lv">${selLv < 3 ? `Lv ${selLv} → ${selLv + 1}` : 'MAX'}</div>
+                <div class="arm-detail-lv">${
+                  isBarricadeSel
+                    ? selLv > 0
+                      ? lang === 'zh-TW'
+                        ? '本夜已備'
+                        : 'ACTIVE'
+                      : lang === 'zh-TW'
+                      ? '花費 1 點'
+                      : '1 PT'
+                    : selLv < 3
+                    ? `Lv ${selLv} → ${selLv + 1}`
+                    : 'MAX'
+                }</div>
               </div>
               <p class="arm-detail-desc swl-ap-desc">${t(selTrack.desc, lang)}</p>
               <div class="swl-ap-info-foot">
@@ -441,7 +513,7 @@ export function renderArmoryHTML(
               title="${selLocked ? t(UI_TEXT.locked, lang) : selLv >= 3 ? t(UI_TEXT.maxed, lang) : lang === 'zh-TW' ? '升級 (+1)' : 'UPGRADE'}"
               aria-label="UPGRADE"
             >
-              ${selLocked ? `<span class="swl-ap-btn-state">🔒</span>` : selLv >= 3 ? `<span class="swl-ap-btn-state">MAX</span>` : ''}
+              ${selLocked ? `<span class="swl-ap-btn-state">🔒</span>` : selLv >= selMaxLv ? `<span class="swl-ap-btn-state">${isBarricadeSel ? '✓' : 'MAX'}</span>` : ''}
             </button>
           </div>
         </div>
@@ -743,7 +815,8 @@ export function renderShopHTML(
 // 1:1 OFFICIAL ENDLESS DEADS HUB (exact match to Endless_Deads_2020.png!)
 export function renderEndlessHubHTML(
   save: GlobalSaveData,
-  selectedArmoryKey: keyof ArmoryUpgrades = 'minerPickaxe'
+  selectedArmoryKey: ArmorySelectionKey = 'minerPickaxe',
+  lastUpgradedKey: ArmorySelectionKey | null = null
 ): string {
   const lang = save.language;
   const es = save.endlessSave;
@@ -756,7 +829,7 @@ export function renderEndlessHubHTML(
         <div class="swl-endless-hero-header">
           <div class="swl-endless-title-block">
             <h1 class="swl-endless-big-title">${lang === 'zh-TW' ? '無盡殭屍' : 'Endless Deads'}</h1>
-            <div class="swl-endless-stat-line">${lang === 'zh-TW' ? '累計擊殺殭屍：' : 'Total Deads Killed: '}<strong>${save.totalKills}</strong></div>
+            <div class="swl-endless-stat-line">${lang === 'zh-TW' ? '累計擊殺殭屍：' : 'Total Deads Killed: '}<strong>${save.endlessKills || 0}</strong></div>
             <div class="swl-endless-stat-line">${lang === 'zh-TW' ? '個人最高紀錄：' : 'Personal Best: '}<strong>${bestOverall} ${lang === 'zh-TW' ? '夜' : 'Nights'}</strong></div>
           </div>
         </div>
@@ -790,51 +863,16 @@ export function renderEndlessHubHTML(
     `;
   }
 
-  const maxBar = [0, 700, 1400, 2400][es.barricadeLevel] || 700;
-  const armyCounts = new Map<string, number>();
-  for (const entry of es.survivingArmy) {
-    armyCounts.set(entry.type, (armyCounts.get(entry.type) || 0) + 1);
-  }
-  const armyBadgesHtml = Array.from(armyCounts.entries())
-    .map(([uType, cnt]) => {
-      const uName = UNIT_STATS[uType as keyof typeof UNIT_STATS]?.name;
-      const label = uName ? t(uName, lang) : uType;
-      return `<span class="swl-surv-chip">${label} ×${cnt}</span>`;
-    })
-    .join('');
-
-  return `
-    <div class="meta-wrap">
-      <div class="swl-wood-plank-panel" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-        <div style="flex:1; min-width:260px;">
-          <div class="swl-night-wood-sign">Night ${es.night} · ${es.difficulty.toUpperCase()}</div>
-          <div style="display:flex; gap:14px; margin-top:6px; flex-wrap:wrap; font-size:14px; color:#f5e4bc; font-weight:700;">
-            <span>🪙 ${t(UI_TEXT.gold, lang)}: ${es.gold}</span>
-            <span>🗿 HP: ${es.statueHp}</span>
-            <span>🪵 ${t(UI_TEXT.barricade, lang)} Lv.${es.barricadeLevel}: ${es.barricadeHp}/${maxBar}</span>
-            <span>👥 ${es.survivingArmy.length} ${lang === 'zh-TW' ? '名過夜保留部隊' : 'retained soldiers'}</span>
-          </div>
-          ${armyBadgesHtml ? `<div class="swl-surv-row">${armyBadgesHtml}</div>` : ''}
-        </div>
-        <div style="display:flex; gap:10px; flex-wrap:wrap;">
-          <button class="swl-btn-gold" id="btn-upgrade-barricade" ${es.upgradePoints > 0 ? '' : 'disabled'}>
-            🪵 ${t(UI_TEXT.repairBarricade, lang)} (-1)
-          </button>
-          <button class="swl-btn-blue" id="btn-play-endless-night" style="min-width:155px;">
-            ⚔️ ${t(UI_TEXT.nextNight, lang)}
-          </button>
-        </div>
-      </div>
-      ${renderArmoryHTML(save, 'endless', selectedArmoryKey, null, 'endless_hub')}
-    </div>
-  `;
+  // 1:1 Official Stick War: Legacy Endless Deads Between-Nights Armory!
+  // Clicking the big red READY button launches the next Night directly.
+  return renderArmoryHTML(save, 'endless', selectedArmoryKey, lastUpgradedKey, 'endless_launch');
 }
 
 // 1:1 OFFICIAL CROWN OF INAMORTA TOURNAMENT (6 Official Avatars + 24 Contestants 1★-10★ + 5 Official Rule Sets + Crown Ceremony!)
 export function renderTournamentHTML(
   save: GlobalSaveData,
   selectedContestantId?: string,
-  _selectedArmoryKey: keyof ArmoryUpgrades = 'minerPickaxe',
+  _selectedArmoryKey: ArmorySelectionKey = 'minerPickaxe',
   selectedAvatarId: TournamentAvatarId = 'miner'
 ): string {
   const lang = save.language;

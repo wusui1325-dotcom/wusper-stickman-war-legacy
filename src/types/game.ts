@@ -530,6 +530,7 @@ export interface BattleUnit {
   blockChance: number;
   weaponTier: number;
   armorTier: number;
+  shieldTier?: number;
   // Status timers
   stunTimer: number;
   slowTimer: number;
@@ -782,4 +783,5 @@ export interface BattleResult {
   weeklyId?: string;
   stageTitle?: string;
   endlessNight?: number;
+  endlessTotalKills?: number;
 }

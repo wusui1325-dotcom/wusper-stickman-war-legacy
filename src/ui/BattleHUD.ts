@@ -1155,7 +1155,7 @@ export function renderBattleResultModalHTML(
           <div class="swl-endless-loss-top">
             <h2 class="swl-endless-loss-headline">${headline}</h2>
             <div class="swl-endless-loss-stats">
-              <span>${svgIcon('skull', 14)} ${lang === 'zh-TW' ? '擊殺僵屍' : 'Deads Killed'}: ${result.kills}</span>
+              <span>${svgIcon('skull', 14)} ${lang === 'zh-TW' ? '累計擊殺殭屍' : 'Deads Killed'}: ${result.endlessTotalKills ?? result.kills}</span>
               <span>${svgIcon('clock', 14)} ${formatDurationSWL(result.durationSec, lang)}</span>
               <span>${svgIcon('pickaxe', 14)} ${result.goldMined}</span>
             </div>
@@ -1166,6 +1166,52 @@ export function renderBattleResultModalHTML(
             </button>
             <button class="swl-btn-wood swl-endless-retry-btn" id="btn-result-retry">
               ↺ ${t(UI_TEXT.restart, lang)}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // 1:1 OFFICIAL ENDLESS DEADS NIGHT SURVIVED SETTLEMENT SCREEN
+  if (result.mode === 'endless_deads' && result.victory) {
+    const survivedNight = result.endlessNight || 1;
+    const survivors = result.survivingArmy ? result.survivingArmy.length : 0;
+    const remGold = Math.floor(result.remainingGold ?? 0);
+    const remStatue = Math.ceil(result.remainingStatueHp ?? 0);
+    const achHtml =
+      newAchievements.length > 0
+        ? `<div class="swl-scroll-ach-line">${svgIcon('trophy', 15)} +${newAchievements.length} ${lang === 'zh-TW' ? '項成就解鎖！' : 'Achievement(s) Unlocked!'}</div>`
+        : '';
+    return `
+      <div class="modal-backdrop swl-endless-win-backdrop">
+        <div class="swl-scroll-modal swl-result-scroll swl-endless-win-scroll">
+          <div class="swl-endless-dawn-tag">${svgIcon('moon', 15)} ${lang === 'zh-TW' ? `黎明破曉 · 第 ${survivedNight} 夜` : `DAWN BREAKS · NIGHT ${survivedNight}`}</div>
+          <h2 class="swl-scroll-type-h2">
+            ${lang === 'zh-TW' ? `成功撐過第 ${survivedNight} 夜！` : `Night ${survivedNight} Survived!`}
+          </h2>
+          ${achHtml}
+          <div class="swl-scroll-time-line">
+            ${
+              lang === 'zh-TW'
+                ? `本夜堅守時間：${formatDurationSWL(result.durationSec, lang)}`
+                : `Night lasted ${formatDurationSWL(result.durationSec, lang)}`
+            }
+          </div>
+          <div class="swl-result-rewards-row">
+            <span class="swl-reward-pill gems"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> +${result.gemsEarned}</span>
+            <span class="swl-reward-pill pts"><img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" /> +${result.upgradePointsEarned}</span>
+          </div>
+          <div class="swl-result-ledger">
+            <span>${svgIcon('skull', 14)} ${lang === 'zh-TW' ? '本夜擊殺' : 'Deads Killed'}: ${result.kills}</span>
+            <span>${svgIcon('pop', 14)} ${lang === 'zh-TW' ? '存活部隊' : 'Survivors'}: ${survivors}</span>
+            <span>${svgIcon('gold', 14)} ${lang === 'zh-TW' ? '剩餘黃金' : 'Gold'}: ${remGold}</span>
+            <span>${svgIcon('shield', 14)} ${lang === 'zh-TW' ? '雕像血量' : 'Statue HP'}: ${remStatue}</span>
+          </div>
+          <div class="swl-scroll-footer-actions">
+            <button class="swl-scroll-splat-btn" id="btn-result-continue">
+              <span class="splat-mark"></span>
+              <span>${lang === 'zh-TW' ? '前往軍械庫' : 'Armory'}</span>
             </button>
           </div>
         </div>

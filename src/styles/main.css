@@ -2034,6 +2034,9 @@ button:disabled {
 .swl-armory-screen {
   background: transparent;
 }
+.swl-armory-screen.is-endless-armory {
+  background: linear-gradient(180deg, rgba(8, 13, 22, 0.34) 0%, rgba(12, 18, 28, 0.48) 100%);
+}
 .swl-armory-stage {
   flex: 1;
   min-height: 0;
@@ -2041,8 +2044,65 @@ button:disabled {
   flex-direction: column;
   justify-content: space-between;
   padding: 4px max(16px, var(--safe-right)) max(10px, var(--safe-bottom)) max(16px, var(--safe-left));
-  gap: 8px;
+  gap: 6px;
   overflow-y: auto;
+}
+.swl-endless-armory-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 5px 14px;
+  background: rgba(14, 20, 32, 0.78);
+  border: 2px solid rgba(130, 175, 220, 0.38);
+  border-radius: 10px;
+  color: #e4effa;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+  flex-shrink: 0;
+}
+.swl-endless-armory-pill .eap-night {
+  color: #ffe44d;
+  font-family: var(--font-display);
+  letter-spacing: 0.6px;
+  font-size: 14px;
+}
+.swl-endless-armory-pill .eap-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.swl-endless-armory-pill .eap-barricade {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #cfdce8;
+}
+.swl-endless-armory-pill .eap-barricade.is-on {
+  background: rgba(44, 210, 82, 0.22);
+  border-color: rgba(74, 238, 108, 0.6);
+  color: #96ffab;
+}
+.swl-endless-dawn-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  background: rgba(28, 42, 68, 0.14);
+  border: 1.5px solid rgba(48, 72, 110, 0.35);
+  color: #274066;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
 }
 .swl-armory-upper {
   display: flex;
@@ -2214,21 +2274,23 @@ button:disabled {
 }
 .swl-arm-unit-stage {
   position: relative;
-  width: 132px;
-  height: clamp(118px, 24dvh, 152px);
+  width: 152px;
+  height: clamp(134px, 26dvh, 174px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
 }
 .swl-arm-unit-canvas {
-  width: 124px;
-  height: 144px;
+  width: 148px;
+  height: 170px;
   object-fit: contain;
   pointer-events: none;
-  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35));
+  filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.38));
 }
 .swl-arm-unit-canvas.is-giant {
-  transform: scale(1.16);
+  width: 168px;
+  height: 188px;
+  transform: scale(1.06);
   transform-origin: bottom center;
 }
 .arm-lock-pill {
@@ -2251,8 +2313,8 @@ button:disabled {
 /* Official Red-Bordered Clickable Equipment Upgrade Box (exact SWL_Armory_Official.png!) */
 .swl-arm-hotspot {
   position: absolute;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border: 2.5px solid #e61c14;
   border-radius: 5px;
   background: rgba(20, 12, 8, 0.28);
