@@ -702,7 +702,7 @@ export function drawStickmanUnit(
       : u.type === 'meric'
       ? 2.2
       : isGiantClass
-      ? 12.0
+      ? 9.0
       : isMinion
       ? 11.5
       : u.type === 'pouncer_dead'
@@ -741,15 +741,15 @@ export function drawStickmanUnit(
     (isMinerActivelyMining && mineCycle >= 0.44 && mineCycle <= 0.66 ? 3.5 : 0) +
     (isMinerRetreating ? 3.2 : 0) +
     (isLeaping && leapP > 0.78 ? 6.0 : 0) +
-    (isGiantClass && u.state === 'attack' && atkP >= 0.46 && atkP <= 0.74 ? 5.8 : 0) +
-    (isGiantStomp && giantStompP >= 0.46 && giantStompP <= 0.7 ? 6.5 : 0) +
+    (isGiantClass && u.state === 'attack' && atkP >= 0.46 && atkP <= 0.74 ? 3.2 : 0) +
+    (isGiantStomp && giantStompP >= 0.46 && giantStompP <= 0.7 ? 4.2 : 0) +
     (isStunned ? 4.5 : 0) +
     kneelDrop;
 
   // Authentic SW:L 70–72px skeletal coordinates
   const hipX = -1.2 + flinchX * 0.45;
   const walkBounceAmp = isGiantClass
-    ? 4.0
+    ? 2.6
     : u.type === 'pouncer_dead'
     ? 4.8
     : isSwordClass
@@ -757,7 +757,14 @@ export function drawStickmanUnit(
     : isMageClass
     ? 1.4
     : 2.3;
-  const hipY = -28.5 + crouch + (walking ? Math.abs(walkCycle) * walkBounceAmp : 0);
+  // Giants stand taller (-30.5) and rise during leg heave -> thud down on each foot plant!
+  const baseHipY = isGiantClass ? -30.5 : -28.5;
+  const walkHipDelta = walking
+    ? isGiantClass
+      ? (1 - Math.abs(walkCycle)) * walkBounceAmp
+      : Math.abs(walkCycle) * walkBounceAmp
+    : 0;
+  const hipY = baseHipY + crouch + walkHipDelta;
 
   // Archidon upper torso tilts smoothly along `u.aimAngle` (0.35 * aimRot) + head (0.65 * aimRot)!
   const torsoLen = isGiantClass ? 23.5 : 23.0;
@@ -871,9 +878,9 @@ export function drawStickmanUnit(
 
   // ---- 4. ANALYTICAL 2-BONE IK LEGS + ANKLE-ROLLED FEET! ----
   const legW = isGiantClass ? 9.8 : 6.2;
-  const footLen = isGiantClass ? 9.0 : 6.4;
-  const femurLen = isGiantClass ? 15.8 : 15.6;
-  const tibiaLen = isGiantClass ? 15.8 : 15.6;
+  const footLen = isGiantClass ? 9.2 : 6.4;
+  const femurLen = isGiantClass ? 16.8 : 15.6;
+  const tibiaLen = isGiantClass ? 16.8 : 15.6;
   const strideAmp = isSwordClass
     ? isMinion
       ? 11.5
@@ -894,7 +901,9 @@ export function drawStickmanUnit(
   ctx.strokeStyle = bodyColor;
   ctx.lineWidth = legW;
 
-  if (u.state === 'rising' && u.type === 'riser_dead') {
+  if (u.type === 'meric') {
+    // Meric's floor-length hooded cleric robe (eq_meric_robe.png) covers the entire body — no stick legs poking out!
+  } else if (u.state === 'rising' && u.type === 'riser_dead') {
     // Riser Dead hoisting bent knee up out of the dirt mound!
     drawIKLeg(ctx, hipX, hipY, hipX - 8, -2, femurLen, tibiaLen, footLen, 0.1);
     drawIKLeg(ctx, hipX, hipY, hipX + 9, -6 - u.riseProgress * 3, femurLen, tibiaLen, footLen, 0.2);
@@ -945,12 +954,18 @@ export function drawStickmanUnit(
       ctx.restore();
     }
   } else {
-    const stanceW = u.isBlocking && !isMinion ? 9.5 : isSwordClass && u.state === 'idle' ? 7.8 : 6.4;
+    const stanceW = u.isBlocking && !isMinion
+      ? 9.5
+      : isGiantClass
+      ? 8.2
+      : isSwordClass && u.state === 'idle'
+      ? 7.8
+      : 6.4;
     const zombieDrag = isZombieClass && walking ? -3.0 : 0;
     const backFootX = hipX - (walking ? legSwing : stanceW) + zombieDrag;
     const frontFootX = hipX + (walking ? legSwing : stanceW + 1.2);
     const liftAmp = isGiantClass
-      ? 8.2
+      ? 6.8
       : u.type === 'pouncer_dead'
       ? 8.0
       : isSwordClass
@@ -1021,16 +1036,18 @@ export function drawStickmanUnit(
       ? 3.4
       : 2.0;
 
-  ctx.strokeStyle = bodyColor;
-  ctx.lineWidth = isGiantClass ? 12.6 : 8.4;
-  drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, spineArch);
+  if (u.type !== 'meric') {
+    ctx.strokeStyle = bodyColor;
+    ctx.lineWidth = isGiantClass ? 12.6 : 8.4;
+    drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, spineArch);
 
-  // Subtle neck taper giving clean 2px clearance into head!
-  ctx.lineWidth = isGiantClass ? 7.4 : 4.6;
-  ctx.beginPath();
-  ctx.moveTo(shoulderX, shoulderY);
-  ctx.lineTo(headX, headY + headR * 0.55);
-  ctx.stroke();
+    // Subtle neck taper giving clean 2px clearance into head!
+    ctx.lineWidth = isGiantClass ? 7.4 : 4.6;
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(headX, headY + headR * 0.55);
+    ctx.stroke();
+  }
 
   // ---- 7. SKIN TORSO DETAILS & ZOMBIE GORE / RIBCAGE WOUNDS ----
   drawTorsoSkinAndWounds(
@@ -1064,10 +1081,12 @@ export function drawStickmanUnit(
   }
 
   // ---- 9. CRISP PROPORTIONAL HEAD + EXPRESSIVE EYES / WOUNDS / SKULL FACES ----
-  ctx.fillStyle = bodyColor;
-  ctx.beginPath();
-  ctx.arc(headX, headY, headR, 0, Math.PI * 2);
-  ctx.fill();
+  if (u.type !== 'meric') {
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Official extracted zombie skull/brain wounds (eq_dead_brain.png / eq_riser_brain.png / eq_pouncer_brain.png!)
   if (
@@ -2142,23 +2161,25 @@ function drawCrawlingDead(
 function drawMericClericRobe(
   ctx: CanvasRenderingContext2D,
   hipX: number,
-  hipY: number,
+  _hipY: number,
   shoulderX: number,
-  shoulderY: number,
+  _shoulderY: number,
   walkCycle: number,
   _isAlly: boolean,
   time: number
 ): void {
-  // Official extracted Meric cleric robe (eq_meric_robe.png!)
+  // Official intact Meric hooded cleric robe (eq_meric_robe.png, 175x270 — full hood + pale face + yellow/blue robe!)
   const robeImg = getLoadedImage(ASSETS.equip.mericRobe);
-  const sway = walkCycle * 0.05 + Math.sin(time * 3.2) * 0.02;
+  const glideBob = Math.abs(walkCycle) * 1.4 + Math.sin(time * 3.0) * 0.5;
+  const leanTilt = clamp((shoulderX - hipX - 2.2) * 0.012, -0.08, 0.12) + walkCycle * 0.032;
   ctx.save();
   if (robeImg) {
-    const dh = Math.max(54, Math.abs(shoulderY) + 12);
+    const dh = 62;
     const dw = dh * (robeImg.naturalWidth / robeImg.naturalHeight);
-    ctx.translate(shoulderX - 2, shoulderY - 9);
-    ctx.rotate(sway);
-    ctx.drawImage(robeImg, -dw * 0.66, 0, dw, dh);
+    // Anchor at feet (y = 0) so hem glides cleanly along the ground without floating or clipping!
+    ctx.translate(hipX + 2, -glideBob);
+    ctx.rotate(leanTilt);
+    ctx.drawImage(robeImg, -dw * 0.68, -dh, dw, dh);
   }
   ctx.restore();
 }
@@ -2671,27 +2692,39 @@ function drawGiantDraggedCorpse(
     return;
   }
 
-  // Idle / Walk / Club-Smash: long back arm dragging limp corpse behind heels!
-  const dragBob = Math.abs(walkCycle) * 2.2;
-  ctx.lineWidth = 8.4;
-  drawIKArm(ctx, shoulderX - 4, shoulderY + 6, hipX - 24, -4 - dragBob * 0.5, 24, 24, -1);
+  // Idle / Walk / Club-Smash: taut back arm dragging limp corpse by the ankle (exact giant_3_full.png silhouette!)
+  const dragBob = Math.abs(walkCycle) * 1.8;
+  const ankleX = hipX - 20;
+  const ankleY = -14 - dragBob * 0.4;
+  const corpseHipX = hipX - 30;
+  const corpseHipY = -7 - dragBob * 0.2;
+  const corpseShoulderX = hipX - 43;
+  const corpseShoulderY = -4;
 
-  ctx.lineWidth = 6.2;
+  // Giant's back dragging arm reaching straight down-back to corpse's ankle
+  ctx.lineWidth = 8.4;
+  drawIKArm(ctx, shoulderX - 3, shoulderY + 5, ankleX, ankleY, 24, 24, -1);
+
+  // Connected corpse body (dragged leg -> hip -> bent second leg -> torso -> head & trailing arms)
+  ctx.lineWidth = 5.8;
   ctx.beginPath();
-  ctx.moveTo(hipX - 22, -4 - dragBob * 0.5);
-  ctx.lineTo(hipX - 43, -3);
-  // Iconic bent knee sticking up
-  ctx.moveTo(hipX - 18, -14);
-  ctx.lineTo(hipX - 10, -20);
-  ctx.lineTo(hipX - 13, -5);
-  // Trailing limp arms
-  ctx.moveTo(hipX - 39, -4);
-  ctx.lineTo(hipX - 53, -7);
-  ctx.moveTo(hipX - 39, -3);
-  ctx.lineTo(hipX - 55, -1);
+  // Held leg (ankle -> hip) & torso (hip -> shoulder)
+  ctx.moveTo(ankleX, ankleY);
+  ctx.lineTo(corpseHipX, corpseHipY);
+  ctx.lineTo(corpseShoulderX, corpseShoulderY);
+  // Second leg bent cleanly from corpse's hip (connected, never floating!)
+  ctx.moveTo(corpseHipX, corpseHipY);
+  ctx.lineTo(corpseHipX + 9, corpseHipY - 9);
+  ctx.lineTo(corpseHipX + 8, -2.5);
+  // Trailing limp arms dragging behind head
+  ctx.moveTo(corpseShoulderX, corpseShoulderY);
+  ctx.lineTo(corpseShoulderX - 13, -6.5);
+  ctx.moveTo(corpseShoulderX, corpseShoulderY);
+  ctx.lineTo(corpseShoulderX - 15, -2.2);
   ctx.stroke();
+  // Corpse head resting near ground
   ctx.beginPath();
-  ctx.arc(hipX - 38, -6.2, 6.0, 0, Math.PI * 2);
+  ctx.arc(corpseShoulderX - 4, -5.2, 5.4, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -4027,41 +4060,60 @@ function drawWeaponsAndArms(
   if (u.type === 'magikill' || u.type === 'meric' || u.type === 'deadkai') {
     const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
 
-    // MERIC: White gloved hands + tall silver crescent-prong staff with glowing purple orb + green/gold `+` heal wave!
+    // MERIC: Official silver crescent-prong staff (eq_meric_staff.png) + white gloved hand + green/gold `+` heal wave!
     if (u.type === 'meric') {
-      const waveRaise = u.state === 'attack' ? Math.sin(ap * Math.PI) * 15 : ucSaluteP * 9;
-      const waveFwd = u.state === 'attack' ? Math.sin(ap * Math.PI) * 10 : walkCycle * 2.4;
-      const handX = sx + 13 + waveFwd;
-      const handY = sy + 2 - waveRaise;
-      ctx.strokeStyle = '#f2efe9'; // White gloved clerical hands (exact meric.png!)
-      ctx.lineWidth = 4.6;
-      drawIKArm(ctx, sx + 2, sy + 3, handX, handY, upperArm, foreArm, 1);
+      const waveSin = u.state === 'attack' ? Math.sin(ap * Math.PI) : 0;
+      const waveRaise = waveSin * 14 + ucSaluteP * 8;
+      const waveFwd = waveSin * 6 + walkCycle * 1.4;
+      const staffTilt = waveSin * 0.15 + walkCycle * 0.025;
+      // Match exact meric.png grip position: chest height (-33) directly in front of yellow-trimmed robe (+14)
+      const handX = sx + 12 + waveFwd;
+      const handY = -33 - waveRaise + Math.sin(time * 3.0) * 0.5;
 
-      const staffTopX = handX + 1;
-      const staffTopY = sy - 20 - waveRaise;
       const mStaffImg = getLoadedImage(ASSETS.equip.mericStaff);
+      const sh = 75;
+      const sw = mStaffImg ? sh * (mStaffImg.naturalWidth / mStaffImg.naturalHeight) : 16;
+      const gripRatioY = 0.49; // Shaft grip sits 49% down from top of eq_meric_staff.png (exact meric.png!)
+      const orbOffsetY = -sh * (gripRatioY - 0.14);
+
       if (mStaffImg) {
-        const sh = 66;
-        const sw = sh * (mStaffImg.naturalWidth / mStaffImg.naturalHeight);
-        ctx.drawImage(mStaffImg, handX - sw * 0.56, staffTopY - 15, sw, sh);
+        ctx.save();
+        ctx.translate(handX, handY);
+        ctx.rotate(staffTilt);
+        ctx.drawImage(mStaffImg, -sw * 0.5, -sh * gripRatioY, sw, sh);
+        ctx.restore();
       }
+
+      // Crisp white gloved hand wrapping around the staff shaft (exact meric.png!)
+      ctx.save();
+      ctx.fillStyle = '#f2efe9';
+      ctx.strokeStyle = '#7e7b74';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(handX - 0.5, handY, 4.4, 3.4, staffTilt, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      const orbX = handX + Math.sin(staffTilt) * (-orbOffsetY);
+      const orbY = handY + Math.cos(staffTilt) * orbOffsetY;
 
       // Green & gold `+` healing cross sparkles on heal staff wave (NEVER purple necromancer ring!)
       if (u.state === 'attack' && ap >= 0.16 && ap <= 0.88) {
         const ht = (ap - 0.16) / 0.72;
         ctx.save();
         ctx.globalAlpha = Math.sin(ht * Math.PI);
-        const bloom = ctx.createRadialGradient(staffTopX, staffTopY - 7, 2, staffTopX, staffTopY - 7, 22);
-        bloom.addColorStop(0, 'rgba(255, 248, 160, 0.85)');
-        bloom.addColorStop(0.5, 'rgba(82, 242, 146, 0.48)');
+        const bloom = ctx.createRadialGradient(orbX, orbY, 2, orbX, orbY, 22);
+        bloom.addColorStop(0, 'rgba(255, 248, 160, 0.88)');
+        bloom.addColorStop(0.5, 'rgba(82, 242, 146, 0.5)');
         bloom.addColorStop(1, 'rgba(82, 242, 146, 0)');
         ctx.fillStyle = bloom;
         ctx.beginPath();
-        ctx.arc(staffTopX, staffTopY - 7, 22, 0, Math.PI * 2);
+        ctx.arc(orbX, orbY, 22, 0, Math.PI * 2);
         ctx.fill();
-        drawPlusCross(ctx, staffTopX + 9 + ht * 10, staffTopY - 14 - ht * 10, 5.2, '#42f584', '#105428');
-        drawPlusCross(ctx, staffTopX - 7 - ht * 6, staffTopY - 18 - ht * 8, 4.2, '#ffe44d', '#735406');
-        drawPlusCross(ctx, staffTopX + 14 + ht * 14, staffTopY - 2 - ht * 6, 3.8, '#5ef59b', '#105428');
+        drawPlusCross(ctx, orbX + 9 + ht * 10, orbY - 7 - ht * 10, 5.2, '#42f584', '#105428');
+        drawPlusCross(ctx, orbX - 7 - ht * 6, orbY - 11 - ht * 8, 4.2, '#ffe44d', '#735406');
+        drawPlusCross(ctx, orbX + 14 + ht * 14, orbY + 5 - ht * 6, 3.8, '#5ef59b', '#105428');
         ctx.restore();
       }
       return;
@@ -4274,28 +4326,54 @@ function drawWeaponsAndArms(
     const isClubSmash = u.state === 'attack' && (u.attackVariant === 0 || u.type === 'kai_rider');
     const isCorpseSlam = u.state === 'attack' && u.attackVariant === 1 && u.type !== 'kai_rider';
     const isStomping = (u.earthquakeAnimTimer || 0) > 0;
-    const walkBob = u.state === 'move' ? walkCycle * 0.1 : Math.sin(u.animTime * 2.4 + u.id) * 0.03;
+    const walkBob = u.state === 'move' ? walkCycle * 0.09 : Math.sin(u.animTime * 2.4 + u.id) * 0.025;
 
-    // Club arm rotation synced EXACTLY to ground strike at ap = 0.62!
-    let clubArmRot = -0.82 - ucSaluteP * 0.45 + walkBob;
+    // Authentic SW:L Giant hand position (2-bone IK) + world-space club direction!
+    // Idle/Walk: hand tucked near front chest/shoulder (matching giant_3_full.png), club resting over shoulder (-2.32 rad / -133°).
+    // Smash: raises high overhead (-1.78 rad) -> explosive 140° clockwise cleave straight into the ground (+0.62 rad / +35°) at p = 0.62!
+    let handX = sx + 9 + (u.state === 'move' ? walkCycle * 2.2 : 0);
+    let handY = sy + 4 + walkBob * 14 - ucSaluteP * 8;
+    let clubWorldAngle = -2.32 + walkBob * 0.85 - ucSaluteP * 0.32;
+
     if (isClubSmash) {
       const p = u.attackAnimProgress;
       if (p < 0.38) {
-        clubArmRot = -0.82 - 1.32 * smoothstep(p / 0.38);
+        // Heavy overhead windup: heave club high above & behind head
+        const t = smoothstep(p / 0.38);
+        handX = sx + 9 - 13 * t;
+        handY = sy + 4 - 22 * t;
+        clubWorldAngle = -2.32 + 0.54 * t; // -2.32 -> -1.78 rad (high overhead)
       } else if (p < 0.62) {
+        // Explosive overhead downward smash directly into the ground at p = 0.62!
         const t = (p - 0.38) / 0.24;
-        clubArmRot = -2.14 + 3.56 * (t * t);
-      } else if (p < 0.72) {
-        clubArmRot = 1.42;
+        const accel = t * t;
+        handX = sx - 4 + 26 * accel;
+        handY = sy - 18 + 36 * accel;
+        clubWorldAngle = -1.78 + 2.40 * accel; // -1.78 -> +0.62 rad (club head slams ground!)
+      } else if (p < 0.74) {
+        // Weighty ground impact hold + shudder
+        const shudder = Math.sin((p - 0.62) * 85) * 0.04;
+        handX = sx + 22;
+        handY = sy + 18;
+        clubWorldAngle = 0.62 + shudder;
       } else {
-        const t = (p - 0.72) / 0.28;
-        clubArmRot = 1.42 - 2.24 * t;
+        // Heavy recovery heaving club back onto shoulder
+        const t = smoothstep((p - 0.74) / 0.26);
+        handX = sx + 22 - 13 * t;
+        handY = sy + 18 - 14 * t;
+        clubWorldAngle = 0.62 - 2.94 * t; // +0.62 -> -2.32 rad
       }
     } else if (isCorpseSlam) {
-      clubArmRot = -0.96;
+      // Brace club steadily on shoulder while back arm slams corpse
+      handX = sx + 8;
+      handY = sy + 5;
+      clubWorldAngle = -2.38;
     } else if (isStomping) {
       const sp = clamp(1 - (u.earthquakeAnimTimer || 0) / 0.72, 0, 1);
-      clubArmRot = -0.82 - (sp < 0.42 ? 0.6 * (sp / 0.42) : 0.6 * (1 - (sp - 0.42) / 0.58));
+      const lift = sp < 0.42 ? smoothstep(sp / 0.42) : 1 - smoothstep((sp - 0.42) / 0.58);
+      handX = sx + 9 - 4 * lift;
+      handY = sy + 4 - 11 * lift;
+      clubWorldAngle = -2.32 + 0.45 * lift;
     }
 
     // Kai Rider back arm swings naturally (no dragged corpse)
@@ -4313,12 +4391,12 @@ function drawWeaponsAndArms(
           : `rgba(235, 200, 130, ${Math.max(0, 0.88 - gt * 0.88)})`;
       ctx.lineWidth = 3.8;
       ctx.beginPath();
-      ctx.ellipse(sx + 34, -2, 11 + gt * 38, 3.8 + gt * 8.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(sx + 46, -2, 11 + gt * 38, 3.8 + gt * 8.5, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Overhead smash crescent motion-blur arc (drawn in shoulder space before rotating club!)
+    // Overhead smash crescent motion-blur arc (drawn in shoulder space during downswing!)
     if (isClubSmash && u.attackAnimProgress >= 0.4 && u.attackAnimProgress <= 0.66) {
       ctx.save();
       ctx.strokeStyle =
@@ -4329,15 +4407,16 @@ function drawWeaponsAndArms(
           : 'rgba(255, 232, 175, 0.56)';
       ctx.lineWidth = 8.0;
       ctx.beginPath();
-      ctx.arc(sx + 8, sy + 2, 42, -2.2, 0.72);
+      ctx.arc(sx + 10, sy + 2, 46, -1.85, 0.62);
       ctx.stroke();
       ctx.restore();
     }
 
+    // Draw articulated 2-bone IK front arm (elbow bends cleanly downward like giant_3_full.png!)
+    drawIKArm(ctx, sx + 3, sy + 2, handX, handY, upperArm, foreArm, 1);
+
     ctx.save();
-    ctx.translate(sx + 3, sy + 2);
-    ctx.rotate(clubArmRot);
-    drawIKArm(ctx, 0, 0, 18, 1, upperArm, foreArm, 1);
+    ctx.translate(handX, handY);
 
     // 5A. KAI RIDER — Official Extracted Uprooted Pine Tree (`eq_kai_tree.png`)
     if (u.type === 'kai_rider') {
@@ -4346,9 +4425,8 @@ function drawWeaponsAndArms(
         const ch = 46;
         const cw = ch * (kTree.naturalWidth / kTree.naturalHeight);
         ctx.save();
-        ctx.translate(16, 1);
-        ctx.rotate(0.75);
-        ctx.drawImage(kTree, -cw * 0.68, -ch * 0.58, cw, ch);
+        ctx.rotate(clubWorldAngle + 2.65);
+        ctx.drawImage(kTree, -cw * 0.72, -ch * 0.58, cw, ch);
         ctx.restore();
       }
       ctx.restore();
@@ -4356,14 +4434,14 @@ function drawWeaponsAndArms(
     }
 
     // 5B. GRIFFON THE GREAT — Official Extracted Flaming Volcanic Magma Club (`eq_griffon_club.png`)
+    // Native club orientation: handle at bottom-right (0.82, 0.85), head at top-left (-2.356 rad)
     if (u.type === 'griffon') {
       const gClub = getLoadedImage(ASSETS.equip.griffonClub);
       if (gClub) {
-        const ch = 46;
+        const ch = 48;
         const cw = ch * (gClub.naturalWidth / gClub.naturalHeight);
         ctx.save();
-        ctx.translate(16, 1);
-        ctx.rotate(0.32);
+        ctx.rotate(clubWorldAngle + 2.356);
         ctx.drawImage(gClub, -cw * 0.82, -ch * 0.85, cw, ch);
         ctx.restore();
       }
@@ -4375,11 +4453,10 @@ function drawWeaponsAndArms(
     if (u.type === 'final_boss') {
       const fbClub = getLoadedImage(ASSETS.equip.finalBossClub);
       if (fbClub) {
-        const ch = 46;
+        const ch = 48;
         const cw = ch * (fbClub.naturalWidth / fbClub.naturalHeight);
         ctx.save();
-        ctx.translate(16, 1);
-        ctx.rotate(0.24);
+        ctx.rotate(clubWorldAngle + 2.356);
         ctx.drawImage(fbClub, -cw * 0.82, -ch * 0.86, cw, ch);
         ctx.restore();
       }
@@ -4388,7 +4465,7 @@ function drawWeaponsAndArms(
     }
 
     // 5D. OFFICIAL EXTRACTED GIANT CLUB PNGs (`skinGiantClubs` for leaf/ice/savage/undead/voltaic + spotless `eq_giant_club` for Classic!)
-    // Verified on contact sheet: ALL 6 Giant club PNGs have handle at BOTTOM-RIGHT and head at TOP-LEFT (-45°)!
+    // Verified on contact sheet: ALL 6 Giant club PNGs have handle at BOTTOM-RIGHT (0.84, 0.84) and head at TOP-LEFT (-2.356 rad)!
     const giantClubUrl =
       u.type === 'giant'
         ? visualSkin === 'classic'
@@ -4399,12 +4476,10 @@ function drawWeaponsAndArms(
 
     if (clubImg) {
       const tierGrow = 1 + u.armorTier * 0.045;
-      const ch = 40 * tierGrow;
+      const ch = 42 * tierGrow;
       const cw = ch * (clubImg.naturalWidth / clubImg.naturalHeight);
       ctx.save();
-      ctx.translate(16, 0);
-      // Handle sits at ~(0.84*w, 0.84*h), club head stretches naturally back-up (-45°) over Giant's shoulder!
-      ctx.rotate(0.16);
+      ctx.rotate(clubWorldAngle + 2.356);
       ctx.drawImage(clubImg, -cw * 0.84, -ch * 0.84, cw, ch);
       ctx.restore();
       ctx.restore();
@@ -4412,9 +4487,9 @@ function drawWeaponsAndArms(
     }
 
     // 5E. SCULPTED GIANT CLUBS FOR LAVA, SALVAGE, VAMP, PYROBLAZE & GIANT DEAD!
+    // Native sculpted club points straight UP (-Math.PI / 2), so rotate by (clubWorldAngle + Math.PI / 2)!
     ctx.save();
-    ctx.translate(16, 1);
-    ctx.rotate(-0.46);
+    ctx.rotate(clubWorldAngle + Math.PI / 2);
     if (visualSkin === 'vamp') {
       ctx.fillStyle = '#6e114c';
       ctx.strokeStyle = '#35f3ff';
