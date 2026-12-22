@@ -115,15 +115,15 @@ export function computeFormationSlot(
   const row = idx % 4;
   const col = colOffset + Math.floor(idx / 4);
   const frontLineX = ownStatue.x + forwardDir * 480;
-  const colSpacing = 54;
+  const colSpacing = 58;
   const rawX = frontLineX - forwardDir * col * colSpacing;
 
-  // Organic horizontal stagger (±22..45px across unit ID & row echelon) + subtle depth offset
-  const rowSkew = (row - 1.5) * 14 * forwardDir;
-  const idJitter = (unitHash(unit.id, 1) - 0.5) * 56;
+  // Clean organic stagger (±12..20px) that keeps formation columns distinct without overlapping
+  const rowSkew = (row - 1.5) * 9 * forwardDir;
+  const idJitter = (unitHash(unit.id, 1) - 0.5) * 24;
   const staggerX = rowSkew + idJitter;
   const x = Math.max(85, Math.min(ctx.worldWidth - 85, rawX + staggerX));
-  const yJitter = (unitHash(unit.id, 7) - 0.5) * 0.06;
+  const yJitter = (unitHash(unit.id, 7) - 0.5) * 0.05;
   const y = Math.max(0.12, Math.min(0.88, FORMATION_LANES[row] + yJitter));
   return { x, y, row, col };
 }
@@ -647,7 +647,9 @@ export function executeUnitAttackHit(
   const maxMeleeHits = isVampCleave ? 3 : 1;
   let meleeHits = 0;
 
-  if (target && Math.abs(target.x - unit.x) <= unit.attackRange + 26) {
+  const targetAhead = target ? (target.x - unit.x) * unit.facing >= -18 : false;
+  const targetSameBand = target ? Math.abs(target.y - unit.y) <= 0.45 : false;
+  if (target && targetAhead && targetSameBand && Math.abs(target.x - unit.x) <= unit.attackRange + 26) {
     applyDamageToUnit(ctx, unit, target, dmg, {
       knockback: 35,
       stunDuration: unit.type === 'pouncer_dead' ? 0.5 : 0,
@@ -1165,6 +1167,14 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       : enemyStatue.x;
     unit.facing = targetX >= unit.x ? 1 : -1;
 
+    // Smoothly align melee units to their engaged target's depth lane so strikes match visually!
+    if (enemyInRange && enemy && (!stats.isRanged || unit.isCrawling)) {
+      const dyCombat = enemy.y - unit.y;
+      if (Math.abs(dyCombat) > 0.03) {
+        unit.y += Math.sign(dyCombat) * Math.min(Math.abs(dyCombat), 0.65 * dt);
+      }
+    }
+
     // Archidon AI slight back-step kiting when melee enemies press close during reload!
     if (
       stats.isRanged &&
@@ -1199,10 +1209,14 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       return;
     }
 
-    // Spearton / Native Spearman raise shield between attacks; Swordwrath briefly guards if cooling down vs heavy melee
+    const isSpeartonUnit =
+      unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton';
+    const keepShieldWall = isSpeartonUnit && effectiveCommand === 'defend';
+
+    // Spearton / Native Spearman raise shield between attacks (and hold Shield Wall continuously in Defend!)
     unit.isBlocking =
-      ((unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton') &&
-        unit.attackTimer > 0.25) ||
+      keepShieldWall ||
+      (isSpeartonUnit && unit.attackTimer > 0.25) ||
       (unit.type === 'native_spearman' && unit.attackTimer > 0.4) ||
       ((unit.type === 'swordwrath' || unit.type === 'elite_swordwrath') &&
         unit.attackTimer > 0.35 &&
@@ -1210,7 +1224,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
         UNIT_STATS[enemy!.type].role === 'heavy');
 
     if (unit.attackTimer <= 0) {
-      unit.isBlocking = false;
+      unit.isBlocking = keepShieldWall;
       unit.state = 'attack';
       unit.attackAnimProgress = 0;
       unit.attackDealtHit = false;
@@ -1221,13 +1235,15 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
         unit.type === 'giant_dead' ||
         unit.type === 'stone_giant' ||
         unit.type === 'griffon' ||
-        unit.type === 'final_boss'
+        unit.type === 'final_boss' ||
+        isSpeartonUnit
       ) {
         unit.attackVariant = (unit.attackVariant + 1) % 2;
       } else {
         unit.attackVariant = (unit.attackVariant + 1) % 3;
       }
-      const cdMult = (unit.rageTimer > 0 ? 0.5 : 1.0) * (unit.slowTimer > 0 ? 1.45 : 1.0);
+      const blockAtkPenalty = keepShieldWall ? 1.2 : 1.0;
+      const cdMult = (unit.rageTimer > 0 ? 0.5 : 1.0) * (unit.slowTimer > 0 ? 1.45 : 1.0) * blockAtkPenalty;
       const phaseJitter = 0.94 + Math.random() * 0.12;
       unit.attackTimer = unit.attackCooldown * cdMult * phaseJitter;
     }
@@ -1245,7 +1261,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       unit.facing = dx >= 0 ? 1 : -1;
       unit.x += Math.sign(dx) * effectiveSpeed * dt;
       unit.effectiveMoveSpeed = effectiveSpeed;
-      const targetY = Math.abs(dx) < 110 ? formSlot.y * 0.65 + enemy.y * 0.35 : formSlot.y;
+      const targetY = Math.abs(dx) < 140 ? formSlot.y * 0.28 + enemy.y * 0.72 : formSlot.y;
       const dy = targetY - unit.y;
       if (Math.abs(dy) > 0.015) {
         unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.48 * dt);
@@ -1275,8 +1291,8 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
           unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.55 * dt);
         }
       } else {
-        unit.x = formSlot.x;
-        unit.y = formSlot.y;
+        unit.x += dx * Math.min(1, dt * 10);
+        unit.y += dy * Math.min(1, dt * 10);
         unit.state = unit.isCrawling ? 'crawling' : 'idle';
         unit.facing = forwardDir;
         unit.isBlocking =
@@ -1294,7 +1310,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   let goalY = formSlot.y;
   if (enemy) {
     goalX = enemy.x;
-    goalY = Math.abs(enemy.x - unit.x) < 120 ? formSlot.y * 0.72 + enemy.y * 0.28 : formSlot.y;
+    goalY = Math.abs(enemy.x - unit.x) < 150 ? formSlot.y * 0.25 + enemy.y * 0.75 : formSlot.y;
   } else if (enemyBarricade) {
     goalX = enemyBarricade.x;
   }

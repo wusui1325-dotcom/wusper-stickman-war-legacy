@@ -748,245 +748,410 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
     spearThrowActive, ucSaluteP, time, upperArm, foreArm,
   } = args;
   const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
-  // Use monotonic 0..1 spearThrowAnim directly (matches GameEngine.ts:2637; avoids any inverted timer!)
+  // Monotonic 0..1 spearThrowAnim (launch at 0.52)
   const safeThrowP = spearThrowActive ? clamp(u.spearThrowAnim || 0, 0, 1) : 0;
-  // Halt spear-against-shield clang flourish!
+  // Halt spear-against-shield clang flourish
   const haltP = (u.haltClangTimer || 0) > 0 ? clamp(1 - (u.haltClangTimer || 0) / 0.25, 0, 1) : 0;
   const haltTap = haltP > 0 ? Math.sin(haltP * Math.PI) : 0;
-
-  // Shield recoil kick when deflecting an arrow!
+  // Shield recoil kick when deflecting an arrow/strike
   const recoilP = (u.shieldRecoilTimer || 0) > 0 ? clamp((u.shieldRecoilTimer || 0) / 0.16, 0, 1) : 0;
-  const recoilX = -4.8 * recoilP;
+  const recoilX = -5.2 * recoilP;
 
-  // Back-row phalanx overhead shield raise (testudo shield roof when blocking in formation!)
-  const isPhalanxRoof =
-    u.isBlocking && !u.isUserControlled && u.state !== 'move' && u.id % 3 === 1;
+  // Distinguish all 9 canonical SW:L Spearton action states:
+  const isWalking = u.state === 'move';
+  const moveSpd = u.effectiveMoveSpeed ?? u.moveSpeed;
+  const isRunning = isWalking && !u.isBlocking && !isHeadbutt && !spearThrowActive && moveSpd > 96;
+  const isBlockWalking = isWalking && u.isBlocking && !isHeadbutt && !spearThrowActive;
+  const isBlockAttacking = u.isBlocking && u.state === 'attack' && !isHeadbutt && !spearThrowActive;
+  const isNormalAttacking = !u.isBlocking && u.state === 'attack' && !isHeadbutt && !spearThrowActive;
+  const isThrusting = u.state === 'attack' && !isHeadbutt && !spearThrowActive;
+  const shieldRollActive = u.state === 'idle' && u.idleFlourish === 'shield_roll' && !u.isBlocking;
+  const rollCycle = shieldRollActive ? Math.sin(time * 3.8 + u.id) * 0.5 + 0.5 : 0;
 
-    // Active Spearton (Order / Golden / Elite)
-    let jab = 0;
-    let thrustTilt = 0;
-    if (u.state === 'attack' && u.hasSpear && !isHeadbutt && !spearThrowActive) {
+  // Smooth Overhead High Shield Raise (高舉盾 / Testudo) blend 0..1
+  const overheadBlend =
+    u.isBlocking && !isHeadbutt && !spearThrowActive && !isBlockAttacking
+      ? clamp(
+          u.overheadBlockBlend ??
+            (u.isOverheadBlock || (!u.isUserControlled && u.state !== 'move' && u.id % 3 === 1) ? 1 : 0),
+          0,
+          1
+        )
+      : 0;
+
+  // ---- 1. SPEAR THRUST / BLOCK-JAB KINEMATICS ----
+  let jab = 0;
+  let thrustTilt = 0;
+  let thrustHandYOff = 0;
+  const isLowLunge = isNormalAttacking && u.attackVariant === 1;
+  if (isThrusting && u.hasSpear) {
+    if (isBlockAttacking) {
+      // Tight, disciplined over-the-shield jab while keeping Shield Wall locked!
       if (ap < 0.28) {
         const t = smoothstep(ap / 0.28);
-        jab = -9.5 * t;
-        thrustTilt = -0.14 * t;
-      } else if (ap < 0.5) {
+        jab = -6.5 * t;
+        thrustTilt = -0.06 * t;
+        thrustHandYOff = -1.5 * t;
+      } else if (ap < 0.52) {
+        const t = (ap - 0.28) / 0.24;
+        jab = -6.5 + 24.5 * (t * t);
+        thrustTilt = -0.06 + 0.12 * t;
+        thrustHandYOff = -1.5 + 1.5 * t;
+      } else {
+        const t = smoothstep((ap - 0.52) / 0.48);
+        jab = 18.0 * (1 - t);
+        thrustTilt = 0.06 * (1 - t);
+      }
+    } else if (isLowLunge) {
+      // Variant 1: Underhand hip-level rising power thrust
+      if (ap < 0.28) {
+        const t = smoothstep(ap / 0.28);
+        jab = -11.0 * t;
+        thrustTilt = -0.22 * t;
+        thrustHandYOff = 9.5 * t;
+      } else if (ap < 0.50) {
         const t = (ap - 0.28) / 0.22;
-        jab = -9.5 + 31.5 * (t * t);
-        thrustTilt = -0.14 + (u.attackVariant === 1 ? 0.22 : 0.12) * t;
+        jab = -11.0 + 34.5 * (t * t);
+        thrustTilt = -0.22 + 0.24 * t;
+        thrustHandYOff = 9.5 - 6.5 * t;
       } else {
-        const t = (ap - 0.5) / 0.5;
-        jab = 22 * (1 - t);
-        thrustTilt = (u.attackVariant === 1 ? 0.08 : -0.02) * (1 - t);
-      }
-    } else if (isHeadbutt) {
-      jab = -7;
-    }
-
-    const sh = u.isBlocking ? 38 : 40;
-    // Shield-gripping back arm behind shield (relaxes near hip during shield_roll instead of stretching flat!)
-    const shieldRollActive = u.state === 'idle' && u.idleFlourish === 'shield_roll';
-    const rollCycle = shieldRollActive ? Math.sin(time * 3.8 + u.id) * 0.5 + 0.5 : 0;
-    const shieldX = shieldRollActive
-      ? sx + 10 + rollCycle * 18
-      : sx + (u.isBlocking ? (isPhalanxRoof ? 6 : 15) : isHeadbutt ? 10 : u.state === 'attack' ? 1 : 4) + recoilX;
-    const shieldY = shieldRollActive
-      ? -sh * 0.5 // Bottom rim kisses y = 0 cleanly (never sinks underground!)
-      : sy + (u.isBlocking ? (isPhalanxRoof ? -16 : 5) : 11 + walkCycle * 0.8);
-    if (shieldRollActive) {
-      const relaxHandX = sx + 5 + Math.sin(rollCycle * Math.PI) * 5;
-      const relaxHandY = sy + 18;
-      drawIKArm(ctx, sx - 2, sy + 3, relaxHandX, relaxHandY, upperArm, foreArm, 1);
-    } else {
-      drawIKArm(ctx, sx - 2, sy + 3, shieldX - 3, shieldY, upperArm, foreArm, 1);
-    }
-
-    ctx.save();
-    ctx.translate(sx, sy + 2);
-
-    // SPEAR THROW WINDUP & HURL (0.42s, monotonically 0 -> 1, launch at 0.52!)
-    if (spearThrowActive) {
-      let handX: number;
-      let handY: number;
-      let spearAngle: number;
-      if (safeThrowP < 0.44) {
-        // Cock spear far back behind ear angled nearly horizontally forward
-        const t = smoothstep(safeThrowP / 0.44);
-        handX = 16 - 27 * t;
-        handY = 2 - 15 * t;
-        spearAngle = Math.PI * 0.42 * t;
-      } else if (safeThrowP < 0.6) {
-        // Explosive forward hurl along horizontal release arc
-        const t = (safeThrowP - 0.44) / 0.16;
-        handX = -11 + 31 * t;
-        handY = -13 + 9 * t;
-        spearAngle = Math.PI * 0.42 + Math.PI * 0.08 * t;
-      } else {
-        // Clean empty-hand follow-through recovery
-        const t = smoothstep((safeThrowP - 0.6) / 0.4);
-        handX = 20 - 9 * t;
-        handY = -4 + 10 * t;
-        spearAngle = Math.PI * 0.5;
-      }
-      drawIKArm(ctx, 0, 0, handX, handY, upperArm, foreArm, -1);
-      // Hide spear cleanly once launched at p >= 0.52 or when u.hasSpear is false!
-      if (u.hasSpear && safeThrowP < 0.52) {
-        drawSpeartonSpearWeapon(
-          ctx,
-          u,
-          visualSkin,
-          handX,
-          handY,
-          spearAngle,
-          isGoldUnit,
-          accentColor
-        );
-      }
-    } else if (u.hasSpear) {
-      // Disciplined SW:L Spearton spear posture:
-      // Idle / March: DEAD VERTICAL (0 rad ± 0.03 cadence, exact spearton_3_full.png!)
-      // Shield Wall Block: braced forward horizontally over shield rim (Math.PI * 0.48)!
-      // Attack: overhand horizontal spear thrust (Math.PI * 0.48 + thrustTilt)!
-      const isThrusting = u.state === 'attack' && !isHeadbutt;
-      const handX = isThrusting
-        ? 17 + jab
-        : u.isBlocking
-        ? 15
-        : 17 - haltTap * 5;
-      const handY = isThrusting
-        ? -4
-        : u.isBlocking
-        ? -6
-        : 4 - ucSaluteP * 11 - haltTap * 2 + walkCycle * 1.1;
-      drawIKArm(ctx, 0, 0, handX, handY, upperArm, foreArm, isThrusting || u.isBlocking ? -1 : 1);
-
-      const spearRot = isThrusting
-        ? Math.PI * 0.48 + thrustTilt
-        : u.isBlocking
-        ? Math.PI * 0.48
-        : isHeadbutt
-        ? -0.22
-        : walkCycle * 0.035 - haltTap * 0.16; // DEAD VERTICAL 0 rad on disciplined march & idle!
-
-      drawSpeartonSpearWeapon(ctx, u, visualSkin, handX, handY, spearRot, isGoldUnit, accentColor);
-
-      if (isThrusting && ap >= 0.32 && ap <= 0.56) {
-        ctx.strokeStyle = isGoldUnit ? 'rgba(255, 232, 110, 0.8)' : 'rgba(255, 255, 255, 0.68)';
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(28 + jab * 0.5, -4);
-        ctx.lineTo(54 + jab, -4);
-        ctx.stroke();
-      }
-      // Halt spear-against-shield clang glint!
-      if (haltP > 0.25 && haltP < 0.78) {
-        ctx.strokeStyle = '#fff3a8';
-        ctx.lineWidth = 2;
-        for (let i = 0; i < 4; i++) {
-          const a = (i * Math.PI) / 2 + 0.4;
-          ctx.beginPath();
-          ctx.moveTo(11 + Math.cos(a) * 3, 2 + Math.sin(a) * 3);
-          ctx.lineTo(11 + Math.cos(a) * 9, 2 + Math.sin(a) * 9);
-          ctx.stroke();
-        }
+        const t = smoothstep((ap - 0.50) / 0.50);
+        jab = 23.5 * (1 - t);
+        thrustTilt = 0.02 * (1 - t);
+        thrustHandYOff = 3.0 * (1 - t);
       }
     } else {
-      // CURVED GREEK KOPIS SHORT-SWORD (All 10 Skins + Golden!) + halt clang!
-      const kopisRot =
-        u.state === 'attack' && !isHeadbutt
-          ? swingAngle
-          : u.isBlocking
-          ? -0.45
-          : 0.18 - ucSaluteP * 0.75 - haltTap * 0.28 + walkCycle * 0.12;
-      ctx.rotate(kopisRot);
-      drawIKArm(ctx, 0, 0, 15 - haltTap * 3.5, 2 - haltTap * 1.5, upperArm, foreArm, 1);
-      drawGreekKopisSword(ctx, visualSkin, isGoldUnit, accentColor);
-      if (u.state === 'attack' && !isHeadbutt && ap >= 0.32 && ap <= 0.66) {
-        ctx.strokeStyle = isGoldUnit ? 'rgba(255, 224, 96, 0.82)' : 'rgba(255, 250, 220, 0.7)';
-        ctx.lineWidth = 3.6;
-        ctx.beginPath();
-        ctx.arc(13, 1, 25, -1.25, 0.45);
-        ctx.stroke();
-      }
-      // Halt Kopis-against-shield clang glint!
-      if (haltP > 0.25 && haltP < 0.78) {
-        ctx.strokeStyle = '#fff3a8';
-        ctx.lineWidth = 2;
-        for (let i = 0; i < 4; i++) {
-          const a = (i * Math.PI) / 2 + 0.4;
-          ctx.beginPath();
-          ctx.moveTo(10 + Math.cos(a) * 3, 1 + Math.sin(a) * 3);
-          ctx.lineTo(10 + Math.cos(a) * 8.5, 1 + Math.sin(a) * 8.5);
-          ctx.stroke();
-        }
+      // Variant 0: Classic SW:L overhand high Spartan spear thrust
+      if (ap < 0.28) {
+        const t = smoothstep(ap / 0.28);
+        jab = -10.5 * t;
+        thrustTilt = -0.16 * t;
+        thrustHandYOff = -3.0 * t;
+      } else if (ap < 0.50) {
+        const t = (ap - 0.28) / 0.22;
+        jab = -10.5 + 33.5 * (t * t);
+        thrustTilt = -0.16 + 0.22 * t;
+        thrustHandYOff = -3.0 + 2.5 * t;
+      } else {
+        const t = smoothstep((ap - 0.50) / 0.50);
+        jab = 23.0 * (1 - t);
+        thrustTilt = 0.06 * (1 - t);
+        thrustHandYOff = -0.5 * (1 - t);
       }
     }
-    ctx.restore();
+  }
 
-    // Headbutt impact shock-arc directly in front of helmet crest!
-    if (isHeadbutt && hbP >= 0.32 && hbP <= 0.66) {
-      const ht = (hbP - 0.32) / 0.34;
-      ctx.save();
-      ctx.strokeStyle = `rgba(255, 232, 128, ${Math.max(0, 0.92 - ht * 0.92)})`;
-      ctx.lineWidth = 3.4;
+  // ---- 2. SHIELD POSITION, ROTATION & SHIELD-ARM IK ----
+  const sh = u.isBlocking ? 39 : 40;
+  let shieldX: number;
+  let shieldY: number;
+  let shieldRot = 0;
+
+  if (shieldRollActive) {
+    shieldX = sx + 10 + rollCycle * 18;
+    shieldY = -sh * 0.5;
+    shieldRot = rollCycle * Math.PI * 2;
+  } else if (isHeadbutt) {
+    // Headbutt: pull shield sharply back & low behind hip to expose Corinthian helmet ram!
+    const flare =
+      hbP < 0.26
+        ? smoothstep(hbP / 0.26)
+        : hbP < 0.54
+        ? 1.0
+        : 1.0 - smoothstep((hbP - 0.54) / 0.46);
+    shieldX = sx + 4 - flare * 13 + recoilX;
+    shieldY = sy + 11 + flare * 6;
+    shieldRot = -flare * 0.34;
+  } else if (spearThrowActive) {
+    // Spear Throw: counterweight shield pulls back during windup, snaps steady on release!
+    const pull =
+      safeThrowP < 0.44
+        ? smoothstep(safeThrowP / 0.44)
+        : safeThrowP < 0.62
+        ? 1 - (safeThrowP - 0.44) / 0.18
+        : 0;
+    shieldX = sx + 5 - pull * 9 + recoilX;
+    shieldY = sy + 11 + pull * 4;
+    shieldRot = -pull * 0.22;
+  } else if (u.isBlocking) {
+    // Shield Wall (防禦), Overhead Raise (高舉盾), Walk-While-Defending (防禦時行走), Attack-While-Defending (防禦時攻擊)
+    const blockStepBob = isBlockWalking ? Math.abs(walkCycle) * 1.8 : 0;
+    const blockAtkBrace = isBlockAttacking ? Math.sin(ap * Math.PI) * 1.6 : 0;
+    const wallX = sx + 16.5 - blockAtkBrace + recoilX;
+    const wallY = sy + 4.5 + blockStepBob;
+    const roofX = headX + 3.5 + recoilX * 0.5;
+    const roofY = headY - 17.5 + blockStepBob * 0.5;
+    shieldX = wallX + (roofX - wallX) * overheadBlend;
+    shieldY = wallY + (roofY - wallY) * overheadBlend;
+    shieldRot = (isBlockWalking ? 0.06 : 0) * (1 - overheadBlend) + -0.82 * overheadBlend;
+  } else if (isNormalAttacking) {
+    // Open shoulder slightly to the flank during full spear thrust / kopis slash
+    const open = Math.sin(ap * Math.PI);
+    shieldX = sx + 4 - open * 6.5 + recoilX;
+    shieldY = sy + 11 + open * 2.5;
+    shieldRot = -open * 0.14;
+  } else if (isRunning) {
+    // Running / Charging: shield angled forward-low on the leading side with rhythmic sprint pump
+    shieldX = sx + 8.5 + walkCycle * 2.4 + recoilX;
+    shieldY = sy + 10.5 + Math.abs(walkCycle) * 1.6;
+    shieldRot = 0.16 + walkCycle * 0.06;
+  } else {
+    // Disciplined upright Walk / Idle guard
+    shieldX = sx + 4.5 + walkCycle * 0.9 + recoilX;
+    shieldY = sy + 11.0 + Math.abs(walkCycle) * 0.8;
+    shieldRot = walkCycle * 0.03;
+  }
+
+  // Shield-gripping back arm
+  if (shieldRollActive) {
+    const relaxHandX = sx + 5 + Math.sin(rollCycle * Math.PI) * 5;
+    const relaxHandY = sy + 18;
+    drawIKArm(ctx, sx - 2, sy + 3, relaxHandX, relaxHandY, upperArm, foreArm, 1);
+  } else if (overheadBlend > 0.35) {
+    // Arm reaches up overhead to brace the underside of the high-raised shield!
+    drawIKArm(ctx, sx - 2, sy + 2, shieldX - 2, shieldY + 6, upperArm, foreArm, -1);
+  } else {
+    drawIKArm(ctx, sx - 2, sy + 3, shieldX - 3, shieldY, upperArm, foreArm, 1);
+  }
+
+  // ---- 3. WEAPON ARM (SPEAR THROW / SPEAR / GREEK KOPIS) ----
+  ctx.save();
+  ctx.translate(sx, sy + 2);
+
+  if (spearThrowActive) {
+    // 1:1 SW:L Olympic Javelin Spear Throw (0..0.44 deep cock-back -> 0.44..0.58 explosive hurl -> 0.58..1.0 Kopis draw)
+    let handX: number;
+    let handY: number;
+    let spearAngle: number;
+    if (safeThrowP < 0.44) {
+      const t = smoothstep(safeThrowP / 0.44);
+      handX = 15 - 30 * t;
+      handY = 1 - 16 * t;
+      spearAngle = Math.PI * 0.44 * t;
+    } else if (safeThrowP < 0.58) {
+      const t = (safeThrowP - 0.44) / 0.14;
+      handX = -15 + 37 * t;
+      handY = -15 + 10 * t;
+      spearAngle = Math.PI * 0.44 + Math.PI * 0.09 * t;
+    } else {
+      // Follow-through arm sweeps forward-down toward hip to draw the Kopis
+      const t = smoothstep((safeThrowP - 0.58) / 0.42);
+      handX = 22 - 14 * t;
+      handY = -5 + 17 * t;
+      spearAngle = Math.PI * 0.53;
+    }
+    drawIKArm(ctx, 0, 0, handX, handY, upperArm, foreArm, -1);
+    if (u.hasSpear && safeThrowP < 0.52) {
+      drawSpeartonSpearWeapon(ctx, u, visualSkin, handX, handY, spearAngle, isGoldUnit, accentColor);
+    }
+    // Crisp air-snap release streak at launch moment
+    if (safeThrowP >= 0.48 && safeThrowP <= 0.64) {
+      const st = (safeThrowP - 0.48) / 0.16;
+      ctx.strokeStyle = isGoldUnit
+        ? `rgba(255, 232, 110, ${Math.max(0, 0.85 - st * 0.85)})`
+        : `rgba(255, 255, 255, ${Math.max(0, 0.72 - st * 0.72)})`;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(headX + 12 + ht * 9, headY, 10 + ht * 8, -0.85, 0.85);
+      ctx.moveTo(14 + st * 12, -8);
+      ctx.lineTo(44 + st * 22, -12);
       ctx.stroke();
-      ctx.restore();
     }
+  } else if (u.hasSpear) {
+    let handX: number;
+    let handY: number;
+    let spearRot: number;
+    let elbowBend: 1 | -1 = 1;
 
-    // ICONIC HOPLITE SHIELD — ALL 9/9 OFFICIAL `skinSpShields` + Official Classic/Gold + Overhead Phalanx + Stuck Shield Arrows!
-    ctx.save();
-    ctx.translate(shieldX, shieldY);
-    if (isPhalanxRoof) ctx.rotate(-0.68);
-    else if (shieldRollActive) ctx.rotate(rollCycle * Math.PI * 2);
-
-    const skinShieldUrl = visualSkin !== 'classic' ? ASSETS.skinSpShields[visualSkin] : undefined;
-    const shieldImg =
-      u.type === 'golden_spearton'
-        ? getLoadedImage(ASSETS.equip.goldSpeartonShield)
-        : skinShieldUrl
-        ? getLoadedImage(skinShieldUrl)
-        : visualSkin === 'classic' && (u.shieldTier ?? u.armorTier) >= 1
-        ? getLoadedImage(ASSETS.equip.speartonShield)
-        : null;
-
-    if (shieldImg) {
-      const aspect = shieldImg.naturalWidth / shieldImg.naturalHeight;
-      const sw = clamp(sh * aspect, 29, 38);
-      ctx.drawImage(shieldImg, -sw * 0.5, -sh * 0.5, sw, sh);
+    if (isHeadbutt) {
+      // Headbutt: spear arm sweeps backward-low behind hip to clear helmet & add ram momentum!
+      const flare =
+        hbP < 0.26
+          ? smoothstep(hbP / 0.26)
+          : hbP < 0.54
+          ? 1.0
+          : 1.0 - smoothstep((hbP - 0.54) / 0.46);
+      handX = 15 - flare * 23;
+      handY = 4 + flare * 8;
+      spearRot = -0.32 - flare * 0.42;
+      elbowBend = 1;
+    } else if (isThrusting) {
+      // Attacking (Normal 2-variant OR Attack-While-Blocking over the shield rim!)
+      handX = (isBlockAttacking ? 15 : 17) + jab;
+      handY = (isBlockAttacking ? -8.5 : -5) + thrustHandYOff;
+      spearRot = Math.PI * 0.48 + thrustTilt;
+      elbowBend = isLowLunge ? 1 : -1;
+    } else if (u.isBlocking) {
+      // Shield Wall / Walk-While-Defending / High Shield Raise:
+      // Braced high-overhand over the shield rim (or lowered ready when shield is raised overhead)
+      const stepBob = isBlockWalking ? walkCycle * 1.4 : 0;
+      handX = 13.5 - overheadBlend * 2.5 + stepBob * 0.5;
+      handY = -7.5 + overheadBlend * 9.5 + Math.abs(stepBob) * 0.6;
+      spearRot = Math.PI * 0.46 * (1 - overheadBlend) + 0.16 * overheadBlend + (isBlockWalking ? walkCycle * 0.04 : 0);
+      elbowBend = overheadBlend > 0.4 ? 1 : -1;
+    } else if (isRunning) {
+      // Running / Charging: athletic couched/diagonal-forward spear carry!
+      handX = 14.5 - walkCycle * 3.8;
+      handY = 6.0 + Math.abs(walkCycle) * 1.8;
+      spearRot = 0.58 + walkCycle * 0.08;
+      elbowBend = 1;
     } else {
-      drawCustomSkinShield(ctx, u, visualSkin, 0, 0, gearColor, accentColor, isGoldUnit);
+      // Disciplined SW:L Walk & Idle: DEAD VERTICAL spear (0 rad ± 0.03 cadence)!
+      handX = 16.5 - haltTap * 5.2;
+      handY = 4.0 - ucSaluteP * 11 - haltTap * 2 + walkCycle * 1.1;
+      spearRot = walkCycle * 0.035 - haltTap * 0.18;
+      elbowBend = 1;
     }
 
-    // Shield deflect spark burst when arrow bounces off shield!
-    if (recoilP > 0.35) {
-      ctx.strokeStyle = '#fff5b8';
+    drawIKArm(ctx, 0, 0, handX, handY, upperArm, foreArm, elbowBend);
+    drawSpeartonSpearWeapon(ctx, u, visualSkin, handX, handY, spearRot, isGoldUnit, accentColor);
+
+    if (isThrusting && ap >= 0.30 && ap <= 0.56) {
+      ctx.strokeStyle = isGoldUnit ? 'rgba(255, 232, 110, 0.85)' : 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = isBlockAttacking ? 2.2 : 2.8;
+      ctx.beginPath();
+      ctx.moveTo(26 + jab * 0.45, handY);
+      ctx.lineTo((isBlockAttacking ? 48 : 56) + jab, handY);
+      ctx.stroke();
+    }
+    // Halt spear-against-shield clang glint
+    if (haltP > 0.25 && haltP < 0.78) {
+      ctx.strokeStyle = '#fff3a8';
       ctx.lineWidth = 2;
       for (let i = 0; i < 4; i++) {
-        const a = -0.9 + i * 0.6;
+        const a = (i * Math.PI) / 2 + 0.4;
         ctx.beginPath();
-        ctx.moveTo(8, -2);
-        ctx.lineTo(8 + Math.cos(a) * 11, -2 + Math.sin(a) * 11);
+        ctx.moveTo(11 + Math.cos(a) * 3, 2 + Math.sin(a) * 3);
+        ctx.lineTo(11 + Math.cos(a) * 9, 2 + Math.sin(a) * 9);
         ctx.stroke();
       }
     }
+  } else {
+    // CURVED GREEK KOPIS SHORT-SWORD (post-throw) — full support for all 9 actions!
+    let kopisRot: number;
+    let khX = 15 - haltTap * 3.5;
+    let khY = 2 - haltTap * 1.5;
+    if (isHeadbutt) {
+      const flare =
+        hbP < 0.26 ? smoothstep(hbP / 0.26) : hbP < 0.54 ? 1.0 : 1.0 - smoothstep((hbP - 0.54) / 0.46);
+      kopisRot = 0.85 * flare;
+      khX = 14 - flare * 18;
+      khY = 3 + flare * 8;
+    } else if (isBlockAttacking) {
+      // Quick, tight slash from behind the shield wall!
+      const slash = ap < 0.30 ? -0.85 * smoothstep(ap / 0.30) : ap < 0.56 ? -0.85 + 1.45 * ((ap - 0.30) / 0.26) : 0.60 * (1 - smoothstep((ap - 0.56) / 0.44));
+      kopisRot = slash;
+      khX = 16;
+      khY = -3;
+    } else if (isThrusting) {
+      kopisRot = swingAngle;
+    } else if (u.isBlocking) {
+      kopisRot = -0.52 + (isBlockWalking ? walkCycle * 0.06 : 0);
+      khX = 14;
+      khY = -2;
+    } else if (isRunning) {
+      kopisRot = 0.42 + walkCycle * 0.18;
+      khX = 14 - walkCycle * 3.2;
+      khY = 5;
+    } else {
+      kopisRot = 0.18 - ucSaluteP * 0.75 - haltTap * 0.28 + walkCycle * 0.12;
+    }
+    ctx.rotate(kopisRot);
+    drawIKArm(ctx, 0, 0, khX, khY, upperArm, foreArm, 1);
+    drawGreekKopisSword(ctx, visualSkin, isGoldUnit, accentColor);
+    if (isThrusting && ap >= 0.30 && ap <= 0.66) {
+      ctx.strokeStyle = isGoldUnit ? 'rgba(255, 224, 96, 0.84)' : 'rgba(255, 250, 220, 0.72)';
+      ctx.lineWidth = isBlockAttacking ? 3.0 : 3.8;
+      ctx.beginPath();
+      ctx.arc(13, 1, isBlockAttacking ? 22 : 26, -1.25, 0.48);
+      ctx.stroke();
+    }
+    if (haltP > 0.25 && haltP < 0.78) {
+      ctx.strokeStyle = '#fff3a8';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + 0.4;
+        ctx.beginPath();
+        ctx.moveTo(10 + Math.cos(a) * 3, 1 + Math.sin(a) * 3);
+        ctx.lineTo(10 + Math.cos(a) * 8.5, 1 + Math.sin(a) * 8.5);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
 
-    // ATTACH `sa.onShield` ARROWS DIRECTLY TO SPEARTON'S SHIELD!
-    for (let i = 0; i < u.stuckArrows.length; i++) {
-      const sa = u.stuckArrows[i];
-      if (!sa.onShield) continue;
-      const sxOff = clamp(((i * 7) % 13) - 6, -9, 9);
-      const syOff = clamp(((i * 11) % 21) - 10, -12, 12);
-      const localAngle = u.facing === 1 ? sa.angle : Math.PI - sa.angle;
-      ctx.save();
-      ctx.translate(sxOff + 4, syOff);
-      ctx.rotate(localAngle);
-      drawSingleStuckArrow(ctx, sa.isFire, !!sa.isSpear);
-      ctx.restore();
+  // ---- 4. HEADBUTT CORINTHIAN HELMET IMPACT SHOCK-ARC & SPARKS ----
+  if (isHeadbutt && hbP >= 0.34 && hbP <= 0.68) {
+    const ht = (hbP - 0.34) / 0.34;
+    const alpha = Math.max(0, 0.94 - ht * 0.94);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 234, 132, ${alpha})`;
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.arc(headX + 12 + ht * 10, headY + 1, 10 + ht * 10, -0.9, 0.9);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 255, 235, ${alpha * 0.85})`;
+    ctx.lineWidth = 2.0;
+    for (let i = -1; i <= 1; i++) {
+      const a = i * 0.42;
+      ctx.beginPath();
+      ctx.moveTo(headX + 13 + Math.cos(a) * (6 + ht * 5), headY + 1 + Math.sin(a) * (6 + ht * 5));
+      ctx.lineTo(headX + 13 + Math.cos(a) * (15 + ht * 11), headY + 1 + Math.sin(a) * (15 + ht * 11));
+      ctx.stroke();
     }
     ctx.restore();
-    return;
+  }
+
+  // ---- 5. ICONIC HOPLITE SHIELD + OVERHEAD TESTUDO + DEFLECT SPARKS + STUCK ARROWS ----
+  ctx.save();
+  ctx.translate(shieldX, shieldY);
+  if (shieldRot !== 0) ctx.rotate(shieldRot);
+
+  const skinShieldUrl = visualSkin !== 'classic' ? ASSETS.skinSpShields[visualSkin] : undefined;
+  const shieldImg =
+    u.type === 'golden_spearton'
+      ? getLoadedImage(ASSETS.equip.goldSpeartonShield)
+      : skinShieldUrl
+      ? getLoadedImage(skinShieldUrl)
+      : visualSkin === 'classic' && (u.shieldTier ?? u.armorTier) >= 1
+      ? getLoadedImage(ASSETS.equip.speartonShield)
+      : null;
+
+  if (shieldImg) {
+    const aspect = shieldImg.naturalWidth / shieldImg.naturalHeight;
+    const sw = clamp(sh * aspect, 29, 38);
+    ctx.drawImage(shieldImg, -sw * 0.5, -sh * 0.5, sw, sh);
+  } else {
+    drawCustomSkinShield(ctx, u, visualSkin, 0, 0, gearColor, accentColor, isGoldUnit);
+  }
+
+  // Shield deflect spark burst when arrow/strike bounces off shield
+  if (recoilP > 0.35) {
+    ctx.strokeStyle = '#fff5b8';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      const a = -0.9 + i * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(8, -2);
+      ctx.lineTo(8 + Math.cos(a) * 11, -2 + Math.sin(a) * 11);
+      ctx.stroke();
+    }
+  }
+
+  // Attach shield-stuck arrows directly onto shield surface
+  for (let i = 0; i < u.stuckArrows.length; i++) {
+    const sa = u.stuckArrows[i];
+    if (!sa.onShield) continue;
+    const sxOff = clamp(((i * 7) % 13) - 6, -9, 9);
+    const syOff = clamp(((i * 11) % 21) - 10, -12, 12);
+    const localAngle = u.facing === 1 ? sa.angle : Math.PI - sa.angle;
+    ctx.save();
+    ctx.translate(sxOff + 4, syOff);
+    ctx.rotate(localAngle);
+    drawSingleStuckArrow(ctx, sa.isFire, !!sa.isSpear);
+    ctx.restore();
+  }
+  ctx.restore();
+  return;
 }
 
 export function drawMericArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {

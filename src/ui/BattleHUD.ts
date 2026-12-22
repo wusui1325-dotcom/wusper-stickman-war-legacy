@@ -767,6 +767,30 @@ export class BattleHUDController {
         hbBtn.classList.remove('on-cd');
       }
     }
+
+    // Giant-class player-controlled primary attack cooldown overlay during attack interval!
+    const atkCdEl = document.getElementById('uc-cd-atk');
+    const atkBtn = document.getElementById('uc-atk');
+    if (atkCdEl && atkBtn) {
+      const isGiantUc =
+        u.type === 'giant' ||
+        u.type === 'griffon' ||
+        u.type === 'stone_giant' ||
+        u.type === 'kai_rider' ||
+        u.type === 'giant_dead' ||
+        u.type === 'giant_spearton_dead';
+      if (isGiantUc && u.attackTimer > 0.05) {
+        const maxCd = Math.max(0.1, u.lastAttackCooldownMax || u.attackCooldown * 0.86);
+        const pct = Math.min(1, u.attackTimer / maxCd);
+        atkCdEl.style.display = 'flex';
+        atkCdEl.style.background = `conic-gradient(rgba(12,10,8,0.72) ${pct * 360}deg, transparent 0deg)`;
+        atkCdEl.textContent = u.attackTimer >= 1.0 ? String(Math.ceil(u.attackTimer)) : u.attackTimer.toFixed(1);
+        atkBtn.classList.add('on-cd');
+      } else {
+        atkCdEl.style.display = 'none';
+        atkBtn.classList.remove('on-cd');
+      }
+    }
   }
 
   private syncUserControlOverlay(engine: GameEngine, lang: 'zh-TW' | 'en'): void {
@@ -888,6 +912,7 @@ export class BattleHUDController {
               : `<svg viewBox="0 0 56 56" width="48" height="48"><polygon points="29,6 34,20 48,14 39,26 51,33 36,34 40,48 28,37 15,49 22,33 7,30 22,24 14,11 26,20" fill="#111"/><path d="M9,46 L26,29" stroke="#111" stroke-width="4" stroke-linecap="round"/></svg>`
           }
           <span class="swl-act-lbl">${isArchidon ? (lang === 'zh-TW' ? '拖曳射擊' : 'AIM') : u.type === 'miner' ? (lang === 'zh-TW' ? '採礦' : 'MINE') : (lang === 'zh-TW' ? '攻擊' : 'ATK')}</span>
+          <div class="swl-act-cd" id="uc-cd-atk" style="display:none;"></div>
         </button>
       </div>
     `;

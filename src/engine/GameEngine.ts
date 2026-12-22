@@ -455,7 +455,7 @@ export class GameEngine {
       this.enemyGold = 0;
       enemyStatueHp = 0;
       this.enemyColor = '#2e6b29';
-      this.enemySkin = 'undead';
+      this.enemySkin = 'classic';
       this.enemyUpgrades = createUpgradesAtTier(Math.min(3, Math.floor(night / 3)));
       this.waves = generateEndlessDeadsWaves(night, diff).map((w) => ({ ...w, spawned: false }));
     } else if (cfg.mode === 'tournament' && cfg.tournamentOpponent) {
@@ -1839,6 +1839,8 @@ export class GameEngine {
     for (const u of this.units) {
       this.updateSingleUnit(ctx, u, clampedDt);
     }
+    // Soft unit separation so soldiers keep readable formation spacing & frontal melee stances!
+    this.resolveUnitSeparation(clampedDt);
     // Remove expired corpses & clean stale maps
     const aliveIds = new Set<number>();
     this.units = this.units.filter((u) => {
@@ -2932,6 +2934,27 @@ export class GameEngine {
       updateUnitAI(ctx, u, dt);
     }
 
+    // Spearton Overhead Shield Raise (高舉盾): react to plunging arrows OR back-row phalanx testudo!
+    if (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') {
+      const plungingThreat =
+        u.isBlocking &&
+        this.projectiles.some(
+          (p) =>
+            p.active &&
+            p.team !== u.team &&
+            p.kind !== 'turret_laser' &&
+            Math.abs(p.x - u.x) < 270 &&
+            p.z > 52 &&
+            p.vz < -10
+        );
+      const phalanxRoof =
+        u.isBlocking && !u.isUserControlled && u.state !== 'move' && u.state !== 'attack' && u.id % 3 === 1;
+      u.isOverheadBlock = Boolean(plungingThreat || phalanxRoof);
+      const targetBlend = u.isOverheadBlock ? 1 : 0;
+      const curBlend = u.overheadBlockBlend ?? 0;
+      u.overheadBlockBlend = curBlend + (targetBlend - curBlend) * Math.min(1, dt * 14);
+    }
+
     // Spearton Halt Clang: set haltClangTimer = 0.25 on move -> idle transition!
     if (
       (u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton') &&
@@ -3045,14 +3068,16 @@ export class GameEngine {
       (u.rageTimer > 0 ? 1.18 : 1.0) *
       (u.slowTimer > 0 ? 0.55 : 1.0);
 
-    // Block stance (Shift / Block button) — Swordwrath retains 100% speed, Spearton slows to 55%!
-    const canBlock =
-      u.type === 'swordwrath' ||
-      u.type === 'elite_swordwrath' ||
-      u.type === 'spearton' ||
-      u.type === 'golden_spearton' ||
-      u.type === 'elite_spearton';
-    u.isBlocking = canBlock && inp.block && u.state !== 'attack' && u.state !== 'leap' && !inSpecialAnim;
+    // Block stance (Shift / Block button) — Swordwrath retains 100% speed, Spearton slows to 55% & CAN attack while blocking!
+    const isUcSpearton =
+      u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton';
+    const canBlock = u.type === 'swordwrath' || u.type === 'elite_swordwrath' || isUcSpearton;
+    u.isBlocking =
+      canBlock &&
+      inp.block &&
+      (isUcSpearton || u.state !== 'attack') &&
+      u.state !== 'leap' &&
+      !inSpecialAnim;
 
     // Movement
     let mx = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
@@ -3285,12 +3310,15 @@ export class GameEngine {
         } else {
           u.attackVariant = (u.attackVariant + 1) % 3;
         }
+        const blockAtkMult = isUcSpearton && u.isBlocking ? 1.22 : 1.0;
         const cdMult =
           (u.rageTimer > 0 ? 0.5 : 1.0) *
           (unitHasSkin(u, 'savage') ? 0.8 : 1.0) *
           (unitHasSkin(u, 'classic') && u.type === 'swordwrath' ? 0.84 : 1.0) *
-          (u.slowTimer > 0 ? 1.45 : 1.0);
+          (u.slowTimer > 0 ? 1.45 : 1.0) *
+          blockAtkMult;
         u.attackTimer = u.attackCooldown * cdMult * 0.86;
+        u.lastAttackCooldownMax = u.attackTimer;
         return;
       }
     }
@@ -3372,7 +3400,59 @@ export class GameEngine {
     }
   }
 
+  private resolveUnitSeparation(dt: number): void {
+    const active = this.units.filter(
+      (u) =>
+        u.state !== 'dead' &&
+        u.state !== 'garrisoned' &&
+        u.state !== 'rising' &&
+        u.state !== 'leap' &&
+        u.state !== 'pouncing' &&
+        u.jumpZ <= 4
+    );
+    const n = active.length;
+    if (n < 2) return;
+
+    const maxPush = 135 * dt;
+    for (let i = 0; i < n; i++) {
+      const a = active[i];
+      const aGiant = UNIT_STATS[a.type].role === 'giant' || UNIT_STATS[a.type].role === 'boss';
+      const aRad = aGiant ? 26 : 13;
+      for (let j = i + 1; j < n; j++) {
+        const b = active[j];
+        const dy = b.y - a.y;
+        if (Math.abs(dy) > 0.16) continue;
+        const bGiant = UNIT_STATS[b.type].role === 'giant' || UNIT_STATS[b.type].role === 'boss';
+        const bRad = bGiant ? 26 : 13;
+        const sameTeam = a.team === b.team;
+        // Allies keep light breathing room; opposing melee units avoid walking into identical X pixels
+        const minGap = sameTeam ? (aRad + bRad) * 0.72 : (aRad + bRad) * 0.92;
+        const dx = b.x - a.x;
+        const absDx = Math.abs(dx);
+        if (absDx >= minGap) continue;
+
+        // Don't impede player-controlled unit weaving through crowds
+        const aFixed = a.isUserControlled || a.state === 'mine';
+        const bFixed = b.isUserControlled || b.state === 'mine';
+        if (aFixed && bFixed) continue;
+
+        const dir = absDx > 0.5 ? Math.sign(dx) : a.id < b.id ? 1 : -1;
+        const overlap = minGap - absDx;
+        const push = Math.min(maxPush, overlap * (sameTeam ? 0.35 : 0.55));
+        if (!aFixed && !bFixed) {
+          a.x = Math.max(55, Math.min(WORLD_WIDTH - 55, a.x - dir * push * 0.5));
+          b.x = Math.max(55, Math.min(WORLD_WIDTH - 55, b.x + dir * push * 0.5));
+        } else if (!aFixed) {
+          a.x = Math.max(55, Math.min(WORLD_WIDTH - 55, a.x - dir * push));
+        } else if (!bFixed) {
+          b.x = Math.max(55, Math.min(WORLD_WIDTH - 55, b.x + dir * push));
+        }
+      }
+    }
+  }
+
   private updateProjectiles(ctx: AIUpdateContext, dt: number): void {
+    const { groundBandH } = getGroundMetrics(this.viewportHeight);
     for (const p of this.projectiles) {
       if (!p.active) continue;
       if (p.kind === 'turret_laser') {
@@ -3383,6 +3463,7 @@ export class GameEngine {
       if (p.trail.length > 7) p.trail.shift();
 
       const prevX = p.x;
+      const prevY = p.y;
       const prevZ = p.z;
       const gravity = p.kind === 'toxic_glob' ? 540 : 480;
       p.x += p.vx * dt;
@@ -3408,33 +3489,38 @@ export class GameEngine {
       }
       if (blockedByBarrier) continue;
 
-      // Swept 4-substep hit check with exact stickman head/torso bounds (unitTopZ = 64*s, headThreshold = 46*s)!
+      // Swept 4-substep hit check aligned with visual screen-Y projection & crawling hurtbox height!
       for (const u of this.units) {
         if (u.team !== enemyTeam || u.state === 'dead' || u.state === 'garrisoned' || u.state === 'rising') continue;
         const s = u.sizeScale * (u.unitScaleOverride ?? 1);
-        const hitRadiusX = 26 * s;
-        const unitBottomZ = Math.max(-12, u.jumpZ - 12);
-        const unitTopZ = 70 * s + u.jumpZ;
+        const isGiant = UNIT_STATS[u.type].role === 'giant' || UNIT_STATS[u.type].role === 'boss';
+        const hitRadiusX = (isGiant ? 32 : 24) * s;
+        const unitBottomZ = Math.max(-8, u.jumpZ - 8);
+        const unitTopZ = (u.isCrawling ? 26 : 68) * s + u.jumpZ;
         let hitX = p.x;
         let hitZ = p.z;
         let hit = false;
         for (let step = 1; step <= 4; step++) {
           const frac = step / 4;
           const sx = prevX + (p.x - prevX) * frac;
+          const sy = prevY + (p.y - prevY) * frac;
           const sz = prevZ + (p.z - prevZ) * frac;
-          if (Math.abs(sx - u.x) <= hitRadiusX && sz >= unitBottomZ && sz <= unitTopZ) {
+          // Convert projectile's screen-Y height into the unit's ground-plane Z so hits match visuals 1:1!
+          const relZ = sz + (u.y - sy) * groundBandH;
+          if (Math.abs(sx - u.x) <= hitRadiusX && relZ >= unitBottomZ && relZ <= unitTopZ) {
             hit = true;
             hitX = sx;
-            hitZ = sz;
+            hitZ = relZ;
             break;
           }
         }
         if (hit) {
-          // Exact head/crown zone: 52*s..70*s (prevents shoulder hits at 46..51*s counting as headshots!)
-          // Remove AI 35% RNG; ONLY UC arrows/fire_arrows can headshot (NEVER thrown spears or toxic globs!)
-          const headThreshold = u.jumpZ + 52 * s;
+          // Exact head/crown zone: 50*s..68*s (crawling zombies cannot be headshot at standing height!)
+          // ONLY UC arrows/fire_arrows can headshot (NEVER thrown spears or toxic globs!)
+          const headThreshold = u.jumpZ + 50 * s;
           const isArrowKind = p.kind === 'arrow' || p.kind === 'fire_arrow';
           const isHeadshot =
+            !u.isCrawling &&
             Boolean(UNIT_STATS[u.type].headshotVulnerable) &&
             u.type !== 'meric' &&
             isArrowKind &&

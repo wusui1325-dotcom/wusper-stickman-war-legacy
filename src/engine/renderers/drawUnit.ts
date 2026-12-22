@@ -468,25 +468,45 @@ export function drawStickmanUnit(
       ? 9.0 * Math.sin(summonP * Math.PI)
       : 0;
 
-  // Spearton Headbutt, Spear Throw & Overhand Spear Thrust torso lunge
+  // Order Spearton Running vs Walking vs Shield-Wall vs Block-Attack vs Headbutt vs Spear Throw!
+  const isOrderSpearton =
+    u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton';
+  const speartonRunning =
+    isOrderSpearton && walking && !u.isBlocking && !isHeadbutt && !spearThrowActive && (u.effectiveMoveSpeed ?? u.moveSpeed) > 96;
+  const speartonBlockWalking = isOrderSpearton && walking && u.isBlocking && !isHeadbutt && !spearThrowActive;
+  const speartonBlockAttacking = isOrderSpearton && u.isBlocking && u.state === 'attack' && !isHeadbutt && !spearThrowActive;
+
+  // 1:1 SW:L Spearton torso lean across all 9 actions
   const speartonLean = isHeadbutt
-    ? hbP < 0.28
-      ? -6.5 * smoothstep(hbP / 0.28)
-      : hbP < 0.52
-      ? -6.5 + 20.5 * ((hbP - 0.28) / 0.24)
-      : 14.0 * (1 - (hbP - 0.52) / 0.48)
+    ? hbP < 0.26
+      ? -7.8 * smoothstep(hbP / 0.26)
+      : hbP < 0.50
+      ? -7.8 + 25.0 * smoothstep((hbP - 0.26) / 0.24)
+      : 17.2 * (1 - smoothstep((hbP - 0.50) / 0.50))
     : spearThrowActive
-    ? spearThrowP < 0.45
-      ? -7.5 * smoothstep(spearThrowP / 0.45)
-      : spearThrowP < 0.6
-      ? -7.5 + 17.5 * ((spearThrowP - 0.45) / 0.15)
-      : 10.0 * (1 - (spearThrowP - 0.6) / 0.4)
+    ? spearThrowP < 0.44
+      ? -9.5 * smoothstep(spearThrowP / 0.44)
+      : spearThrowP < 0.58
+      ? -9.5 + 22.0 * ((spearThrowP - 0.44) / 0.14)
+      : 12.5 * (1 - smoothstep((spearThrowP - 0.58) / 0.42))
+    : speartonBlockAttacking
+    ? atkP < 0.28
+      ? 2.2 - 1.8 * smoothstep(atkP / 0.28)
+      : atkP < 0.52
+      ? 0.4 + 6.4 * ((atkP - 0.28) / 0.24)
+      : 6.8 - 4.6 * smoothstep((atkP - 0.52) / 0.48)
     : isSpeartonClass && u.state === 'attack'
     ? atkP < 0.28
-      ? -3.8 * smoothstep(atkP / 0.28)
-      : atkP < 0.5
-      ? -3.8 + 11.2 * ((atkP - 0.28) / 0.22)
-      : 7.4 * (1 - (atkP - 0.5) / 0.5)
+      ? -4.6 * smoothstep(atkP / 0.28)
+      : atkP < 0.50
+      ? -4.6 + (u.attackVariant === 1 ? 15.2 : 12.4) * ((atkP - 0.28) / 0.22)
+      : (u.attackVariant === 1 ? 10.6 : 7.8) * (1 - smoothstep((atkP - 0.50) / 0.50))
+    : speartonRunning
+    ? 6.8 + Math.sin(walkPhase * 2) * 1.1
+    : speartonBlockWalking
+    ? 3.8 + Math.sin(walkPhase * 2) * 0.7
+    : isOrderSpearton && u.isBlocking
+    ? 3.2
     : 0;
 
   // Swordwrath / Clubman / Minion aggressive crouched sprint & 3-hit combo lunge
@@ -587,9 +607,23 @@ export function drawStickmanUnit(
   const kneelDrop = isKneelingSummon ? Math.sin(summonP * Math.PI) * 12.5 : 0;
 
   const landingCrouch = landingP > 0 ? Math.sin(landingP * Math.PI) * 9.5 : 0;
+  const speartonActionCrouch = isHeadbutt
+    ? hbP < 0.26
+      ? 4.2 * smoothstep(hbP / 0.26)
+      : hbP < 0.52
+      ? 4.2 + 5.8 * smoothstep((hbP - 0.26) / 0.26)
+      : 10.0 * (1 - smoothstep((hbP - 0.52) / 0.48))
+    : spearThrowActive
+    ? 4.8 * Math.sin(spearThrowP * Math.PI)
+    : speartonRunning
+    ? 3.4
+    : isOrderSpearton && u.state === 'attack' && !u.isBlocking
+    ? (u.attackVariant === 1 ? 5.2 : 2.6) * Math.sin(atkP * Math.PI)
+    : 0;
   const crouch =
     (u.type === 'pouncer_dead' ? (isPouncing ? 9 : walking ? 8.5 + Math.abs(walkCycle) * 2.5 : 7.5) : 0) +
-    (u.isBlocking && !isMinion ? (isSpeartonClass ? 8.5 : 5.0) : 0) +
+    (u.isBlocking && !isMinion ? (isSpeartonClass ? (speartonBlockWalking ? 9.0 : 9.6) : 5.0) : 0) +
+    speartonActionCrouch +
     (isSwordClass && !isMinion && walking ? 4.8 : isSwordClass && u.state === 'idle' ? 2.0 : 0) +
     (isMinion ? 4.0 : 0) +
     (isMinerActivelyMining && mineCycle >= 0.44 && mineCycle <= 0.66 ? 3.5 : 0) +
@@ -752,6 +786,12 @@ export function drawStickmanUnit(
     ? 9.6
     : isMinerRetreating
     ? 14.0
+    : speartonRunning
+    ? 14.2
+    : speartonBlockWalking
+    ? 7.4
+    : isOrderSpearton
+    ? 10.2
     : 11.8;
   const legSwing = walking ? walkCycle * strideAmp : isArchidonClass || isSpeartonClass ? 7.2 : 5.8;
 
@@ -821,28 +861,57 @@ export function drawStickmanUnit(
       ctx.stroke();
       ctx.restore();
     }
+  } else if (isOrderSpearton && isHeadbutt) {
+    // 1:1 SW:L Spearton Headbutt lunge: lift front foot on coil -> deep forward plant & trailing drive leg on ram!
+    const ramT =
+      hbP < 0.26
+        ? -0.35 * smoothstep(hbP / 0.26)
+        : hbP < 0.52
+        ? -0.35 + 1.35 * smoothstep((hbP - 0.26) / 0.26)
+        : 1.0 * (1 - smoothstep((hbP - 0.52) / 0.48));
+    const backFootX = hipX - 8.5 - Math.max(0, ramT) * 7.5;
+    const frontFootX = hipX + 7.5 + Math.max(0, ramT) * 8.0;
+    const frontLift = hbP < 0.28 ? Math.sin((hbP / 0.28) * Math.PI) * 5.0 : 0;
+    drawIKLeg(ctx, hipX, hipY, backFootX, -2.8, femurLen, tibiaLen, footLen, Math.max(0, ramT) * 0.34);
+    drawIKLeg(ctx, hipX, hipY, frontFootX, -2.8 - frontLift, femurLen, tibiaLen, footLen, 0);
+  } else if (isOrderSpearton && spearThrowActive) {
+    // 1:1 SW:L Spearton Javelin Throw stance: wide braced front plant + back drive leg lifting heel on release!
+    const brace = Math.sin(clamp(spearThrowP, 0, 1) * Math.PI);
+    const releaseHeel = spearThrowP > 0.44 && spearThrowP < 0.78 ? Math.sin(((spearThrowP - 0.44) / 0.34) * Math.PI) : 0;
+    drawIKLeg(ctx, hipX, hipY, hipX - 9.5 - brace * 4.5, -2.8 - releaseHeel * 3.2, femurLen, tibiaLen, footLen, releaseHeel * 0.38);
+    drawIKLeg(ctx, hipX, hipY, hipX + 9.0 + brace * 6.5, -2.8, femurLen, tibiaLen, footLen, 0);
   } else {
+    const atkLunge =
+      isOrderSpearton && u.state === 'attack' && !u.isBlocking
+        ? (u.attackVariant === 1 ? 6.5 : 3.8) * Math.sin(atkP * Math.PI)
+        : 0;
     const stanceW = u.isBlocking && !isMinion
-      ? 9.5
+      ? isOrderSpearton
+        ? 11.2
+        : 9.5
       : isGiantClass
       ? 8.2
       : isSwordClass && u.state === 'idle'
       ? 7.8
       : 6.4;
     const zombieDrag = isZombieClass && !isGiantClass && walking ? -3.0 : 0;
-    const backFootX = hipX - (walking ? legSwing : stanceW) + zombieDrag;
-    const frontFootX = hipX + (walking ? legSwing : stanceW + 1.2);
+    const backFootX = hipX - (walking ? legSwing : stanceW) + zombieDrag - atkLunge * 0.45;
+    const frontFootX = hipX + (walking ? legSwing : stanceW + 1.2) + atkLunge;
     const liftAmp = isGiantClass
       ? 6.8
       : u.type === 'pouncer_dead'
       ? 8.0
       : isSwordClass
       ? 6.6
+      : speartonRunning
+      ? 6.8
+      : speartonBlockWalking
+      ? 3.0
       : isMageClass
       ? 2.6
       : isZombieClass
       ? 3.0
-      : 4.8;
+      : 4.4;
     const backLift = walking ? Math.max(0, -walkCycle) * (isZombieClass ? liftAmp * 0.45 : liftAmp) : 0;
     const frontLift = walking ? Math.max(0, walkCycle) * liftAmp : 0;
     // Ankle-roll pitch: planted = 0, trailing push-off heel lifts (+0.32), lifted swing foot pitches gently (+0.16)
@@ -945,10 +1014,14 @@ export function drawStickmanUnit(
     ctx.fill();
   }
 
-  // Official extracted zombie skull/brain wounds (giant_dead uses deadBrain, NOT pouncerBrain!)
+  // Official extracted zombie skull/brain wounds (including standing toxic_dead; giant_dead uses deadBrain!)
   if (
     bloodEnabled &&
-    (u.type === 'dead' || u.type === 'riser_dead' || u.type === 'pouncer_dead' || u.type === 'giant_dead')
+    (u.type === 'dead' ||
+      u.type === 'riser_dead' ||
+      u.type === 'toxic_dead' ||
+      u.type === 'pouncer_dead' ||
+      u.type === 'giant_dead')
   ) {
     const brainUrl =
       u.type === 'riser_dead'
@@ -991,14 +1064,15 @@ export function drawStickmanUnit(
     }
   }
 
-  // Expressive glowing eyes for skins & Madness
+  // Expressive glowing eyes for Order skins & Madness (NEVER paint Order-Undead cyan eyes onto real Deads!)
   if (
     u.madnessTimer > 0 ||
-    visualSkin === 'vamp' ||
-    visualSkin === 'voltaic' ||
-    visualSkin === 'lava' ||
-    visualSkin === 'pyroblaze' ||
-    visualSkin === 'undead'
+    (!isDeadUnit &&
+      (visualSkin === 'vamp' ||
+        visualSkin === 'voltaic' ||
+        visualSkin === 'lava' ||
+        visualSkin === 'pyroblaze' ||
+        visualSkin === 'undead'))
   ) {
     ctx.fillStyle =
       u.madnessTimer > 0
@@ -1020,6 +1094,17 @@ export function drawStickmanUnit(
   if (archidonAiming) {
     ctx.translate(headX, headY);
     ctx.rotate(-archAimAngle * 0.65);
+    ctx.translate(-headX, -headY);
+  } else if (isOrderSpearton && isHeadbutt) {
+    // Tilt Corinthian helmet forward into a battering-ram strike during Headbutt!
+    const ramTilt =
+      hbP < 0.26
+        ? -0.26 * smoothstep(hbP / 0.26)
+        : hbP < 0.52
+        ? -0.26 + 0.78 * smoothstep((hbP - 0.26) / 0.26)
+        : 0.52 * (1 - smoothstep((hbP - 0.52) / 0.48));
+    ctx.translate(headX, headY);
+    ctx.rotate(ramTilt);
     ctx.translate(-headX, -headY);
   }
   drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);

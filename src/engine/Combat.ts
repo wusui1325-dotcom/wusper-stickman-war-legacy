@@ -203,10 +203,11 @@ export function applyDamageToUnit(
     dmg *= 1.3;
   }
 
-  // Authentic SW:L Backstab Multiplier (1.5x-1.8x when a melee attacker strikes from behind!)
+  // Authentic SW:L Backstab Multiplier (1.5x-1.8x when a melee attacker strikes clearly from behind!)
   let isBackstab = false;
   if (attacker && !opts.isRanged && !opts.isMagic && !opts.fromSkinProc && rawDamage > 0) {
-    const behindTarget = Math.sign(target.x - attacker.x) === target.facing && attacker.facing === target.facing;
+    const behindDist = (target.x - attacker.x) * target.facing;
+    const behindTarget = behindDist > 12 && attacker.facing === target.facing;
     if (behindTarget && targetStats.role !== 'boss') {
       isBackstab = true;
       const backstabMult =
@@ -248,7 +249,7 @@ export function applyDamageToUnit(
     const incomingFromFront =
       opts.projectileVx !== undefined
         ? Math.sign(opts.projectileVx) === -target.facing
-        : !attacker || Math.sign(attacker.x - target.x) === target.facing;
+        : !attacker || (attacker.x - target.x) * target.facing >= -10;
 
     if (incomingFromFront) {
       if (target.isBlocking && isSpeartonType) {

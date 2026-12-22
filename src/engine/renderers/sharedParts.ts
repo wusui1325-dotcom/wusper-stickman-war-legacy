@@ -697,19 +697,29 @@ export function drawTorsoSkinAndWounds(
   // Official extracted SW:L Zombie torso ribcage wound PNGs rotated along torso vector (respecting bloodEnabled!)
   if (bloodEnabled && isDeadUnit && u.type !== 'kai_rider') {
     if (u.type === 'deadkai') {
-      // Subtle cyan-black undead slash cuts across Deadkai torso
-      ctx.save();
-      ctx.translate(midX, midY);
-      ctx.rotate(torsoAngle);
-      ctx.strokeStyle = '#0c151c';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-4, -5);
-      ctx.lineTo(4, -2);
-      ctx.moveTo(-3, 2);
-      ctx.lineTo(3, 5);
-      ctx.stroke();
-      ctx.restore();
+      const cutImg = getLoadedImage(ASSETS.equip.deadkaiCut);
+      if (cutImg) {
+        const dh = 16;
+        const dw = dh * (cutImg.naturalWidth / Math.max(1, cutImg.naturalHeight));
+        ctx.save();
+        ctx.translate(midX, midY);
+        ctx.rotate(torsoAngle);
+        ctx.drawImage(cutImg, -dw * 0.5, -dh * 0.5, dw, dh);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.translate(midX, midY);
+        ctx.rotate(torsoAngle);
+        ctx.strokeStyle = '#0c151c';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-4, -5);
+        ctx.lineTo(4, -2);
+        ctx.moveTo(-3, 2);
+        ctx.lineTo(3, 5);
+        ctx.stroke();
+        ctx.restore();
+      }
     } else {
       const ribUrl =
         u.type === 'riser_dead'
@@ -735,8 +745,8 @@ export function drawTorsoSkinAndWounds(
     }
   }
 
-  // Skin-specific torso markings
-  if (visualSkin === 'undead') {
+  // Skin-specific torso markings (NEVER paint Order-Undead skin rib lines on real Deads!)
+  if (!isDeadUnit && visualSkin === 'undead') {
     ctx.strokeStyle = '#e5dec6';
     ctx.lineWidth = 1.9;
     for (let r = 0; r < 3; r++) {

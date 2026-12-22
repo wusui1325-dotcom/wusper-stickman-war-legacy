@@ -485,6 +485,7 @@ export interface BattleUnit {
   attackRange: number;
   attackCooldown: number;
   attackTimer: number;
+  lastAttackCooldownMax?: number;
   moveSpeed: number;
   sizeScale: number;
   unitScaleOverride?: number; // Hacker.exe size hacks & Giant Statue +20% scale
@@ -527,6 +528,8 @@ export interface BattleUnit {
   summonCooldown: number;
   pounceCooldown: number;
   isBlocking: boolean;
+  isOverheadBlock?: boolean;
+  overheadBlockBlend?: number;
   blockChance: number;
   weaponTier: number;
   armorTier: number;
