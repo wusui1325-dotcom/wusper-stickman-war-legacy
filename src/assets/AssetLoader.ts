@@ -179,6 +179,16 @@ export const ASSETS = {
     mericStaff: '/assets/units/eq_meric_staff.png',
     nativeSpear: '/assets/units/eq_native_spear.png',
     nativeShield: '/assets/units/eq_native_shield.png',
+    deadBrain: '/assets/units/eq_dead_brain.png',
+    deadRibs: '/assets/units/eq_dead_ribs.png',
+    riserBrain: '/assets/units/eq_riser_brain.png',
+    riserRibs: '/assets/units/eq_riser_ribs.png',
+    riserMound: '/assets/units/eq_riser_mound.png',
+    toxicDeadPack: '/assets/units/eq_toxic_dead_pack.png',
+    toxicDeadRibs: '/assets/units/eq_toxic_dead_ribs.png',
+    pouncerBrain: '/assets/units/eq_pouncer_brain.png',
+    pouncerRibs: '/assets/units/eq_pouncer_ribs.png',
+    speartonDeadRibs: '/assets/units/eq_spearton_dead_ribs.png',
   },
   // Official extracted transparent equipment pieces per skin!
   skinPicks: {

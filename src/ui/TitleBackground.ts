@@ -567,125 +567,34 @@ function renderEndlessDeadsBackdrop(
     ctx.fill();
   }
 
-  // Detailed Multi-Variant Rising Dead Horde along bottom edge (Normal, Toxic, Spearton Dead, Giant Dead!)
-  const zombieCount = Math.max(10, Math.floor(w / 82));
+  // Official Stick War: Legacy Zombie Horde along bottom edge (real official transparent sprites!)
+  const zombieSprites = [
+    { url: ASSETS.unitSprites.dead, scale: 1.0 },
+    { url: ASSETS.unitSprites.riser_dead, scale: 0.78 },
+    { url: ASSETS.unitSprites.toxic_dead, scale: 1.06 },
+    { url: ASSETS.unitSprites.pouncer_dead, scale: 1.02 },
+    { url: ASSETS.unitSprites.spearton_dead, scale: 1.12 },
+    { url: ASSETS.unitSprites.deadkai, scale: 1.16 },
+    { url: ASSETS.unitSprites.kai_rider, scale: 1.48 },
+  ];
+  const zombieCount = Math.max(7, Math.floor(w / 145));
   for (let i = 0; i < zombieCount; i++) {
-    const zx = (i + 0.5) * (w / zombieCount) + Math.sin(i * 3.1) * 18;
-    const sway = Math.sin(t * 2.1 + i * 1.37) * 5.5;
-    const variant = i % 5; // 0: classic, 1: wounded, 2: toxic, 3: spearton_dead, 4: giant_dead
-    const isGiant = variant === 4;
-    const zy = h * (isGiant ? 0.74 : 0.79) + (i % 3) * 20;
-    const headR = isGiant ? 23 : 15 + (i % 3) * 3.5;
-
-    const skinFill =
-      variant === 2 ? '#293e28' : variant === 1 ? '#3e332a' : variant === 3 ? '#2e3133' : '#2a2d2b';
-    const armDir = i % 2 === 0 ? -1 : 1;
+    const spec = zombieSprites[i % zombieSprites.length];
+    const zImg = getLoadedImage(spec.url);
+    if (!zImg) continue;
+    const zx = (i + 0.5) * (w / zombieCount) + Math.sin(i * 2.9) * 18;
+    const sway = Math.sin(t * 1.9 + i * 1.37) * 4;
+    const baseH = Math.min(h * 0.34, 210) * spec.scale;
+    const drawW = baseH * (zImg.naturalWidth / zImg.naturalHeight);
+    const drawH = baseH;
+    const facing = i % 3 === 0 ? -1 : 1;
+    const groundOffset = spec.url === ASSETS.unitSprites.riser_dead ? 6 : 16;
 
     ctx.save();
-    // Shoulders / hunched silhouette
-    ctx.fillStyle = skinFill;
-    ctx.strokeStyle = '#090a09';
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.ellipse(zx + sway * 0.2, zy + headR * 1.45, headR * (isGiant ? 1.75 : 1.32), headR * 1.25, 0, Math.PI, Math.PI * 2);
-    ctx.lineTo(zx + headR * 1.8, h + 10);
-    ctx.lineTo(zx - headR * 1.8, h + 10);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Reaching clawing arm
-    const armEndX = zx + armDir * (isGiant ? 34 : 24) + sway;
-    const armEndY = zy - (isGiant ? 46 : 36) + Math.sin(t * 2.8 + i) * 4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(zx + armDir * headR * 0.7, zy + headR * 0.7);
-    ctx.quadraticCurveTo(zx + armDir * 30 + sway, zy - 6, armEndX, armEndY);
-    ctx.lineWidth = isGiant ? 13 : 9.5;
-    ctx.strokeStyle = '#0a0b0a';
-    ctx.stroke();
-    ctx.lineWidth = isGiant ? 8 : 5.5;
-    ctx.strokeStyle = skinFill;
-    ctx.stroke();
-
-    // Clawed fingers
-    ctx.lineWidth = 2.4;
-    ctx.strokeStyle = '#0a0b0a';
-    for (let fg = -1; fg <= 1; fg++) {
-      ctx.beginPath();
-      ctx.moveTo(armEndX, armEndY);
-      ctx.lineTo(armEndX + armDir * 5 + fg * 4.5, armEndY - 8 + Math.abs(fg) * 2);
-      ctx.stroke();
-    }
-
-    // Head
-    const hx = zx + sway * 0.4;
-    ctx.fillStyle = skinFill;
-    ctx.strokeStyle = '#090a09';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(hx, zy, headR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Variant details: Spearton cracked helm / Wounded exposed skull / Toxic pustules
-    if (variant === 3) {
-      ctx.fillStyle = '#474c52';
-      ctx.strokeStyle = '#121416';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(hx, zy - 2, headR + 2, Math.PI * 1.05, Math.PI * 1.95);
-      ctx.lineTo(hx + headR * 0.7, zy + 4);
-      ctx.lineTo(hx - headR * 0.7, zy + 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Broken crest
-      ctx.fillStyle = '#6e1b18';
-      ctx.beginPath();
-      ctx.moveTo(hx - 4, zy - headR - 1);
-      ctx.lineTo(hx + 3, zy - headR - 14);
-      ctx.lineTo(hx + 9, zy - headR - 3);
-      ctx.closePath();
-      ctx.fill();
-    } else if (variant === 1) {
-      // Exposed bone crack on brow
-      ctx.fillStyle = '#c8bca2';
-      ctx.beginPath();
-      ctx.ellipse(hx + headR * 0.32, zy - headR * 0.35, headR * 0.3, headR * 0.22, -0.35, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#7c1a16';
-      ctx.beginPath();
-      ctx.arc(hx + headR * 0.34, zy - headR * 0.32, headR * 0.14, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (variant === 2) {
-      // Toxic Dead green bio-glow spots
-      ctx.fillStyle = 'rgba(118, 245, 58, 0.55)';
-      ctx.beginPath();
-      ctx.arc(hx - headR * 0.42, zy - headR * 0.3, 3.2, 0, Math.PI * 2);
-      ctx.arc(hx + headR * 0.48, zy + headR * 0.25, 2.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Glowing eerie eyes (toxic neon green, crimson boss/spearton, or pale undead yellow-white)
-    const eyeCol = variant === 2 ? '#80ff38' : variant === 3 || isGiant ? '#ff3c28' : '#f0f7cc';
-    ctx.fillStyle = eyeCol;
-    ctx.shadowColor = eyeCol;
-    ctx.shadowBlur = 7;
-    ctx.beginPath();
-    ctx.ellipse(hx - headR * 0.3, zy - 2, headR * 0.24, headR * 0.14, 0.26, 0, Math.PI * 2);
-    ctx.ellipse(hx + headR * 0.34, zy - 2, headR * 0.24, headR * 0.14, -0.26, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Snarling teeth mouth
-    ctx.fillStyle = '#0c0d0c';
-    ctx.beginPath();
-    ctx.ellipse(hx + 1, zy + headR * 0.42, headR * 0.36, headR * 0.18, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#d4ccb4';
-    ctx.fillRect(hx - 4, zy + headR * 0.3, 2.5, 3.5);
-    ctx.fillRect(hx + 2, zy + headR * 0.3, 2.5, 3.5);
+    ctx.globalAlpha = 0.86 + flash * 0.14;
+    ctx.translate(zx + sway, h + groundOffset);
+    ctx.scale(facing, 1);
+    ctx.drawImage(zImg, -drawW * 0.5, -drawH, drawW, drawH);
     ctx.restore();
   }
 

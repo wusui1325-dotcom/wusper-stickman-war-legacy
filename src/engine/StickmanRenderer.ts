@@ -1047,9 +1047,20 @@ export function drawStickmanUnit(
     time
   );
 
-  // ---- 8. ARCHIDON QUIVER SLUNG BEHIND BACK (100% OFFICIAL QUIVER PNGs FOR ALL 10 SKINS + CLASSIC LV0-3 + GOLDEN!) ----
+  // ---- 8. ARCHIDON QUIVER & TOXIC DEAD TOXIN CANISTER SLUNG BEHIND BACK ----
   if (isArchidonClass) {
     drawArchidonQuiver(ctx, u, visualSkin, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit);
+  }
+  if (u.type === 'toxic_dead') {
+    const tdPack = getLoadedImage(ASSETS.equip.toxicDeadPack);
+    if (tdPack) {
+      const dh = 36;
+      const dw = dh * (tdPack.naturalWidth / tdPack.naturalHeight);
+      ctx.save();
+      ctx.translate(shoulderX - 11, shoulderY + 7);
+      ctx.drawImage(tdPack, -dw * 0.55, -dh * 0.52, dw, dh);
+      ctx.restore();
+    }
   }
 
   // ---- 9. CRISP PROPORTIONAL HEAD + EXPRESSIVE EYES / WOUNDS / SKULL FACES ----
@@ -1058,31 +1069,30 @@ export function drawStickmanUnit(
   ctx.arc(headX, headY, headR, 0, Math.PI * 2);
   ctx.fill();
 
-  // Zombie brain bite wound at back-top of skull (matching dead.png / pouncer_dead.png / riser_dead.png!)
+  // Official extracted zombie skull/brain wounds (eq_dead_brain.png / eq_riser_brain.png / eq_pouncer_brain.png!)
   if (
     bloodEnabled &&
     (u.type === 'dead' || u.type === 'riser_dead' || u.type === 'pouncer_dead' || u.type === 'giant_dead')
   ) {
-    ctx.save();
-    ctx.fillStyle = '#c42442';
-    ctx.beginPath();
-    ctx.arc(headX - headR * 0.22, headY - headR * 0.58, headR * 0.48, Math.PI * 0.85, Math.PI * 1.95);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#ff7d9e';
-    ctx.beginPath();
-    ctx.arc(headX - headR * 0.16, headY - headR * 0.65, headR * 0.25, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Toxic Dead glowing green pustules
-  if (u.type === 'toxic_dead') {
-    ctx.fillStyle = '#90ff2e';
-    ctx.beginPath();
-    ctx.arc(headX + 3.5, headY + 1.5, 1.9, 0, Math.PI * 2);
-    ctx.arc(shoulderX + 2.5, shoulderY + 6, 2.2, 0, Math.PI * 2);
-    ctx.fill();
+    const brainUrl =
+      u.type === 'riser_dead'
+        ? ASSETS.equip.riserBrain
+        : u.type === 'pouncer_dead' || u.type === 'giant_dead'
+        ? ASSETS.equip.pouncerBrain
+        : ASSETS.equip.deadBrain;
+    const brainImg = getLoadedImage(brainUrl);
+    if (brainImg) {
+      const dh =
+        u.type === 'dead'
+          ? headR * 0.86
+          : u.type === 'riser_dead'
+          ? headR * 1.48
+          : headR * 1.38;
+      const dw = dh * (brainImg.naturalWidth / brainImg.naturalHeight);
+      const bx = u.type === 'riser_dead' ? headX - dw * 0.56 : headX - dw * 0.48;
+      const by = u.type === 'dead' ? headY - headR * 1.05 : headY - headR * 1.08;
+      ctx.drawImage(brainImg, bx, by, dw, dh);
+    }
   }
 
   // Deadkai grinning skull face (official extracted eq_deadkai_skull.png!)
@@ -1105,9 +1115,8 @@ export function drawStickmanUnit(
     }
   }
 
-  // Expressive glowing eyes for skins, Madness, & Pouncer Dead
+  // Expressive glowing eyes for skins & Madness
   if (
-    u.type === 'pouncer_dead' ||
     u.madnessTimer > 0 ||
     visualSkin === 'vamp' ||
     visualSkin === 'voltaic' ||
@@ -1118,8 +1127,6 @@ export function drawStickmanUnit(
     ctx.fillStyle =
       u.madnessTimer > 0
         ? '#ff2a18'
-        : u.type === 'pouncer_dead'
-        ? '#ffe838'
         : visualSkin === 'vamp'
         ? '#35f3ff'
         : visualSkin === 'voltaic'
@@ -1305,42 +1312,15 @@ function drawRiserDirtMound(
   cx: number,
   groundY: number,
   s: number,
-  riseProgress: number,
-  time: number
+  _riseProgress: number,
+  _time: number
 ): void {
+  const moundImg = getLoadedImage(ASSETS.equip.riserMound);
+  if (!moundImg) return;
   ctx.save();
-  // Layered dark-brown heaped dirt mound (exact riser_dead.png!)
-  ctx.fillStyle = '#633c1b';
-  ctx.strokeStyle = '#38200c';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(cx - 28 * s, groundY + 4);
-  ctx.quadraticCurveTo(cx - 18 * s, groundY - 12 * s, cx - 4 * s, groundY - 14 * s);
-  ctx.quadraticCurveTo(cx + 12 * s, groundY - 15 * s, cx + 29 * s, groundY + 4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Lighter warm earth crest highlight
-  ctx.fillStyle = '#8b572a';
-  ctx.beginPath();
-  ctx.ellipse(cx - 2 * s, groundY - 5 * s, 18 * s, 6 * s, 0, Math.PI, Math.PI * 2);
-  ctx.fill();
-
-  // Scattered flying soil clods around base
-  ctx.fillStyle = '#523015';
-  for (let i = 0; i < 6; i++) {
-    const t = (riseProgress * 1.4 + i * 0.21) % 1;
-    const ang = -Math.PI * 0.15 - (i / 5) * Math.PI * 0.7;
-    const dist = (14 + t * 18) * s;
-    const bx = cx + Math.cos(ang) * dist;
-    const by = groundY - Math.sin(-ang) * (8 + Math.sin(t * Math.PI) * 14) * s + 2;
-    ctx.beginPath();
-    ctx.arc(bx, by, (2.2 + (i % 2)) * s, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // Suppress unused warning if needed
-  void time;
+  const dw = 78 * s;
+  const dh = dw * (moundImg.naturalHeight / moundImg.naturalWidth);
+  ctx.drawImage(moundImg, cx - dw * 0.5, groundY - dh * 0.72, dw, dh);
   ctx.restore();
 }
 
@@ -2127,17 +2107,19 @@ function drawCrawlingDead(
       ctx.drawImage(tdHelm, hx - dw * 0.5, hy - dh * 0.58, dw, dh);
     }
   } else if (bloodEnabled) {
-    ctx.fillStyle = '#c42442';
-    ctx.beginPath();
-    ctx.arc(hx - 2, hy - 4, 3.2, Math.PI * 0.9, Math.PI * 2);
-    ctx.fill();
+    const bUrl =
+      u.type === 'riser_dead'
+        ? ASSETS.equip.riserBrain
+        : u.type === 'pouncer_dead'
+        ? ASSETS.equip.pouncerBrain
+        : ASSETS.equip.deadBrain;
+    const bImg = getLoadedImage(bUrl);
+    if (bImg) {
+      const dh = u.type === 'dead' ? 6.5 : 10.5;
+      const dw = dh * (bImg.naturalWidth / bImg.naturalHeight);
+      ctx.drawImage(bImg, hx - dw * 0.52, hy - 7.8, dw, dh);
+    }
   }
-
-  // Glowing undead eye
-  ctx.fillStyle = accentColor;
-  ctx.beginPath();
-  ctx.arc(hx + 3.4, hy - 0.8, 1.9, 0, Math.PI * 2);
-  ctx.fill();
 
   // Near pulling / slashing arm
   ctx.strokeStyle = bodyColor;
@@ -2289,28 +2271,31 @@ function drawTorsoSkinAndWounds(
   const midX = (hipX + shoulderX) * 0.5;
   const midY = (hipY + shoulderY) * 0.5;
 
-  // Authentic SW:L Zombie bloody torso ribcage bite wound (respecting bloodEnabled!)
+  // Official extracted SW:L Zombie torso ribcage wound PNGs (respecting bloodEnabled!)
   if (
     bloodEnabled &&
     isDeadUnit &&
     u.type !== 'deadkai' &&
     u.type !== 'kai_rider'
   ) {
-    ctx.save();
-    ctx.fillStyle = '#a81828';
-    ctx.beginPath();
-    ctx.ellipse(midX + 1.5, midY, isGiantClass ? 5.2 : 3.8, isGiantClass ? 7.5 : 5.4, 0.12, 0, Math.PI * 2);
-    ctx.fill();
-    // White exposed rib notches
-    ctx.strokeStyle = '#efe8d8';
-    ctx.lineWidth = isGiantClass ? 1.8 : 1.3;
-    for (let r = -1; r <= 1; r++) {
-      ctx.beginPath();
-      ctx.moveTo(midX - 1.5, midY + r * (isGiantClass ? 3.2 : 2.3));
-      ctx.lineTo(midX + 4.2, midY + r * (isGiantClass ? 3.2 : 2.3));
-      ctx.stroke();
+    const ribUrl =
+      u.type === 'riser_dead'
+        ? ASSETS.equip.riserRibs
+        : u.type === 'toxic_dead'
+        ? ASSETS.equip.toxicDeadRibs
+        : u.type === 'pouncer_dead'
+        ? ASSETS.equip.pouncerRibs
+        : u.type === 'spearton_dead' || u.type === 'giant_spearton_dead'
+        ? ASSETS.equip.speartonDeadRibs
+        : u.type === 'giant_dead'
+        ? ASSETS.equip.pouncerRibs
+        : ASSETS.equip.deadRibs;
+    const ribImg = getLoadedImage(ribUrl);
+    if (ribImg) {
+      const dh = isGiantClass ? 22 : 16.5;
+      const dw = dh * (ribImg.naturalWidth / ribImg.naturalHeight);
+      ctx.drawImage(ribImg, midX - dw * 0.45, midY - dh * 0.52, dw, dh);
     }
-    ctx.restore();
   }
 
   // Skin-specific torso markings
@@ -5451,7 +5436,13 @@ function getPreviewAssetUrls(unitType: BattleUnit['type'], skin: SkinId): string
   } else if (unitType === 'minion') {
     urls.push(ASSETS.equip.minionHelm, ASSETS.equip.minionBlade);
   } else if (unitType === 'toxic_dead') {
-    urls.push(ASSETS.equip.toxicDeadHelm);
+    urls.push(ASSETS.equip.toxicDeadHelm, ASSETS.equip.toxicDeadPack, ASSETS.equip.toxicDeadRibs);
+  } else if (unitType === 'dead') {
+    urls.push(ASSETS.equip.deadBrain, ASSETS.equip.deadRibs);
+  } else if (unitType === 'riser_dead') {
+    urls.push(ASSETS.equip.riserBrain, ASSETS.equip.riserRibs, ASSETS.equip.riserMound);
+  } else if (unitType === 'pouncer_dead' || unitType === 'giant_dead') {
+    urls.push(ASSETS.equip.pouncerBrain, ASSETS.equip.pouncerRibs);
   } else if (unitType === 'final_boss') {
     urls.push(ASSETS.equip.finalBossMask, ASSETS.equip.finalBossClub);
   } else if (unitType === 'griffon') {
