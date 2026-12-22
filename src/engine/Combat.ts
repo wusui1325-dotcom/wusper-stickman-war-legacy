@@ -714,17 +714,69 @@ export function handleUnitDeath(
   }
 
   victim.deathKind = deathKind;
-  const deathDur = deathKind === 'smoke' ? 0.65 : stats.role === 'giant' || stats.role === 'boss' ? 3.2 : 2.6;
+  const isGiantOrBoss = stats.role === 'giant' || stats.role === 'boss';
+  const deathDur = deathKind === 'smoke' ? 0.95 : isGiantOrBoss ? 3.6 : 2.85;
   victim.deathDuration = deathDur;
   victim.deathTimer = deathDur;
 
-  // Authentic death audio & Meric smoke puff
+  // Natural physical impact momentum so dying units stagger/slide realistically
+  if (deathKind !== 'smoke' && Math.abs(victim.vx) < 42) {
+    const pushMag = isGiantOrBoss ? 22 : isHeadshot ? 88 : 52;
+    victim.vx = (victim.deathDir ?? -victim.facing) * pushMag;
+  }
+
+  // Authentic death audio, Meric smoke puff, and restrained realistic death blood/dust
   if (victim.type === 'meric') {
     soundEngine.playMericDeath();
-    spawnParticles(ctx, victim.x, victim.y, 26, 16, 'smoke', '#e6ecf2', 115, 9, 0.72);
-    spawnParticles(ctx, victim.x, victim.y, 20, 10, 'smoke', '#424754', 90, 8, 0.65);
+    spawnParticles(ctx, victim.x, victim.y, 26, 16, 'smoke', '#e6ecf2', 115, 9, 0.78);
+    spawnParticles(ctx, victim.x, victim.y, 20, 10, 'smoke', '#424754', 90, 8, 0.72);
+    if (ctx.bloodEnabled) {
+      spawnParticles(ctx, victim.x, victim.y, 24, 3, 'blood', '#7c181d', 58, 2.2, 0.42);
+    }
   } else {
     soundEngine.playUnitDeath(isGiantAudioType(victim.type));
+    const scale = victim.sizeScale || 1;
+    const rawBlood = getUnitBloodColor(victim.type);
+    const subtleBlood = stats.isDead ? rawBlood : '#7a1519';
+    // Restrained directional crimson/ichor micro-droplets (tasteful, not overly gory)
+    spawnParticles(
+      ctx,
+      victim.x,
+      victim.y,
+      (isHeadshot ? 50 : 28) * scale,
+      isGiantOrBoss ? 10 : isHeadshot ? 8 : 6,
+      'blood',
+      subtleBlood,
+      isHeadshot ? 115 : 78,
+      isGiantOrBoss ? 3.2 : 2.3,
+      0.48
+    );
+    // Subtle turf dust kickup on fatal impact
+    spawnParticles(
+      ctx,
+      victim.x,
+      victim.y,
+      4,
+      isGiantOrBoss ? 8 : 4,
+      'smoke',
+      '#8b7c68',
+      isGiantOrBoss ? 95 : 55,
+      isGiantOrBoss ? 6.5 : 3.6,
+      0.48
+    );
+    if (ctx.bloodEnabled) {
+      ctx.addGroundDecal({
+        kind: stats.isDead ? 'undead_blood' : 'blood',
+        x: victim.x + (victim.deathDir ?? 0) * (isGiantOrBoss ? 14 : 7),
+        y: victim.y,
+        angle: (Math.random() - 0.5) * 0.4,
+        scale: isGiantOrBoss ? 1.15 : 0.78,
+        life: 20,
+        maxLife: 20,
+        color: subtleBlood,
+        unitType: victim.type,
+      });
+    }
   }
 
   // SW:L Pouncer Dead immediately resets pounce cooldown when its target dies!

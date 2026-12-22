@@ -107,8 +107,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 500,
     population: 2,
     trainTime: 12,
-    baseHp: 620,
-    baseDamage: 18,
+    baseHp: 248,
+    baseDamage: 16.2,
     attackRange: 64,
     attackCooldown: 1.67,
     moveSpeed: 98,
@@ -275,8 +275,8 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     cost: 0,
     population: 2,
     trainTime: 0,
-    baseHp: 1290,
-    baseDamage: 34,
+    baseHp: 516,
+    baseDamage: 30.6,
     attackRange: 66,
     attackCooldown: 1.67,
     moveSpeed: 108,
@@ -653,10 +653,10 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'spearton': {
-      // Spearton HP +55% (620 base) & Damage +20% (18 base), preserving +25%/lv spear & helmet x shield scaling
-      damage = [18, 22.5, 27, 31.5][upgrades.speartonSpear] ?? 18;
+      // Spearton HP -60% (248 base) & Damage -10% (16.2 base), preserving +25%/lv spear & helmet x shield scaling
+      damage = [16.2, 20.25, 24.3, 28.35][upgrades.speartonSpear] ?? 16.2;
       meleeDamage = damage;
-      hp = Math.round(620 * (1 + upgrades.speartonHelmet * 0.2) * (1 + upgrades.speartonShield * 0.1));
+      hp = Math.round(248 * (1 + upgrades.speartonHelmet * 0.2) * (1 + upgrades.speartonShield * 0.1));
       blockChance = upgrades.speartonShield * 0.1;
       weaponTier = upgrades.speartonSpear;
       armorTier = upgrades.speartonHelmet;
