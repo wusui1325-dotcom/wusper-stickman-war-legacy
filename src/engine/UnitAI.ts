@@ -38,9 +38,42 @@ export interface AIUpdateContext extends CombatContext {
   setMagikillMeleeCd: (unitId: number, cd: number) => void;
   tryActivateMericBarrier: (unit: BattleUnit) => boolean;
   onRiserEmergenceHit?: (riser: BattleUnit) => void;
+  scheduleNockAnim?: (unit: BattleUnit, delaySec: number) => void;
 }
 
 export const FORMATION_LANES = [0.16, 0.39, 0.62, 0.85] as const;
+
+/** Canonical SW:L contact progress frame shared identically by AI and User Control. */
+export function getUnitAttackHitFrame(unit: BattleUnit): number {
+  const stats = UNIT_STATS[unit.type];
+  if (stats.role === 'giant' || stats.role === 'boss') return 0.62;
+  if (stats.isRanged && !unit.isCrawling) return 0.44;
+  if (unit.type === 'magikill') return unit.attackVariant === 2 ? 0.48 : 0.52;
+  if (unit.type === 'swordwrath' || unit.type === 'elite_swordwrath') {
+    if (unit.attackVariant === 0) return 0.52; // overhead chop
+    if (unit.attackVariant === 1) return 0.48; // upward slash
+    return 0.54; // heavy cleave
+  }
+  return 0.50;
+}
+
+/** Canonical SW:L attack animation speed shared by AI and User Control. */
+export function getUnitAttackAnimSpeed(unit: BattleUnit, isUserControl = false): number {
+  const stats = UNIT_STATS[unit.type];
+  if (unit.type === 'giant' || unit.type === 'griffon' || unit.type === 'final_boss') {
+    // Differentiate slow heavy Club Smash (v=0) vs faster Corpse Slam (v=1)
+    return unit.attackVariant === 1 ? 1.1 : 0.75;
+  }
+  if (stats.role === 'giant' || stats.role === 'boss') {
+    return isUserControl ? 1.15 : 1.05;
+  }
+  if (unit.type === 'magikill') {
+    // Slow dramatic Blast raise -> slam (0.52) vs snappy 5-dmg close melee whack (v=2)
+    return unit.attackVariant === 2 ? 2.3 : 1.5;
+  }
+  if (stats.isRanged && !unit.isCrawling) return 1.45;
+  return isUserControl ? 2.75 : 2.55;
+}
 
 function getFormationTier(type: UnitType): number {
   const st = UNIT_STATS[type];
@@ -305,10 +338,14 @@ export function fireProjectileFromUnit(
     vz = 0.5 * gravity * flightTime + (Math.random() - 0.5) * 18;
   }
 
-  // Store real launch angle on BOTH AI and UC Archidons + trigger quiver-reach nock anim!
+  // Store real launch angle on BOTH AI and UC Archidons; delay quiver-reach nock by 0.14s so string twang plays cleanly!
   if (kind === 'arrow' || kind === 'fire_arrow') {
     shooter.aimAngle = Math.max(-0.22, Math.min(1.18, Math.atan2(vz, Math.max(1, Math.abs(vx)))));
-    shooter.nockAnimTimer = 0.28;
+    if (ctx.scheduleNockAnim) {
+      ctx.scheduleNockAnim(shooter, 0.14);
+    } else {
+      shooter.nockAnimTimer = 0.28;
+    }
   }
 
   let dmg = shooter.damage;
@@ -319,6 +356,7 @@ export function fireProjectileFromUnit(
   }
 
   const scale = shooter.sizeScale * (shooter.unitScaleOverride ?? 1);
+  const launchZ = (kind === 'arrow' || kind === 'fire_arrow' ? 50 : kind === 'spear' ? 44 : 34) * scale;
   ctx.projectiles.push({
     id: ctx.nextProjectileId(),
     team: shooter.team,
@@ -328,7 +366,7 @@ export function fireProjectileFromUnit(
     kind,
     x: shooter.x + shooter.facing * 15,
     y: shooter.y,
-    z: 36 * scale,
+    z: launchZ,
     vx,
     vy: (targetY - shooter.y) * 0.4,
     vz,
@@ -381,7 +419,10 @@ export function executeUnitAttackHit(
       const curedPoison = bestAlly.poisonTimer > 0;
       bestAlly.poisonTimer = 0; // Cures Poison ONLY, NOT Burn!
       soundEngine.playMericHeal();
+      const plusColor = curedPoison ? '#ffe866' : '#4dff7f';
       spawnParticles(ctx, bestAlly.x, bestAlly.y, 26, 6, 'circle', curedPoison ? '#ffe866' : '#72f0a8', 65, 4, 0.55);
+      addFloatingText(ctx, bestAlly.x - 10, bestAlly.y, 40, '+', plusColor, 0.95, 0.72);
+      addFloatingText(ctx, bestAlly.x + 12, bestAlly.y, 52, '+', plusColor, 0.78, 0.62);
       const actualHeal = Math.round(bestAlly.hp - before);
       if (actualHeal > 0) {
         addFloatingText(ctx, bestAlly.x, bestAlly.y, 48, `+${actualHeal}`, '#66ff9e', 0.9, 0.7);
@@ -540,23 +581,37 @@ export function executeUnitAttackHit(
 
   // Giants / Boss / Griffon / Kai Rider smash!
   if (stats.isSplash || unit.type === 'kai_rider') {
-    if (unit.type === 'kai_rider') {
+    const isKaiSingle = unit.type === 'kai_rider';
+    if (isKaiSingle) {
       soundEngine.playKaiAttack();
     } else {
       soundEngine.playGiantAttack();
       soundEngine.playGiantSmash();
     }
-    ctx.shakeCamera(unit.type === 'final_boss' || unit.type === 'griffon' ? 11 : 6.5);
+    ctx.shakeCamera(
+      unit.type === 'final_boss' || unit.type === 'griffon' ? 11 : isKaiSingle ? 4.2 : 6.5
+    );
     const smashX = unit.x + unit.facing * (unit.attackRange * 0.75);
-    spawnParticles(ctx, smashX, unit.y, 8, 12, 'smoke', '#9c8671', 125, 6, 0.5);
+    spawnParticles(
+      ctx,
+      smashX,
+      unit.y,
+      8,
+      isKaiSingle ? 6 : 12,
+      'smoke',
+      '#9c8671',
+      isKaiSingle ? 85 : 125,
+      isKaiSingle ? 4.8 : 6,
+      0.5
+    );
     ctx.addGroundDecal({
       kind: 'crater',
       x: smashX,
       y: unit.y,
       angle: 0,
-      scale: unit.type === 'final_boss' || unit.type === 'griffon' ? 1.45 : 1.15,
-      life: 14,
-      maxLife: 14,
+      scale: unit.type === 'final_boss' || unit.type === 'griffon' ? 1.45 : isKaiSingle ? 0.78 : 1.15,
+      life: isKaiSingle ? 9 : 14,
+      maxLife: isKaiSingle ? 9 : 14,
     });
     let count = 0;
     const maxT = stats.maxSplashTargets || (unit.type === 'kai_rider' ? 1 : 3);
@@ -631,6 +686,7 @@ export function executeUnitAttackHit(
 
 export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number): void {
   if (unit.state === 'dead' || unit.id === ctx.humanControlledUnitId) return;
+  unit.effectiveMoveSpeed = 0;
 
   // Riser Dead / Summoned Minion rising out of earth or arcane portal
   if (unit.state === 'rising') {
@@ -695,6 +751,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     const dx = castleX - unit.x;
     if (Math.abs(dx) < 30) {
       unit.state = 'garrisoned';
+      unit.spawnFade = 0;
       unit.hasSpear = true; // Speartons rearm spears in Garrison!
       unit.spearRegenTimer = 0;
       unit.isBlocking = false;
@@ -702,22 +759,32 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     }
     unit.state = 'move';
     unit.facing = dx >= 0 ? 1 : -1;
-    unit.x += Math.sign(dx) * effectiveSpeed * 1.15 * dt;
+    const retreatSpeed = effectiveSpeed * 1.15;
+    unit.x += Math.sign(dx) * retreatSpeed * dt;
+    unit.effectiveMoveSpeed = retreatSpeed;
+    // Smooth doorway fade as unit walks into castle archway
+    if (Math.abs(dx) < 85) {
+      unit.spawnFade = Math.max(0.12, Math.min(1, (Math.abs(dx) - 20) / 65));
+    }
     return;
   } else if (unit.state === 'garrisoned') {
-    // Exit garrison!
+    // Exit garrison smoothly out from behind statue doorway!
     unit.state = 'idle';
+    unit.spawnFade = 0.15;
     unit.x = unit.team === 'player' ? ownStatue.x + 30 : ownStatue.x - 30;
   }
 
-  // MINER ECONOMY AI (with danger fleeing, Ice slow on mining, and gold deposit animation + sparkle!)
+  // MINER ECONOMY AI (with danger fleeing, Ice slow on mining, normalized 0..1 swing cycle, and gold deposit sparkle!)
   if (unit.type === 'miner') {
     const closeThreat = findNearestEnemy(ctx, unit, 115);
     if (closeThreat && Math.abs(unit.x - ownStatue.x) > 85) {
       const dx = ownStatue.x - unit.x;
       unit.state = 'move';
+      unit.mineProgress = 0;
       unit.facing = dx >= 0 ? 1 : -1;
-      unit.x += Math.sign(dx) * effectiveSpeed * 1.15 * dt;
+      const fleeSpeed = effectiveSpeed * 1.15;
+      unit.x += Math.sign(dx) * fleeSpeed * dt;
+      unit.effectiveMoveSpeed = fleeSpeed;
       return;
     }
 
@@ -730,6 +797,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
 
     if (unit.goldCarried >= cap) {
       unit.state = 'return_gold';
+      unit.mineProgress = 0;
     }
 
     if (unit.state === 'return_gold') {
@@ -752,18 +820,21 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       } else {
         unit.facing = dx >= 0 ? 1 : -1;
         unit.x += Math.sign(dx) * effectiveSpeed * dt;
+        unit.effectiveMoveSpeed = effectiveSpeed;
       }
       return;
     }
 
     const mine = assignMineToMiner(ctx, unit);
     if (!mine) {
+      unit.mineProgress = 0;
       const idleX = ownStatue.x + forwardDir * 90;
       const dx = idleX - unit.x;
       if (Math.abs(dx) > 25) {
         unit.state = 'move';
         unit.facing = dx >= 0 ? 1 : -1;
         unit.x += Math.sign(dx) * effectiveSpeed * dt;
+        unit.effectiveMoveSpeed = effectiveSpeed;
       } else {
         unit.state = 'idle';
       }
@@ -776,16 +847,20 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     const dy = mine.y - unit.y;
     if (Math.abs(dx) > 16 || Math.abs(dy) > 0.14) {
       unit.state = 'move';
+      unit.mineProgress = 0;
       unit.facing = dx >= 0 ? 1 : -1;
       unit.x += Math.sign(dx) * effectiveSpeed * dt;
       unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.35 * dt);
+      unit.effectiveMoveSpeed = effectiveSpeed;
     } else {
       unit.state = 'mine';
       unit.facing = mine.x >= unit.x ? 1 : -1;
-      unit.mineProgress += dt * mineSpeed;
-      // Official SW:L: Miner yields 15 gold per pickaxe cycle (~1.6s base, faster with Pickaxe Lv1-3 +20%/lv & Hustle!)
-      if (unit.mineProgress >= 1.6) {
-        unit.mineProgress = 0;
+      // Official SW:L: Miner yields 15 gold per pickaxe cycle (~1.6s base, normalized 0..1 with strike impact at 0.52!)
+      const cycleDur = Math.max(0.18, 1.6 / Math.max(0.1, mineSpeed));
+      unit.mineSwingDur = cycleDur;
+      const prevP = unit.mineProgress;
+      unit.mineProgress += dt / cycleDur;
+      if (prevP < 0.52 && unit.mineProgress >= 0.52) {
         const chunk = Math.min(15, cap - unit.goldCarried, mine.infinite ? 15 : mine.gold);
         if (chunk > 0) {
           unit.goldCarried += chunk;
@@ -793,6 +868,9 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
           spawnParticles(ctx, mine.x, mine.y, 18, 4, 'gold', '#ffd942', 85, 3, 0.45);
           if (unit.team === 'player' && Math.random() < 0.45) soundEngine.playPickaxe();
         }
+      }
+      if (unit.mineProgress >= 1.0) {
+        unit.mineProgress = 0;
         if (unit.goldCarried >= cap || (!mine.infinite && mine.gold <= 0)) {
           if (unit.goldCarried > 0) unit.state = 'return_gold';
         }
@@ -801,7 +879,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     return;
   }
 
-  // MAGIKILL / DEADKAI / KAI RIDER SUMMON RITUALS (0.75s summonAnim + rising emergence!)
+  // MAGIKILL / DEADKAI / KAI RIDER SUMMON RITUALS (0.75s / 0.90s summonAnim + rising emergence!)
   if (unit.type === 'magikill' && unit.summonCooldown <= 0 && unit.state !== 'attack') {
     const activeMinions = ctx.units.filter(
       (u) => u.team === unit.team && u.type === 'minion' && u.summonerId === unit.id && u.state !== 'dead'
@@ -872,6 +950,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       unit.state = 'move';
       unit.facing = dx >= 0 ? 1 : -1;
       unit.x += Math.sign(dx) * effectiveSpeed * dt;
+      unit.effectiveMoveSpeed = effectiveSpeed;
     } else {
       unit.state = 'idle';
     }
@@ -989,6 +1068,30 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     }
   }
 
+  // Riser Dead rush/pounce toward nearby enemy from distance (shorter hop than Pouncer Dead, deals stun + dmg, no poison)
+  if (
+    unit.type === 'riser_dead' &&
+    !unit.isCrawling &&
+    unit.pounceCooldown <= 0 &&
+    unit.state !== 'pouncing' &&
+    enemy
+  ) {
+    const d = Math.abs(enemy.x - unit.x);
+    if (d >= 85 && d <= 220) {
+      const airTime = (2 * 210) / 980; // ~0.429s low lunge hop
+      const rawVx = (enemy.x - unit.x) / airTime;
+      const clampedVx = Math.max(-390, Math.min(390, rawVx));
+      unit.pounceCooldown = 6.5;
+      unit.state = 'pouncing';
+      unit.facing = enemy.x >= unit.x ? 1 : -1;
+      unit.vx = Math.abs(clampedVx) < 120 ? unit.facing * 120 : clampedVx;
+      unit.jumpVz = 210;
+      unit.jumpZ = 2;
+      spawnParticles(ctx, unit.x, unit.y, 2, 5, 'smoke', '#6b5742', 75, 3.5, 0.35);
+      return;
+    }
+  }
+
   // Synced AI Swordwrath Leap state (uses unified executeSwordwrathLeapSlam!)
   if (unit.state === 'leap') {
     unit.leapElapsed = (unit.leapElapsed || 0) + dt;
@@ -1008,9 +1111,8 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   // Currently playing standard attack animation?
   if (unit.state === 'attack') {
     const asMult = (unit.rageTimer > 0 ? 2.0 : 1.0) * (unit.slowTimer > 0 ? 0.65 : 1.0);
-    const isGiantOrBoss = stats.role === 'giant' || stats.role === 'boss';
     const isEffectiveRanged = Boolean(stats.isRanged && !unit.isCrawling);
-    const animSpeed = isGiantOrBoss ? 1.1 : isEffectiveRanged ? 1.45 : 2.55;
+    const animSpeed = getUnitAttackAnimSpeed(unit, false);
     unit.attackAnimProgress += dt * animSpeed * asMult;
 
     // Smooth AI Archidon bow draw & aim angle preview during windup!
@@ -1028,8 +1130,8 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       }
     }
 
-    // Exact visual-hit timing sync: Giants/Bosses 0.62, Ranged 0.44, Standard Melee 0.48!
-    const hitFrame = isGiantOrBoss ? 0.62 : isEffectiveRanged ? 0.44 : 0.48;
+    // Shared canonical SW:L contact timing (Giants 0.62, Ranged 0.44, Magikill Blast 0.52, Swordwrath 0.52/0.48/0.54, Melee 0.50)
+    const hitFrame = getUnitAttackHitFrame(unit);
     if (!unit.attackDealtHit && unit.attackAnimProgress >= hitFrame) {
       unit.attackDealtHit = true;
       executeUnitAttackHit(ctx, unit, enemy, enemyStatue, enemyBarricade);
@@ -1074,7 +1176,9 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       Math.abs(unit.x - ownStatue.x) > 95
     ) {
       unit.state = 'move';
-      unit.x -= forwardDir * effectiveSpeed * (isEnemyUc ? 0.88 : 0.72) * dt;
+      const kiteSpeed = effectiveSpeed * (isEnemyUc ? 0.88 : 0.72);
+      unit.x -= forwardDir * kiteSpeed * dt;
+      unit.effectiveMoveSpeed = kiteSpeed;
       return;
     }
 
@@ -1095,10 +1199,11 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       return;
     }
 
-    // Spearton raises shield between attacks; Swordwrath briefly guards if cooling down vs heavy melee
+    // Spearton / Native Spearman raise shield between attacks; Swordwrath briefly guards if cooling down vs heavy melee
     unit.isBlocking =
       ((unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton') &&
         unit.attackTimer > 0.25) ||
+      (unit.type === 'native_spearman' && unit.attackTimer > 0.4) ||
       ((unit.type === 'swordwrath' || unit.type === 'elite_swordwrath') &&
         unit.attackTimer > 0.35 &&
         Boolean(enemy) &&
@@ -1111,7 +1216,13 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       unit.attackDealtHit = false;
       if (unit.type === 'magikill') {
         unit.attackVariant = 0; // Explosive Blast
-      } else if (unit.type === 'giant' || unit.type === 'giant_dead' || unit.type === 'stone_giant' || unit.type === 'final_boss') {
+      } else if (
+        unit.type === 'giant' ||
+        unit.type === 'giant_dead' ||
+        unit.type === 'stone_giant' ||
+        unit.type === 'griffon' ||
+        unit.type === 'final_boss'
+      ) {
         unit.attackVariant = (unit.attackVariant + 1) % 2;
       } else {
         unit.attackVariant = (unit.attackVariant + 1) % 3;
@@ -1133,13 +1244,17 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       unit.state = unit.isCrawling ? 'crawling' : 'move';
       unit.facing = dx >= 0 ? 1 : -1;
       unit.x += Math.sign(dx) * effectiveSpeed * dt;
+      unit.effectiveMoveSpeed = effectiveSpeed;
       const targetY = Math.abs(dx) < 110 ? formSlot.y * 0.65 + enemy.y * 0.35 : formSlot.y;
       const dy = targetY - unit.y;
       if (Math.abs(dy) > 0.015) {
         unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.48 * dt);
       }
       unit.isBlocking =
-        unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton';
+        unit.type === 'spearton' ||
+        unit.type === 'golden_spearton' ||
+        unit.type === 'elite_spearton' ||
+        unit.type === 'native_spearman';
     } else {
       const dx = formSlot.x - unit.x;
       const dy = formSlot.y - unit.y;
@@ -1149,9 +1264,12 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
         unit.state = unit.isCrawling ? 'crawling' : 'move';
         if (needMoveX) {
           unit.facing = dx >= 0 ? 1 : -1;
-          unit.x += Math.sign(dx) * Math.min(Math.abs(dx), effectiveSpeed * dt);
+          const stepX = Math.min(Math.abs(dx), effectiveSpeed * dt);
+          unit.x += Math.sign(dx) * stepX;
+          unit.effectiveMoveSpeed = stepX / Math.max(dt, 1e-4);
         } else {
           unit.facing = forwardDir;
+          unit.effectiveMoveSpeed = effectiveSpeed * 0.45;
         }
         if (needMoveY) {
           unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.55 * dt);
@@ -1162,7 +1280,10 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
         unit.state = unit.isCrawling ? 'crawling' : 'idle';
         unit.facing = forwardDir;
         unit.isBlocking =
-          unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton';
+          unit.type === 'spearton' ||
+          unit.type === 'golden_spearton' ||
+          unit.type === 'elite_spearton' ||
+          unit.type === 'native_spearman';
       }
     }
     return;
@@ -1193,7 +1314,12 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
       (p) => p.active && p.team !== unit.team && Math.abs(p.x - unit.x) < 160 && p.z < 95
     );
     unit.isBlocking = incomingArrow;
-  } else if (unit.type === 'spearton' || unit.type === 'golden_spearton' || unit.type === 'elite_spearton') {
+  } else if (
+    unit.type === 'spearton' ||
+    unit.type === 'golden_spearton' ||
+    unit.type === 'elite_spearton' ||
+    unit.type === 'native_spearman'
+  ) {
     const incomingProj = ctx.projectiles.some(
       (p) => p.active && p.team !== unit.team && Math.abs(p.x - unit.x) < 220 && p.z < 115
     );
@@ -1205,6 +1331,7 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     unit.state = unit.isCrawling ? 'crawling' : 'move';
     unit.facing = dx >= 0 ? 1 : -1;
     unit.x += Math.sign(dx) * effectiveSpeed * dt;
+    unit.effectiveMoveSpeed = effectiveSpeed;
     const dy = goalY - unit.y;
     if (Math.abs(dy) > 0.04) {
       unit.y += Math.sign(dy) * Math.min(Math.abs(dy), 0.28 * dt);

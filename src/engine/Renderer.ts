@@ -15,6 +15,7 @@ import { UI_TEXT, t } from '../data/i18n';
 import { ASSETS, getLoadedImage, getStatueAssetUrl } from '../assets/AssetLoader';
 import { saveManager } from '../state/SaveManager';
 import { GameEngine, WORLD_WIDTH, getBattleViewScale, getGroundMetrics } from './GameEngine';
+import { getUnitBloodColor } from './Combat';
 import { drawStickmanUnit } from './StickmanRenderer';
 
 type EngineWithEnvFX = GameEngine & {
@@ -229,6 +230,19 @@ function lerpColor(hexA: string, hexB: string, ratio: number): string {
   const g = Math.round(g1 + (g2 - g1) * c);
   const b = Math.round(b1 + (b2 - b1) * c);
   return `rgb(${r}, ${g}, ${b})`;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = parseHex(hex);
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
+}
+
+function shiftHexColor(hex: string, factor: number, lift = 0): string {
+  const [r, g, b] = parseHex(hex);
+  const nr = Math.max(0, Math.min(255, Math.round(r * factor + lift)));
+  const ng = Math.max(0, Math.min(255, Math.round(g * factor + lift)));
+  const nb = Math.max(0, Math.min(255, Math.round(b * factor + lift)));
+  return `rgb(${nr}, ${ng}, ${nb})`;
 }
 
 function getGroundContourY(worldX: number, groundStartY: number): number {
@@ -470,7 +484,7 @@ export class BattleRenderer {
       queue.push({
         depthY: u.y,
         order: order++,
-        draw: () => drawStickmanUnit(ctx, u, ux, uy, time, flipColors),
+        draw: () => drawStickmanUnit(ctx, u, ux, uy, time, flipColors, engine.bloodEnabled),
       });
     }
 
@@ -492,7 +506,7 @@ export class BattleRenderer {
     }
 
     // 8. PROJECTILES (including twin Statue Turret eye lasers)
-    this.drawProjectiles(ctx, engine, groundStartY, groundBandH);
+    this.drawProjectiles(ctx, engine, groundStartY, groundBandH, time);
 
     // 9. PARTICLES
     this.drawParticles(ctx, engine, groundStartY, groundBandH);
@@ -1768,7 +1782,7 @@ export class BattleRenderer {
 
     for (let i = 0; i < decals.length; i++) {
       const d = decals[i];
-      if (d.kind === 'blood' && !engine.bloodEnabled) continue;
+      if ((d.kind === 'blood' || d.kind === 'undead_blood') && !engine.bloodEnabled) continue;
       const sx = d.x - engine.cameraX;
       if (sx < -90 || sx > w + 90) continue;
       const sy = groundStartY + d.y * groundBandH;
@@ -1781,16 +1795,30 @@ export class BattleRenderer {
       if (d.kind === 'blood' || d.kind === 'undead_blood') {
         const sc = d.scale || 1;
         ctx.scale(sc, sc);
-        ctx.fillStyle = d.kind === 'undead_blood' ? 'rgba(42, 92, 26, 0.78)' : 'rgba(138, 12, 12, 0.78)';
+        const decalHex =
+          d.color ||
+          (d.unitType
+            ? getUnitBloodColor(d.unitType)
+            : d.kind === 'undead_blood'
+            ? '#1d5a24'
+            : '#b81d1d');
+        const baseColor = hexToRgba(decalHex, 0.78);
+        const highlightHex = decalHex.toLowerCase() === '#111116' ? '#2c2c38' : decalHex;
+        ctx.fillStyle = baseColor;
         ctx.beginPath();
         ctx.ellipse(0, 0, 12, 4.2, 0, 0, Math.PI * 2);
         ctx.ellipse(8, 2, 5.5, 2.2, 0.2, 0, Math.PI * 2);
         ctx.ellipse(-9, -1.5, 4.8, 2, -0.2, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = d.kind === 'undead_blood' ? 'rgba(72, 138, 36, 0.65)' : 'rgba(178, 22, 22, 0.65)';
+        ctx.fillStyle =
+          decalHex.toLowerCase() === '#111116'
+            ? 'rgba(46, 46, 60, 0.65)'
+            : shiftHexColor(highlightHex, 1.28, 14);
+        ctx.globalAlpha = fade * 0.68;
         ctx.beginPath();
         ctx.ellipse(-3, 1, 5, 1.8, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.globalAlpha = fade;
       } else if (d.kind === 'scorch') {
         const r = 28 * (d.scale || 1);
         const sg = ctx.createRadialGradient(0, 0, 3, 0, 0, r);
@@ -1874,15 +1902,7 @@ export class BattleRenderer {
     const baseY = groundStartY + groundBandH * 0.52;
     for (let wi = 0; wi < waves.length; wi++) {
       const wave = waves[wi];
-      // Support both pixel distance (0..maxDist) and normalized progress (0..1) seamlessly
-      const isNormalized =
-        wave.progress <= 1.0001 &&
-        wave.maxDist > 2 &&
-        wave.maxLife > 0 &&
-        (wave.maxLife - wave.life) * Math.max(1, wave.speed) > 16;
-      const curDist = isNormalized
-        ? clamp(wave.progress, 0, 1) * wave.maxDist
-        : clamp(wave.progress, 0, wave.maxDist);
+      const curDist = clamp(wave.progress, 0, wave.maxDist);
       const fade = clamp(wave.life / Math.max(0.15, wave.maxLife * 0.35), 0, 1);
       if (curDist < 4 || fade <= 0.01) continue;
 
@@ -2101,6 +2121,12 @@ export class BattleRenderer {
       // Compute authentic ballistic aim elevation angle (higher arc for farther enemies!)
       const aimAngle = hasTarget ? clamp(0.08 + (nearestEnemyDist / 900) * 0.42, 0.08, 0.56) : 0.14;
       const fireTimer = engine.castleFireTimer[team] || 0;
+      const activeArchers = Math.min(8, Math.floor(garrisoned / 3));
+      const castleFireCd = hasTarget ? Math.max(0.24, 1.9 / Math.max(1, activeArchers)) : 0.35;
+      const archSkin: SkinId =
+        team === 'player'
+          ? engine.config.playerEquippedSkins?.archidon || 'classic'
+          : engine.config.enemyUnitSkins?.archidon || engine.enemySkin || 'classic';
 
       for (let i = 0; i < archersVisible; i++) {
         const col = i % 3;
@@ -2108,8 +2134,9 @@ export class BattleRenderer {
         const ax = -dir * (18 + col * 24 + row * 10);
         const ay = -82 + row * 12;
 
-        // Smooth draw/hold/release-recoil bow cycle synchronized to castleFireTimer
-        const cyclePhase = ((1.2 - fireTimer) / 1.2 + i * 0.17) % 1;
+        // Smooth draw/hold/release-recoil bow cycle synchronized to actual castleFireTimer cooldown
+        const rawPhase = (castleFireCd - fireTimer) / castleFireCd + i * 0.17;
+        const cyclePhase = ((rawPhase % 1) + 1) % 1;
         const drawAmt = hasTarget
           ? cyclePhase < 0.72
             ? clamp(cyclePhase / 0.65, 0.15, 1)
@@ -2124,6 +2151,7 @@ export class BattleRenderer {
           dir,
           isAlly,
           statue.castleArcherLevel,
+          archSkin,
           aimAngle,
           drawAmt,
           recoil,
@@ -2158,149 +2186,252 @@ export class BattleRenderer {
     dir: 1 | -1,
     isAlly: boolean,
     castleArcherLevel: number,
+    archSkin: SkinId,
     aimAngle: number,
     drawAmt: number,
     recoil: number,
     time: number
   ): void {
+    const skinCfg = SKINS[archSkin] || SKINS.classic;
+    const isClassicSkin = archSkin === 'classic';
+    const bodyCol = isAlly ? '#0b0b0e' : '#701c1e';
+    const trimCol = isClassicSkin
+      ? castleArcherLevel >= 3
+        ? '#ff601f'
+        : castleArcherLevel >= 2
+        ? '#f2c53d'
+        : '#aeb7c2'
+      : skinCfg.accentColor;
+
     ctx.save();
     ctx.translate(ax, ay);
-    ctx.scale(dir * 0.82, 0.82);
+    ctx.scale(dir * 0.84, 0.84);
 
-    const bodyCol = isAlly ? '#09090b' : '#731e20';
-
-    // Foot shadow on wooden parapet
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    // Grounded contact shadow on wooden parapet plank
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
     ctx.beginPath();
-    ctx.ellipse(0, 1, 12, 3.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0.5, 1.5, 13.5, 3.6, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Quiver on back (official classic quiver PNG or crisp styled quiver!)
-    const quiverUrl = isAlly
-      ? castleArcherLevel >= 3
-        ? ASSETS.equip.classicQuiverT3
-        : castleArcherLevel === 2
-        ? ASSETS.equip.classicQuiverT2
-        : castleArcherLevel === 1
-        ? ASSETS.equip.classicQuiverT1
-        : ASSETS.skinQuivers.classic
-      : ASSETS.skinQuivers.classic;
+    // Quiver matching equipped Archidon skin (or classic castle upgrade tiers on Classic!)
+    const quiverUrl =
+      !isClassicSkin && ASSETS.skinQuivers[archSkin]
+        ? ASSETS.skinQuivers[archSkin]
+        : isAlly
+        ? castleArcherLevel >= 3
+          ? ASSETS.equip.classicQuiverT3
+          : castleArcherLevel === 2
+          ? ASSETS.equip.classicQuiverT2
+          : castleArcherLevel === 1
+          ? ASSETS.equip.classicQuiverT1
+          : ASSETS.skinQuivers.classic
+        : ASSETS.skinQuivers.classic;
     const quiverImg = getLoadedImage(quiverUrl);
     if (quiverImg) {
+      const qH = 30;
+      const qW = clamp(qH * (quiverImg.naturalWidth / Math.max(1, quiverImg.naturalHeight)), 14, 24);
       ctx.save();
-      ctx.translate(-9, -30);
-      ctx.rotate(-0.24);
-      ctx.drawImage(quiverImg, -10, -15, 20, 28);
+      ctx.translate(-9.5, -31);
+      ctx.rotate(-0.28);
+      ctx.drawImage(quiverImg, -qW * 0.5, -qH * 0.55, qW, qH);
       ctx.restore();
     } else {
-      ctx.fillStyle = isAlly ? '#aeb5be' : '#7d5022';
+      ctx.fillStyle = isClassicSkin ? (isAlly ? '#aeb5be' : '#7d5022') : skinCfg.secondaryColor;
       ctx.strokeStyle = '#141414';
       ctx.lineWidth = 1.6;
       ctx.save();
-      ctx.translate(-8, -28);
+      ctx.translate(-8.5, -29);
       ctx.rotate(-0.28);
-      ctx.fillRect(-4, -12, 8, 22);
-      ctx.strokeRect(-4, -12, 8, 22);
+      ctx.fillRect(-4.2, -12, 8.4, 22);
+      ctx.strokeRect(-4.2, -12, 8.4, 22);
       ctx.restore();
     }
 
-    // Articulated Stickman Legs & Torso
+    // Subtle skin tunic/shoulder cloak accent behind/around torso for equipped non-classic skins
+    if (!isClassicSkin) {
+      ctx.fillStyle = hexToRgba(skinCfg.secondaryColor, 0.88);
+      ctx.strokeStyle = hexToRgba(skinCfg.primaryColor, 0.95);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-6, -34);
+      ctx.quadraticCurveTo(-11, -24, -8, -14);
+      ctx.lineTo(4, -15);
+      ctx.lineTo(3, -34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Bent-knee braced archer stance with grounded feet/boots kissing y = 0
     ctx.strokeStyle = bodyCol;
     ctx.fillStyle = bodyCol;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 5.4;
+    // Back leg
     ctx.beginPath();
-    ctx.moveTo(-7, 0);
-    ctx.lineTo(-2, -16);
-    ctx.lineTo(6, 0);
-    ctx.moveTo(-2, -16);
-    ctx.lineTo(0, -34);
+    ctx.moveTo(-2, -17.5);
+    ctx.lineTo(-7.2, -9.2);
+    ctx.lineTo(-9.5, 0);
     ctx.stroke();
+    // Front braced leg
+    ctx.beginPath();
+    ctx.moveTo(-1.5, -17.5);
+    ctx.lineTo(4.8, -9.5);
+    ctx.lineTo(7.4, 0);
+    ctx.stroke();
+    // Grounded boot toes
+    ctx.lineWidth = 3.8;
+    ctx.beginPath();
+    ctx.moveTo(-10.5, 0);
+    ctx.lineTo(-6.2, 0);
+    ctx.moveTo(6.2, 0);
+    ctx.lineTo(11.0, 0);
+    ctx.stroke();
+
+    // Athletic curved spine/torso
+    ctx.lineWidth = 6.2;
+    ctx.beginPath();
+    ctx.moveTo(-1.8, -17.5);
+    ctx.quadraticCurveTo(-0.5, -26, 0.6, -34.5);
+    ctx.stroke();
+
+    // Skin belt / baldric accent across chest
+    if (!isClassicSkin || isAlly) {
+      ctx.strokeStyle = isClassicSkin ? '#5d4a34' : trimCol;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(-4.8, -31);
+      ctx.lineTo(3.2, -19.5);
+      ctx.stroke();
+    }
 
     // Upper body aim tilt
     ctx.save();
-    ctx.translate(0, -34);
-    ctx.rotate(-aimAngle * 0.45 - recoil);
+    ctx.translate(0.6, -34.5);
+    ctx.rotate(-aimAngle * 0.42 - recoil * 0.85);
 
     // Head
     ctx.fillStyle = bodyCol;
     ctx.beginPath();
-    ctx.arc(1, -10, 7.6, 0, Math.PI * 2);
+    ctx.arc(0.8, -9.8, 7.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // AUTHENTIC SW:L: Player Castle Archers wear Silver Knightly Helmet; Enemy Castle Archers are HELMETLESS!
+    // AUTHENTIC SW:L: Player Castle Archers wear horned knightly helmet (silver on Classic, skin-themed on equipped skins);
+    // Enemy Castle Archers stay helmetless (with subtle skin headband accent when skinned!).
     if (isAlly) {
       const helmGrad = ctx.createLinearGradient(-8, -20, 10, -2);
-      helmGrad.addColorStop(0, '#eef3f8');
-      helmGrad.addColorStop(0.55, '#b7c0ca');
-      helmGrad.addColorStop(1, '#6f7882');
+      if (isClassicSkin) {
+        helmGrad.addColorStop(0, '#eef3f8');
+        helmGrad.addColorStop(0.55, '#b7c0ca');
+        helmGrad.addColorStop(1, '#6f7882');
+      } else {
+        helmGrad.addColorStop(0, shiftHexColor(skinCfg.secondaryColor, 1.18, 22));
+        helmGrad.addColorStop(0.55, skinCfg.secondaryColor);
+        helmGrad.addColorStop(1, skinCfg.primaryColor);
+      }
       ctx.fillStyle = helmGrad;
-      ctx.strokeStyle = '#1b1f24';
+      ctx.strokeStyle = isClassicSkin ? '#1b1f24' : shiftHexColor(skinCfg.primaryColor, 0.6);
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      // Iconic horned silver helmet silhouette matching castle_archidon_lv1_hd.png!
-      ctx.moveTo(-8, -6);
-      ctx.quadraticCurveTo(-9, -18, -1, -20);
-      ctx.lineTo(2, -23); // subtle top crest horn
-      ctx.lineTo(5, -18);
-      ctx.quadraticCurveTo(10, -15, 9, -9);
-      ctx.lineTo(5, -12);
-      ctx.quadraticCurveTo(3, -7, 8, -4);
-      ctx.lineTo(2, -2);
-      ctx.quadraticCurveTo(-5, -3, -8, -6);
+      // Iconic horned knight helmet silhouette matching castle_archidon_lv1_hd.png
+      ctx.moveTo(-7.8, -5.8);
+      ctx.quadraticCurveTo(-8.8, -17.5, -1.2, -19.8);
+      ctx.lineTo(1.8, -23.5);
+      ctx.lineTo(5.0, -17.8);
+      ctx.quadraticCurveTo(9.8, -14.8, 8.8, -9.0);
+      ctx.lineTo(4.8, -11.8);
+      ctx.quadraticCurveTo(3.0, -7.2, 7.8, -4.4);
+      ctx.lineTo(2.0, -2.4);
+      ctx.quadraticCurveTo(-4.8, -3.2, -7.8, -5.8);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      if (castleArcherLevel >= 2) {
-        // Gold / fiery-red crest trim for upgraded Castle Archidons
-        ctx.strokeStyle = castleArcherLevel >= 3 ? '#ff551a' : '#f2c53d';
-        ctx.lineWidth = 2;
+      // Crest horn / skin rim highlight
+      if (castleArcherLevel >= 2 || !isClassicSkin) {
+        ctx.strokeStyle = trimCol;
+        ctx.lineWidth = 2.1;
         ctx.beginPath();
-        ctx.moveTo(-5, -17);
-        ctx.quadraticCurveTo(1, -22, 6, -16);
+        ctx.moveTo(-4.8, -16.8);
+        ctx.quadraticCurveTo(1.2, -22.2, 6.0, -15.8);
         ctx.stroke();
       }
+      // Subtle visor slit shadow
+      ctx.fillStyle = isClassicSkin ? '#161b20' : skinCfg.accentColor;
+      ctx.globalAlpha = isClassicSkin ? 0.72 : 0.85;
+      ctx.fillRect(2.6, -11.2, 4.6, 1.9);
+      ctx.globalAlpha = 1;
+    } else if (!isClassicSkin) {
+      // Enemy Archidon stays helmetless, subtle skin headband + knot tails
+      ctx.strokeStyle = skinCfg.secondaryColor;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-6.2, -11.2);
+      ctx.quadraticCurveTo(1.0, -13.0, 7.8, -10.5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-6.2, -11.2);
+      ctx.lineTo(-11.5, -8.8 + Math.sin(time * 5.2) * 1.4);
+      ctx.stroke();
     }
 
-    // Aimed Bow & Arms rotating to full aimAngle
-    ctx.rotate(-aimAngle * 0.55);
+    // Aimed Deep Recurved Bow & Articulated Arms rotating to full aimAngle
+    ctx.rotate(-aimAngle * 0.58 - recoil * 0.15);
 
-    const bowX = 14;
-    const bowY = -1;
-    const stringPull = 4 + drawAmt * 11;
+    const bowX = 16;
+    const bowY = -0.5;
+    const stringPull = 4 + drawAmt * 12.5;
+    const bowCol = isClassicSkin ? '#2b2016' : skinCfg.primaryColor;
+    const bowAccent = isClassicSkin ? (castleArcherLevel >= 2 ? trimCol : '#4a3520') : skinCfg.accentColor;
 
-    // Front bow-holding arm & back drawing arm
+    // Back drawing arm with proper elbow bend behind shoulder
     ctx.strokeStyle = bodyCol;
-    ctx.lineWidth = 4.6;
+    ctx.lineWidth = 4.2;
     ctx.beginPath();
-    ctx.moveTo(1, 0);
-    ctx.lineTo(bowX + 1, bowY);
-    ctx.moveTo(-1, 0);
-    ctx.lineTo(bowX - stringPull, bowY + 2);
+    ctx.moveTo(-1.0, 0.2);
+    ctx.lineTo(-6.8 - drawAmt * 4.2, -3.2);
+    ctx.lineTo(bowX - stringPull, bowY);
     ctx.stroke();
 
-    // Curved wooden/black bow limbs
-    ctx.strokeStyle = '#141414';
-    ctx.lineWidth = 2.8;
+    // Front bow-holding arm with slight locked-shoulder natural bend
+    ctx.lineWidth = 4.4;
     ctx.beginPath();
-    ctx.moveTo(bowX - 3, bowY - 17);
-    ctx.quadraticCurveTo(bowX + 10, bowY, bowX - 3, bowY + 17);
+    ctx.moveTo(1.2, 0.2);
+    ctx.lineTo(8.8, 0.8);
+    ctx.lineTo(bowX + 0.5, bowY);
     ctx.stroke();
 
-    // Taut bowstring pulling back to rear hand
-    ctx.strokeStyle = '#d8d4c8';
+    // Deep recurved longbow matching archidon_full.png proportions
+    ctx.strokeStyle = bowCol;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(bowX - 7.5, bowY - 22.5);
+    ctx.quadraticCurveTo(bowX + 1.5, bowY - 19, bowX + 6.5, bowY - 8.5);
+    ctx.quadraticCurveTo(bowX + 9.2, bowY, bowX + 6.5, bowY + 8.5);
+    ctx.quadraticCurveTo(bowX + 1.5, bowY + 19, bowX - 7.5, bowY + 22.5);
+    ctx.stroke();
+    // Bow grip / skin inlay trim
+    ctx.strokeStyle = bowAccent;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(bowX + 5.8, bowY - 5);
+    ctx.lineTo(bowX + 7.2, bowY);
+    ctx.lineTo(bowX + 5.8, bowY + 5);
+    ctx.stroke();
+
+    // Taut bowstring pulling cleanly from tips to drawing fingers
+    ctx.strokeStyle = isClassicSkin ? '#dfd9cc' : hexToRgba(skinCfg.accentColor, 0.85);
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(bowX - 3, bowY - 17);
+    ctx.moveTo(bowX - 7.5, bowY - 22.5);
     ctx.lineTo(bowX - stringPull, bowY);
-    ctx.lineTo(bowX - 3, bowY + 17);
+    ctx.lineTo(bowX - 7.5, bowY + 22.5);
     ctx.stroke();
 
     // Nocked Arrow (hidden briefly right after release)
     if (drawAmt > 0.12) {
-      const tipX = bowX + 18 - drawAmt * 5;
+      const tipX = bowX + 20 - drawAmt * 5;
       ctx.strokeStyle = '#141414';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -2308,18 +2439,28 @@ export class BattleRenderer {
       ctx.lineTo(tipX, bowY);
       ctx.stroke();
 
+      // Fletching feathers tinted with skin/tier accent
+      ctx.strokeStyle = castleArcherLevel >= 3 ? '#ff841a' : trimCol;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(bowX - stringPull + 3, bowY);
+      ctx.lineTo(bowX - stringPull - 1.5, bowY - 2.6);
+      ctx.moveTo(bowX - stringPull + 3, bowY);
+      ctx.lineTo(bowX - stringPull - 1.5, bowY + 2.6);
+      ctx.stroke();
+
       // Arrowhead
-      ctx.fillStyle = castleArcherLevel >= 3 ? '#ff7b1a' : '#242424';
+      ctx.fillStyle = castleArcherLevel >= 3 ? '#ff7b1a' : isClassicSkin ? '#242424' : skinCfg.accentColor;
       ctx.beginPath();
       ctx.moveTo(tipX - 4, bowY - 2.6);
-      ctx.lineTo(tipX + 4, bowY);
+      ctx.lineTo(tipX + 4.5, bowY);
       ctx.lineTo(tipX - 4, bowY + 2.6);
       ctx.closePath();
       ctx.fill();
 
       // Lv3+ Flaming Fire-Arrow Tip!
       if (castleArcherLevel >= 3) {
-        const fl = 4.5 + Math.sin(time * 22) * 1.4;
+        const fl = 4.6 + Math.sin(time * 22) * 1.4;
         ctx.fillStyle = 'rgba(255, 110, 18, 0.85)';
         ctx.beginPath();
         ctx.ellipse(tipX + 1, bowY - 1.5, fl * 1.25, fl * 0.72, -0.25, 0, Math.PI * 2);
@@ -3546,52 +3687,89 @@ export class BattleRenderer {
   private drawMagikillGrave(ctx: CanvasRenderingContext2D, x: number, y: number, night: number): void {
     const staffImg = getLoadedImage(ASSETS.equip.magikillStaff);
     const hatImg = getLoadedImage(ASSETS.equip.magikillHat);
+    const extraEquip = ASSETS.equip as Record<string, string | undefined>;
+    const bonesImg = extraEquip.deadBones ? getLoadedImage(extraEquip.deadBones) : null;
+    const moundImg = getLoadedImage(ASSETS.equip.riserMound);
+
+    const drawAspectImg = (
+      img: HTMLImageElement,
+      cx: number,
+      cy: number,
+      targetH: number,
+      rot: number
+    ) => {
+      const dw = targetH * (img.naturalWidth / Math.max(1, img.naturalHeight));
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.drawImage(img, -dw * 0.5, -targetH * 0.5, dw, targetH);
+      ctx.restore();
+    };
 
     ctx.save();
     ctx.translate(x, y);
 
-    // Subtle ground contact shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    // Ground contact shadow + subtle cold-moss ambient patch
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(0, 4, 34, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 4.5, 36, 9.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (night <= 1) {
-      // Night 1: Fallen robed Magikill corpse + official magikillStaff + tilted magikillHat!
-      // Dark fallen elder robe
-      ctx.fillStyle = '#181820';
+      // Night 1: Fallen robed Magikill corpse + draped hood/sleeves + aspect-correct staff & hat
+      const robeGrad = ctx.createLinearGradient(-24, -10, 14, 6);
+      robeGrad.addColorStop(0, '#111118');
+      robeGrad.addColorStop(0.55, '#1d1f29');
+      robeGrad.addColorStop(1, '#121218');
+      ctx.fillStyle = robeGrad;
       ctx.strokeStyle = '#09090d';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.moveTo(-26, 2);
-      ctx.quadraticCurveTo(-8, -11, 14, -4);
-      ctx.lineTo(18, 4);
-      ctx.lineTo(-24, 5);
+      ctx.moveTo(-28, 3);
+      ctx.quadraticCurveTo(-22, -5.5, -10, -7.2);
+      ctx.quadraticCurveTo(2, -9.8, 12, -5.4);
+      ctx.quadraticCurveTo(16, -3.5, 17.5, 2.5);
+      ctx.quadraticCurveTo(4, 6.2, -10, 5.2);
+      ctx.quadraticCurveTo(-22, 5.5, -28, 3);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Gold robe trim
-      ctx.strokeStyle = '#c49b2d';
-      ctx.lineWidth = 1.6;
+      // Layered drapery fold lines + weathered gold hem trim
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.moveTo(-20, 2);
-      ctx.lineTo(11, 2);
+      ctx.moveTo(-19, -2.5);
+      ctx.quadraticCurveTo(-4, -5.2, 10, -1.8);
+      ctx.moveTo(-15, 1.8);
+      ctx.quadraticCurveTo(0, -0.5, 12, 2.2);
       ctx.stroke();
 
-      // Fallen stickman head
-      ctx.fillStyle = '#121216';
+      ctx.strokeStyle = '#b9932c';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(20, -2, 6.8, 0, Math.PI * 2);
+      ctx.moveTo(-24, 3.2);
+      ctx.quadraticCurveTo(-6, 4.8, 14, 2.6);
+      ctx.stroke();
+
+      // Outstretched dark forearm resting toward the fallen staff
+      ctx.strokeStyle = '#121216';
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(9, -3.5);
+      ctx.quadraticCurveTo(12, 1.8, 6, 5.2);
+      ctx.stroke();
+
+      // Fallen head & dark collar fold
+      ctx.fillStyle = '#0e0e13';
+      ctx.beginPath();
+      ctx.arc(20.5, -2.5, 6.4, 0, Math.PI * 2);
       ctx.fill();
 
-      // Official Magikill Staff lying beside the fallen hand
+      // Official Magikill Staff lying beside the fallen hand (natural aspect ratio!)
       if (staffImg) {
-        ctx.save();
-        ctx.translate(-2, 6);
-        ctx.rotate(1.42);
-        ctx.drawImage(staffImg, -8, -28, 16, 48);
-        ctx.restore();
+        drawAspectImg(staffImg, -1, 5.8, 52, 1.46);
       } else {
         ctx.strokeStyle = '#5c3c1e';
         ctx.lineWidth = 3;
@@ -3601,117 +3779,184 @@ export class BattleRenderer {
         ctx.stroke();
       }
 
-      // Tilted official Magikill Hat resting beside head
+      // Tilted official Magikill Hat resting beside head (natural aspect ratio!)
       if (hatImg) {
-        ctx.save();
-        ctx.translate(29, -5);
-        ctx.rotate(0.75);
-        ctx.drawImage(hatImg, -12, -14, 24, 24);
-        ctx.restore();
+        drawAspectImg(hatImg, 31, -4.5, 25, 0.72);
       }
     } else if (night === 2) {
-      // Night 2: Decayed skeleton (skull + ribcage + limb bones) + tattered dark cloak + official magikillStaff!
-      // Tattered cloak beneath bones
-      ctx.fillStyle = '#202229';
+      // Night 2: Decayed Magikill skeleton + tattered robe scraps + official Magikill Staff
+      ctx.fillStyle = '#1c1f26';
+      ctx.strokeStyle = '#0c0d11';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.ellipse(-4, 2, 24, 6, 0, 0, Math.PI * 2);
+      ctx.moveTo(-25, 3.5);
+      ctx.quadraticCurveTo(-14, -4.5, -1, -2.5);
+      ctx.quadraticCurveTo(10, -4.2, 16, 2.8);
+      ctx.quadraticCurveTo(4, 6.2, -11, 5.2);
+      ctx.closePath();
       ctx.fill();
-
-      // White bone spine, ribs & skull
-      ctx.strokeStyle = '#dfd9c8';
-      ctx.fillStyle = '#dfd9c8';
-      ctx.lineWidth = 2.6;
-      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(185, 147, 44, 0.55)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.moveTo(-18, 1);
-      ctx.lineTo(14, -1);
-      // Ribcage rungs
-      for (let r = -8; r <= 4; r += 4) {
-        ctx.moveTo(r, -5);
-        ctx.lineTo(r + 1, 3);
-      }
+      ctx.moveTo(-20, 3.4);
+      ctx.quadraticCurveTo(-5, 4.8, 12, 2.9);
       ctx.stroke();
 
-      // Skull
-      ctx.beginPath();
-      ctx.arc(19, -2, 6.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#1a1c20';
-      ctx.beginPath();
-      ctx.arc(18, -3, 1.5, 0, Math.PI * 2);
-      ctx.arc(22, -2, 1.5, 0, Math.PI * 2);
-      ctx.fill();
+      if (bonesImg) {
+        drawAspectImg(bonesImg, 0, -1, 22, 0.05);
+      } else {
+        // Articulated weathered bone silhouette (femurs, pelvis, spine, ribs, skull + jaw)
+        ctx.strokeStyle = '#d6cfb9';
+        ctx.fillStyle = '#dfd9c4';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        // Scattered lower leg bones
+        ctx.moveTo(-24, 2.4);
+        ctx.lineTo(-14, 0.8);
+        ctx.moveTo(-21, 4.2);
+        ctx.lineTo(-11, 2.4);
+        // Pelvis + spine
+        ctx.moveTo(-12, 1.4);
+        ctx.lineTo(13, -1.2);
+        ctx.stroke();
+        // Pelvis crest
+        ctx.beginPath();
+        ctx.ellipse(-11.5, 1.4, 3.8, 2.2, 0.25, 0, Math.PI * 2);
+        ctx.fill();
+        // Curved ribcage arcs
+        ctx.lineWidth = 1.8;
+        for (let r = 0; r < 4; r++) {
+          const rx = -5 + r * 3.6;
+          ctx.beginPath();
+          ctx.moveTo(rx, -0.4);
+          ctx.quadraticCurveTo(rx - 0.8, -5.6, rx + 1.8, -4.4);
+          ctx.moveTo(rx, -0.4);
+          ctx.quadraticCurveTo(rx - 0.5, 3.6, rx + 1.8, 2.6);
+          ctx.stroke();
+        }
+        // Arm bone reaching beside staff
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(7, -1.5);
+        ctx.lineTo(4, 3.8);
+        ctx.lineTo(-2, 5.2);
+        ctx.stroke();
+        // Cranium + mandible jaw
+        ctx.beginPath();
+        ctx.arc(19.5, -2.5, 5.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(16.2, 0.8, 5.4, 3.2);
+        ctx.fillStyle = '#181a1f';
+        ctx.beginPath();
+        ctx.arc(18.0, -3.2, 1.45, 0, Math.PI * 2);
+        ctx.arc(21.8, -2.4, 1.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
-      // Official Magikill Staff resting across the skeleton
+      // Official Magikill Staff resting across decayed skeleton
       if (staffImg) {
-        ctx.save();
-        ctx.translate(-2, 5);
-        ctx.rotate(1.48);
-        ctx.drawImage(staffImg, -8, -28, 16, 48);
-        ctx.restore();
+        drawAspectImg(staffImg, -2, 4.8, 52, 1.49);
+      }
+      // Tilted hat resting near skull base
+      if (hatImg) {
+        drawAspectImg(hatImg, 29.5, -4, 23, 0.85);
       }
     } else {
-      // Night 3+: Freshly heaped earthen dirt mound + arched stone tombstone + planted magikillStaff + magikillHat perched on top!
-      // Earthen grave mound
-      ctx.fillStyle = '#3b2d22';
-      ctx.strokeStyle = '#1f1711';
-      ctx.lineWidth = 1.8;
+      // Night 3+: Layered soil mound (with subtle riser mound texture) + weathered arched stone headstone + planted staff + hat!
+      // Rear headstone base
+      const stoneGrad = ctx.createLinearGradient(-16, -40, 16, 4);
+      stoneGrad.addColorStop(0, '#7c858c');
+      stoneGrad.addColorStop(0.55, '#596166');
+      stoneGrad.addColorStop(1, '#394045');
+      ctx.fillStyle = stoneGrad;
+      ctx.strokeStyle = '#191e21';
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
-      ctx.ellipse(2, 4, 26, 8, 0, Math.PI, Math.PI * 2);
-      ctx.lineTo(28, 6);
-      ctx.lineTo(-24, 6);
+      ctx.arc(0, -22, 15.5, Math.PI, 0);
+      ctx.lineTo(16.5, 4);
+      ctx.lineTo(-16.5, 4);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Planted official Magikill Staff standing upright beside mound
+      // Inner bevel highlight rim
+      ctx.strokeStyle = 'rgba(220, 232, 238, 0.24)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, -22, 13.0, Math.PI * 1.05, Math.PI * 1.88);
+      ctx.stroke();
+
+      // Subtle weathered crack & engraved arcane rune
+      ctx.strokeStyle = 'rgba(22, 27, 30, 0.72)';
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(0, -27);
+      ctx.lineTo(0, -10);
+      ctx.moveTo(-6.2, -21);
+      ctx.lineTo(6.2, -21);
+      ctx.stroke();
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-11, -30);
+      ctx.lineTo(-7.5, -24.5);
+      ctx.lineTo(-9.2, -20.5);
+      ctx.stroke();
+
+      // Moss accents clinging to bottom edge of headstone
+      ctx.fillStyle = 'rgba(54, 88, 56, 0.68)';
+      ctx.beginPath();
+      ctx.ellipse(-9.5, -1.2, 5.5, 3.0, -0.1, 0, Math.PI * 2);
+      ctx.ellipse(8.2, -0.8, 4.8, 2.5, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Planted official Magikill Staff anchored solidly into the soil beside headstone
       if (staffImg) {
-        ctx.save();
-        ctx.translate(22, -16);
-        ctx.rotate(0.14);
-        ctx.drawImage(staffImg, -9, -28, 18, 52);
-        ctx.restore();
+        drawAspectImg(staffImg, 23.5, -19.5, 56, 0.12);
       } else {
         ctx.strokeStyle = '#5c3c1e';
         ctx.lineWidth = 3.2;
         ctx.beginPath();
-        ctx.moveTo(20, 4);
-        ctx.lineTo(25, -42);
+        ctx.moveTo(21, 5);
+        ctx.lineTo(26, -45);
         ctx.stroke();
       }
 
-      // Carved arched stone tombstone
-      const stoneGrad = ctx.createLinearGradient(-15, -36, 15, 4);
-      stoneGrad.addColorStop(0, '#727a80');
-      stoneGrad.addColorStop(1, '#434a4f');
-      ctx.fillStyle = stoneGrad;
-      ctx.strokeStyle = '#1d2226';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(0, -20, 15, Math.PI, 0);
-      ctx.lineTo(15, 4);
-      ctx.lineTo(-15, 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Subtle engraved cross/rune on headstone
-      ctx.strokeStyle = 'rgba(25, 30, 34, 0.72)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, -24);
-      ctx.lineTo(0, -8);
-      ctx.moveTo(-6, -19);
-      ctx.lineTo(6, -19);
-      ctx.stroke();
-
-      // Official Magikill Hat perched proudly atop the arched tombstone!
-      if (hatImg) {
+      // Layered freshly heaped grave soil mound in front of headstone base
+      if (moundImg) {
         ctx.save();
-        ctx.translate(0, -41);
-        ctx.rotate(-0.08);
-        ctx.drawImage(hatImg, -15, -16, 30, 28);
+        ctx.globalAlpha = 0.88;
+        const mw = 60;
+        const mh = mw * (moundImg.naturalHeight / Math.max(1, moundImg.naturalWidth));
+        ctx.drawImage(moundImg, -mw * 0.5 + 1, 7 - mh, mw, mh);
         ctx.restore();
+      } else {
+        const dirtGrad = ctx.createLinearGradient(0, -7, 0, 7);
+        dirtGrad.addColorStop(0, '#4f3a2a');
+        dirtGrad.addColorStop(1, '#291e16');
+        ctx.fillStyle = dirtGrad;
+        ctx.strokeStyle = '#1b140e';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-28, 6);
+        ctx.quadraticCurveTo(-18, -5.5, -2, -4.5);
+        ctx.quadraticCurveTo(16, -7.5, 29, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Small earth clods/pebbles around mound rim
+      ctx.fillStyle = '#33261c';
+      for (const [px, py, pr] of [[-21, 5, 2.4], [-8, 3.5, 1.9], [7, 4.2, 2.2], [19, 5.2, 2.6]]) {
+        ctx.beginPath();
+        ctx.ellipse(px, py, pr * 1.25, pr * 0.8, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Official Magikill Hat perched cleanly atop the arched tombstone (natural aspect ratio!)
+      if (hatImg) {
+        drawAspectImg(hatImg, -1, -43.5, 30, -0.07);
       } else {
         ctx.fillStyle = '#d4aa1e';
         ctx.beginPath();
@@ -3783,8 +4028,13 @@ export class BattleRenderer {
     ctx: CanvasRenderingContext2D,
     engine: GameEngine,
     groundStartY: number,
-    groundBandH: number
+    groundBandH: number,
+    time: number
   ): void {
+    const extraEquip = ASSETS.equip as Record<string, string | undefined>;
+    const toxicGlobUrl = extraEquip.toxicFleshGlob || '/assets/units/eq_toxic_flesh_glob.png';
+    const toxicGlobImg = getLoadedImage(toxicGlobUrl);
+
     for (const p of engine.projectiles) {
       if (p.kind === 'turret_laser') {
         // Twin Statue Turret Eye Lasers converging onto target!
@@ -3839,49 +4089,119 @@ export class BattleRenderer {
       const angle = Math.atan2(-p.vz, p.vx);
 
       if (p.trail && p.trail.length > 1) {
-        ctx.strokeStyle =
-          p.kind === 'fire_arrow'
-            ? 'rgba(255, 130, 20, 0.65)'
-            : p.kind === 'toxic_glob'
-            ? 'rgba(120, 235, 45, 0.55)'
-            : 'rgba(255, 255, 255, 0.32)';
-        ctx.lineWidth = p.kind === 'spear' ? 2.8 : 1.7;
-        ctx.beginPath();
-        p.trail.forEach((pt, idx) => {
-          const tx = pt.x - engine.cameraX;
-          const ty = groundStartY + p.y * groundBandH - pt.z;
-          if (idx === 0) ctx.moveTo(tx, ty);
-          else ctx.lineTo(tx, ty);
-        });
-        ctx.stroke();
+        if (p.kind === 'toxic_glob') {
+          // Dripping green poison trail droplets falling beneath the hurled flesh chunk
+          ctx.fillStyle = 'rgba(104, 212, 42, 0.72)';
+          for (let idx = 0; idx < p.trail.length; idx += 1) {
+            const pt = p.trail[idx];
+            const ratio = idx / p.trail.length;
+            const tx = pt.x - engine.cameraX;
+            const dripFall = (1 - ratio) * 9 + Math.sin(time * 16 + idx * 1.9 + p.id) * 2.2;
+            const ty = groundStartY + p.y * groundBandH - pt.z + dripFall;
+            const dr = Math.max(1.2, 3.2 * ratio);
+            ctx.globalAlpha = 0.25 + ratio * 0.58;
+            ctx.beginPath();
+            ctx.ellipse(tx, ty, dr * 0.85, dr * 1.35, 0.15, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.strokeStyle =
+            p.kind === 'fire_arrow'
+              ? 'rgba(255, 130, 20, 0.65)'
+              : 'rgba(255, 255, 255, 0.32)';
+          ctx.lineWidth = p.kind === 'spear' ? 2.8 : 1.7;
+          ctx.beginPath();
+          p.trail.forEach((pt, idx) => {
+            const tx = pt.x - engine.cameraX;
+            const ty = groundStartY + p.y * groundBandH - pt.z;
+            if (idx === 0) ctx.moveTo(tx, ty);
+            else ctx.lineTo(tx, ty);
+          });
+          ctx.stroke();
+        }
       }
 
       ctx.save();
       ctx.translate(px, py);
-      ctx.rotate(angle);
       if (p.kind === 'toxic_glob') {
-        ctx.fillStyle = '#7be830';
-        ctx.strokeStyle = '#20450a';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        // Rotating rotting toxic flesh chunk sprite + live dripping green poison droplets
+        const spin = time * 6.8 * Math.sign(p.vx || 1) + p.id * 1.7;
+        ctx.save();
+        ctx.rotate(spin);
+        if (toxicGlobImg) {
+          const baseSize = 20;
+          const aspect = toxicGlobImg.naturalWidth / Math.max(1, toxicGlobImg.naturalHeight);
+          const gw = aspect >= 1 ? baseSize : baseSize * aspect;
+          const gh = aspect >= 1 ? baseSize / Math.max(0.1, aspect) : baseSize;
+          ctx.drawImage(toxicGlobImg, -gw * 0.5, -gh * 0.5, gw, gh);
+        } else {
+          // Irregular rotting flesh chunk fallback (NO plain smooth neon circle!)
+          ctx.fillStyle = '#4e3c2a';
+          ctx.strokeStyle = '#232814';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(-7.5, -2.5);
+          ctx.lineTo(-3.2, -7.2);
+          ctx.lineTo(3.8, -6.0);
+          ctx.lineTo(8.0, -0.8);
+          ctx.lineTo(5.6, 5.8);
+          ctx.lineTo(-1.8, 7.0);
+          ctx.lineTo(-6.8, 3.8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          // Toxic green slime veins & rotting patches
+          ctx.fillStyle = '#5eb32d';
+          ctx.beginPath();
+          ctx.ellipse(-2.0, -1.5, 3.2, 2.2, -0.4, 0, Math.PI * 2);
+          ctx.ellipse(3.0, 2.2, 2.6, 1.8, 0.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Hanging poison droplets dripping downward in world space
+        for (let d = 0; d < 2; d++) {
+          const dp = (time * 5.2 + d * 0.5 + p.id * 0.37) % 1;
+          ctx.fillStyle = `rgba(116, 224, 48, ${(0.88 * (1 - dp * 0.7)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(
+            (d === 0 ? -3.2 : 2.8) - Math.sign(p.vx || 1) * dp * 3,
+            5 + dp * 9,
+            1.6,
+            2.5,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+        }
       } else if (p.kind === 'spear') {
-        ctx.strokeStyle = '#5c3b1e';
-        ctx.lineWidth = 3.4;
-        ctx.beginPath();
-        ctx.moveTo(-24, 0);
-        ctx.lineTo(16, 0);
-        ctx.stroke();
-        ctx.fillStyle = '#f0f4f8';
-        ctx.beginPath();
-        ctx.moveTo(14, -4);
-        ctx.lineTo(27, 0);
-        ctx.lineTo(14, 4);
-        ctx.closePath();
-        ctx.fill();
+        ctx.rotate(angle);
+        const spearUrl =
+          p.shooterType === 'golden_spearton'
+            ? ASSETS.equip.goldSpeartonSpear
+            : ASSETS.skinSpSpears[p.skin] || ASSETS.equip.speartonSpear;
+        const projSpearImg = getLoadedImage(spearUrl);
+        if (projSpearImg) {
+          this.drawAspectSpear(ctx, projSpearImg, 56, 28);
+        } else {
+          ctx.strokeStyle = '#5c3b1e';
+          ctx.lineWidth = 3.4;
+          ctx.beginPath();
+          ctx.moveTo(-24, 0);
+          ctx.lineTo(16, 0);
+          ctx.stroke();
+          ctx.fillStyle = '#f0f4f8';
+          ctx.beginPath();
+          ctx.moveTo(14, -4);
+          ctx.lineTo(27, 0);
+          ctx.lineTo(14, 4);
+          ctx.closePath();
+          ctx.fill();
+        }
       } else {
+        ctx.rotate(angle);
         ctx.strokeStyle = '#141414';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
@@ -3906,6 +4226,23 @@ export class BattleRenderer {
     }
   }
 
+  private drawAspectSpear(
+    ctx: CanvasRenderingContext2D,
+    spearImg: HTMLImageElement,
+    spearLen: number,
+    tipOffset: number
+  ): void {
+    // eq_spearton_spear.png (39x420) is oriented vertically with tip at top (y=0).
+    // Rotating +PI/2 maps top -> +X (aim direction) while preserving exact natural aspect ratio.
+    const natW = Math.max(1, spearImg.naturalWidth);
+    const natH = Math.max(1, spearImg.naturalHeight);
+    const drawW = spearLen * (natW / natH);
+    ctx.save();
+    ctx.rotate(Math.PI * 0.5);
+    ctx.drawImage(spearImg, -drawW * 0.5, -tipOffset, drawW, spearLen);
+    ctx.restore();
+  }
+
   private drawParticles(
     ctx: CanvasRenderingContext2D,
     engine: GameEngine,
@@ -3913,6 +4250,7 @@ export class BattleRenderer {
     groundBandH: number
   ): void {
     for (const p of engine.particles) {
+      if (p.kind === 'blood' && !engine.bloodEnabled) continue;
       const px = p.x - engine.cameraX;
       if (px < -150 || px > engine.viewportWidth + 150) continue;
       const py = groundStartY + p.y * groundBandH - p.z;
@@ -4044,258 +4382,450 @@ export class BattleRenderer {
     const sx = q.speartonX - engine.cameraX;
 
     // Dramatic dark cinematic vignette
-    const vig = ctx.createRadialGradient(bx - 30, groundY - 90, 90, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+    const vig = ctx.createRadialGradient(bx - 60, groundY - 100, 90, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
     vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(1, 'rgba(0, 0, 0, 0.56)');
+    vig.addColorStop(1, 'rgba(0, 0, 0, 0.58)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
-    // 1. CHOREOGRAPHED FINAL BOSS (Kneeling Panting -> Hoisting Spearton -> Face-First Collapse!)
+    // 1. CHOREOGRAPHED FINAL BOSS — final_boss.png (775x657) ALREADY faces LEFT! Do NOT scale(-1, 1)!
     const bossImg = getLoadedImage(ASSETS.battle.finalBoss);
     const bossH = 265;
-    const bossW = bossImg ? bossH * (bossImg.naturalWidth / Math.max(1, bossImg.naturalHeight)) : 310;
-    const eyeScreenX = bx - 44;
-    const eyeScreenY = q.phase === 'charge' ? groundY - 146 : groundY - 186;
+    const bossW = bossImg ? bossH * (bossImg.naturalWidth / Math.max(1, bossImg.naturalHeight)) : 312;
+    const footPivotX = bossW * 0.428;
+    const footPivotY = bossH * 0.947;
+    // Measured directly from final_boss.png pixel coordinates relative to feet pivot
+    const eyeLocalX = bossW * 0.105 - footPivotX;
+    const eyeLocalY = bossH * 0.312 - footPivotY;
+    const shLocalX = bossW * 0.235 - footPivotX;
+    const shLocalY = bossH * 0.320 - footPivotY;
 
-    ctx.save();
-    // Boss ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-    ctx.beginPath();
-    ctx.ellipse(bx, groundY + 10, 118, 24, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const toScreen = (
+      lx: number,
+      ly: number,
+      ox: number,
+      oy: number,
+      rot: number,
+      scX = 1,
+      scY = 1
+    ): [number, number] => {
+      const sxv = lx * scX;
+      const syv = ly * scY;
+      const c = Math.cos(rot);
+      const s = Math.sin(rot);
+      return [ox + sxv * c - syv * s, oy + sxv * s + syv * c];
+    };
 
-    if (q.phase === 'charge') {
-      // Kneeling & panting heavily!
-      const pant = Math.sin(time * 8.5);
-      ctx.translate(bx, groundY + 12);
-      ctx.scale(-1, 1); // Face left toward charging Spearton
-      ctx.rotate(-0.08 + pant * 0.025);
-      ctx.scale(1.02 - pant * 0.02, 0.88 + pant * 0.025);
-      if (bossImg) {
-        ctx.drawImage(bossImg, -bossW * 0.5, -bossH, bossW, bossH);
-      } else {
-        this.drawQteBossFallback(ctx, bossH);
-      }
-      ctx.restore();
-
-      // Panting wounded smoke puffs from Boss
+    const drawBossSprite = (clipCorpse: boolean) => {
       ctx.save();
-      for (let s = 0; s < 3; s++) {
-        const sp = (time * 1.4 + s * 0.33) % 1;
-        ctx.fillStyle = `rgba(215, 190, 170, ${(0.35 * (1 - sp)).toFixed(3)})`;
+      if (clipCorpse) {
+        // Clip cleanly behind Boss's back leg/foot (x <= 0.60w) so dropped corpse stays on turf behind him
         ctx.beginPath();
-        ctx.arc(bx - 58 - sp * 34, groundY - 135 - sp * 22, 8 + sp * 12, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(-footPivotX - 8, -footPivotY - 8);
+        ctx.lineTo(bossW * 0.585 - footPivotX, -footPivotY - 8);
+        ctx.lineTo(bossW * 0.585 - footPivotX, bossH * 0.64 - footPivotY);
+        ctx.lineTo(bossW * 0.605 - footPivotX, bossH * 0.73 - footPivotY);
+        ctx.lineTo(bossW * 0.60 - footPivotX, bossH - footPivotY + 8);
+        ctx.lineTo(-footPivotX - 8, bossH - footPivotY + 8);
+        ctx.closePath();
+        ctx.clip();
       }
-      ctx.restore();
-    } else if (q.phase === 'grabbed') {
-      // Rising tall, roaring & hoisting Spearton in colossal fist!
-      const strainShake = Math.sin(time * 48) * (1.8 + pct * 4.5);
-      ctx.translate(bx + strainShake * 0.4, groundY + 6);
-      ctx.scale(-1, 1);
-      ctx.rotate(0.03 * Math.sin(time * 9));
       if (bossImg) {
-        ctx.drawImage(bossImg, -bossW * 0.5, -bossH, bossW, bossH);
+        ctx.drawImage(bossImg, -footPivotX, -footPivotY, bossW, bossH);
       } else {
         this.drawQteBossFallback(ctx, bossH);
       }
       ctx.restore();
+    };
 
-      // Boss glowing furious eye target!
+    const drawDroppedCorpse = (cx: number, cy: number) => {
       ctx.save();
-      const eyeGlow = ctx.createRadialGradient(eyeScreenX, eyeScreenY, 2, eyeScreenX, eyeScreenY, 20 + pct * 10);
-      eyeGlow.addColorStop(0, '#fff280');
-      eyeGlow.addColorStop(0.45, '#ff3614');
-      eyeGlow.addColorStop(1, 'rgba(255, 40, 10, 0)');
-      ctx.fillStyle = eyeGlow;
-      ctx.beginPath();
-      ctx.arc(eyeScreenX, eyeScreenY, 20 + pct * 10, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Boss's colossal grabbing forearm reaching out to hoist the Spearton
-      const fistX = bx - 92 + pct * 22 + strainShake * 0.5;
-      const fistY = groundY - 152 - Math.sin(time * 7) * 5;
-      ctx.save();
-      ctx.strokeStyle = '#14100f';
-      ctx.lineWidth = 30;
+      ctx.translate(cx, cy);
+      ctx.fillStyle = '#0f0d0c';
+      ctx.strokeStyle = '#050404';
+      ctx.lineWidth = 2;
       ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      // Limp black stickman corpse dropped flat behind the Boss's heels
       ctx.beginPath();
-      ctx.moveTo(bx - 16, groundY - 134);
-      ctx.quadraticCurveTo(bx - 56, groundY - 116, fistX, fistY);
-      ctx.stroke();
-      ctx.strokeStyle = '#2d2321';
-      ctx.lineWidth = 22;
+      ctx.arc(48, -8, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(-24, -4);
+      ctx.quadraticCurveTo(8, -10, 38, -7);
+      // Limp splayed leg & trailing arm
+      ctx.moveTo(-24, -4);
+      ctx.lineTo(-56, -2);
+      ctx.moveTo(-18, -5);
+      ctx.lineTo(-42, -13);
+      ctx.moveTo(26, -7);
+      ctx.lineTo(14, 0);
       ctx.stroke();
       ctx.restore();
-    } else {
-      // 'finish': Spear jams straight into Boss's eye -> Boss topples & collapses face-first into the ground!
-      const jamT = clamp(q.timer / 0.45, 0, 1);
-      const fallT = clamp((q.timer - 0.42) / 0.95, 0, 1);
-      const fallEase = fallT * fallT;
-      const toppleAngle = -fallEase * (Math.PI * 0.48);
+    };
 
-      ctx.translate(bx - fallEase * 32, groundY + 8 + fallEase * 12);
-      ctx.rotate(toppleAngle);
-      ctx.scale(-1, 1);
-      if (bossImg) {
-        ctx.drawImage(bossImg, -bossW * 0.5, -bossH, bossW, bossH);
-      } else {
-        this.drawQteBossFallback(ctx, bossH);
-      }
-      ctx.restore();
-
-      // Blinding spear-in-eye impact flash & shockwave during initial jam!
-      if (q.timer < 0.65) {
-        const flashA = clamp(1 - q.timer / 0.65, 0, 1);
-        const blast = ctx.createRadialGradient(eyeScreenX, eyeScreenY, 6, eyeScreenX, eyeScreenY, 130 * (1 - flashA * 0.3));
-        blast.addColorStop(0, `rgba(255, 255, 235, ${flashA.toFixed(3)})`);
-        blast.addColorStop(0.35, `rgba(255, 110, 28, ${(flashA * 0.85).toFixed(3)})`);
-        blast.addColorStop(1, 'rgba(255, 30, 10, 0)');
-        ctx.fillStyle = blast;
-        ctx.beginPath();
-        ctx.arc(eyeScreenX, eyeScreenY, 135, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = `rgba(255, 235, 140, ${flashA.toFixed(3)})`;
-        ctx.lineWidth = 5 * flashA;
-        ctx.beginPath();
-        ctx.arc(eyeScreenX, eyeScreenY, 24 + jamT * 115, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // Billowing dust impact cloud when Boss hits the ground face-first!
-      if (fallT > 0.72) {
-        const dustT = clamp((fallT - 0.72) / 0.28, 0, 1);
-        for (let d = 0; d < 8; d++) {
-          const dx = bx - 90 - d * 24 + Math.sin(d * 3) * 18;
-          const dy = groundY + 4 - dustT * (18 + (d % 3) * 14);
-          ctx.fillStyle = `rgba(170, 152, 135, ${(0.52 * (1 - dustT * 0.4)).toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(dx, dy, 16 + dustT * 22, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-
-    // 2. FULL ARTICULATED HERO SPEARTON (rendered via official drawStickmanUnit + official eq_spearton_spear.png!)
     const hero = this.getOrCreateQteSpearton(engine);
     hero.animTime = time;
     hero.facing = 1;
-    hero.hasSpear = true;
-
     const spearImg = getLoadedImage(ASSETS.equip.speartonSpear);
 
+    // Boss ground shadow
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+    ctx.beginPath();
+    ctx.ellipse(bx - 16, groundY + 10, 126, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
     if (q.phase === 'charge') {
+      // Kneeling & panting heavily, naturally facing LEFT toward charging Hero Spearton!
+      const pant = Math.sin(time * 8.5);
+      const bossOx = bx;
+      const bossOy = groundY + 6;
+      const bossRot = -0.06 + pant * 0.025;
+      const bossScX = 1.02 - pant * 0.018;
+      const bossScY = 0.88 + pant * 0.025;
+      const [eyeScreenX, eyeScreenY] = toScreen(eyeLocalX, eyeLocalY, bossOx, bossOy, bossRot, bossScX, bossScY);
+
+      ctx.save();
+      ctx.translate(bossOx, bossOy);
+      ctx.rotate(bossRot);
+      ctx.scale(bossScX, bossScY);
+      drawBossSprite(false);
+      ctx.restore();
+
+      // Panting wounded breath puffs drifting left from skull jaw
+      ctx.save();
+      for (let s = 0; s < 3; s++) {
+        const sp = (time * 1.45 + s * 0.33) % 1;
+        ctx.fillStyle = `rgba(218, 196, 178, ${(0.36 * (1 - sp)).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(eyeScreenX - 18 - sp * 36, eyeScreenY + 26 - sp * 18, 7 + sp * 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Charging Hero Spearton
+      hero.hasSpear = true;
       hero.state = 'move';
       hero.attackAnimProgress = 0;
       hero.jumpZ = 0;
       hero.isBlocking = false;
-      drawStickmanUnit(ctx, hero, sx, groundY, time, flipColors);
+      drawStickmanUnit(ctx, hero, sx, groundY, time, flipColors, engine.bloodEnabled);
     } else if (q.phase === 'grabbed') {
-      const strainShake = Math.sin(time * 52) * (1.8 + pct * 4.2);
-      const fistX = bx - 92 + pct * 22 + strainShake * 0.5;
-      const fistY = groundY - 152 - Math.sin(time * 7) * 5;
+      const isLaughing = q.timer < 1.1;
+      const laughBob = isLaughing ? Math.sin(time * 26) * 4.5 : 0;
+      const laughRot = isLaughing ? 0.03 + Math.sin(time * 18) * 0.035 : 0.02 * Math.sin(time * 9);
+      const strainShake = Math.sin(time * 50) * (1.6 + pct * 4.4);
+      const bossOx = bx + strainShake * 0.45;
+      const bossOy = groundY + 4 + laughBob * 0.55;
+      const [eyeScreenX, eyeScreenY] = toScreen(eyeLocalX, eyeLocalY, bossOx, bossOy, laughRot);
+      const [shScreenX, shScreenY] = toScreen(shLocalX, shLocalY, bossOx, bossOy, laughRot);
 
-      // Render articulated Spearton hoisted in Boss's fist!
+      // Dropped corpse slumped flat on ground behind Boss's feet
+      drawDroppedCorpse(bx + 106, groundY + 6);
+
+      // Boss standing tall, roaring/laughing & holding Hero (corpse clipped off sprite)
+      ctx.save();
+      ctx.translate(bossOx, bossOy);
+      ctx.rotate(laughRot);
+      drawBossSprite(true);
+      ctx.restore();
+
+      // Relaxed empty back arm dropped behind hip after releasing corpse
+      ctx.save();
+      ctx.strokeStyle = '#090707';
+      ctx.lineWidth = 17;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bossOx + 16, bossOy - 118);
+      ctx.quadraticCurveTo(bossOx + 34, bossOy - 74, bossOx + 42, bossOy - 34);
+      ctx.stroke();
+      ctx.restore();
+
+      // Glowing furious Boss eye socket target
+      ctx.save();
+      const eyeGlow = ctx.createRadialGradient(
+        eyeScreenX,
+        eyeScreenY,
+        2,
+        eyeScreenX,
+        eyeScreenY,
+        22 + pct * 11 + (isLaughing ? 4 : 0)
+      );
+      eyeGlow.addColorStop(0, '#fff48f');
+      eyeGlow.addColorStop(0.45, '#ff3a18');
+      eyeGlow.addColorStop(1, 'rgba(255, 36, 10, 0)');
+      ctx.fillStyle = eyeGlow;
+      ctx.beginPath();
+      ctx.arc(eyeScreenX, eyeScreenY, 22 + pct * 11 + (isLaughing ? 4 : 0), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Boss's fist hoisted to the LEFT of the skull, facing Hero toward eye socket
+      const fistX = bx - 178 + pct * 28 + strainShake * 0.55;
+      const fistY = groundY - 142 - Math.sin(time * 7) * 5 + laughBob * 0.65;
+
+      // Back segment: muscular articulated grabbing arm from shoulder to clenched wrist
+      this.drawQteBossArm(ctx, shScreenX, shScreenY, fistX, fistY, pct);
+
+      // Articulated Hero Spearton hoisted in Boss's fist (faces RIGHT toward eye!)
+      hero.hasSpear = false; // Official aspect-correct spear drawn separately aimed directly at eye!
       hero.state = 'attack';
-      hero.attackAnimProgress = 0.28 + pct * 0.32;
+      hero.attackAnimProgress = 0.25 + pct * 0.34;
       hero.jumpZ = 0;
       ctx.save();
       ctx.translate(fistX - 4, fistY + 34);
-      ctx.rotate(-0.18 + pct * 0.28 + Math.sin(time * 32) * 0.04);
-      drawStickmanUnit(ctx, hero, 0, 0, time, flipColors);
+      ctx.rotate(-0.14 + pct * 0.22 + Math.sin(time * 32) * 0.04);
+      drawStickmanUnit(ctx, hero, 0, 0, time, flipColors, engine.bloodEnabled);
       ctx.restore();
 
-      // Massive Boss clenched fingers wrapping around the hoisted Spearton's waist
-      ctx.save();
-      ctx.fillStyle = '#241c1a';
-      ctx.strokeStyle = '#0c0908';
-      ctx.lineWidth = 2.6;
-      for (let fg = -1; fg <= 1; fg++) {
-        ctx.beginPath();
-        ctx.roundRect(fistX - 15, fistY - 8 + fg * 10, 26, 9, 4);
-        ctx.fill();
-        ctx.stroke();
-      }
-      ctx.restore();
+      // Front pass: Boss palm thumb & 4 curved clenched fingers wrapping OVER Hero's waist
+      this.drawQteBossClenchedHand(ctx, fistX, fistY, Math.atan2(fistY - shScreenY, fistX - shScreenX));
 
-      // Official Spearton Spear straining closer and closer toward the Boss's eye on every tap!
-      const spStartX = fistX + 6;
-      const spStartY = fistY - 6;
-      const thrustX = spStartX + (eyeScreenX - spStartX) * (0.28 + pct * 0.66);
-      const thrustY = spStartY + (eyeScreenY - spStartY) * (0.28 + pct * 0.66);
-      const spAngle = Math.atan2(thrustY - spStartY, thrustX - spStartX);
+      // Official aspect-ratio-preserved eq_spearton_spear.png straining toward Boss's eye!
+      const spStartX = fistX + 10;
+      const spStartY = fistY - 10;
+      const thrustX = spStartX + (eyeScreenX - spStartX) * (0.38 + pct * 0.60);
+      const thrustY = spStartY + (eyeScreenY - spStartY) * (0.38 + pct * 0.60);
+      const spAngle = Math.atan2(eyeScreenY - spStartY, eyeScreenX - spStartX);
 
       ctx.save();
       ctx.translate(thrustX, thrustY);
       ctx.rotate(spAngle);
       if (spearImg) {
-        // Draw official eq_spearton_spear.png aimed directly at Boss's eye!
-        ctx.drawImage(spearImg, -74, -10, 88, 20);
+        this.drawAspectSpear(ctx, spearImg, 112, 16);
       } else {
         ctx.strokeStyle = '#6e4722';
         ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.moveTo(-64, 0);
-        ctx.lineTo(4, 0);
+        ctx.moveTo(-92, 0);
+        ctx.lineTo(6, 0);
         ctx.stroke();
         ctx.fillStyle = '#ffe552';
         ctx.beginPath();
-        ctx.moveTo(2, -5);
+        ctx.moveTo(4, -5);
         ctx.lineTo(18, 0);
-        ctx.lineTo(2, 5);
+        ctx.lineTo(4, 5);
         ctx.closePath();
         ctx.fill();
       }
-      // Strain sparks flickering near spearhead as player taps!
       if (pct > 0.15) {
         ctx.fillStyle = '#fff06b';
         ctx.beginPath();
-        ctx.arc(10, Math.sin(time * 55) * 4, 3 + pct * 4, 0, Math.PI * 2);
+        ctx.arc(14, Math.sin(time * 55) * 3.5, 3 + pct * 4, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     } else {
-      // 'finish': First 0.45s jams spear into eye, then leaps down cleanly and raises spear in victory triumph!
+      // 'finish' (2.0s in GameEngine.ts:3568):
+      // 0.00..0.42s: Spear plunges into eye + blinding blast + Boss recoils
+      // 0.42..0.85s: Hero leaps back empty-handed; Boss grabs lodged spear & PULLS IT OUT of eye!
+      // 0.85..1.60s: Spear tumbles to turf beside Hero; Boss TOPPLES FORWARD face-first (LEFT / CCW)!
+      // 1.18..2.00s: Hero reclaims fallen spear & raises gleaming vertical spear in triumph!
       const jamT = clamp(q.timer / 0.42, 0, 1);
-      const landT = clamp((q.timer - 0.42) / 0.45, 0, 1);
-      if (q.timer < 0.42) {
-        const spX = bx - 68 + jamT * 30;
-        const spY = groundY - 148 - jamT * 18;
-        hero.state = 'attack';
-        hero.attackAnimProgress = 0.65;
-        drawStickmanUnit(ctx, hero, spX, spY + 34, time, flipColors);
+      const reachT = clamp((q.timer - 0.42) / 0.16, 0, 1);
+      const pullT = clamp((q.timer - 0.58) / 0.27, 0, 1);
+      const dropT = clamp((q.timer - 0.85) / 0.33, 0, 1);
+      const fallT = clamp((q.timer - 0.85) / 0.72, 0, 1);
+      const fallEase = fallT * fallT;
 
-        // Jammed official spear plunging into Boss's eye!
+      const recoilShake =
+        q.timer < 0.85 ? Math.sin(time * 42) * (q.timer < 0.42 ? 4.5 : 3.2) : 0;
+      const recoilPush = q.timer < 0.42 ? Math.sin(jamT * Math.PI) * 14 : 0;
+      // LEFT-facing Boss topples FORWARD (face-first LEFT) -> NEGATIVE (counter-clockwise) angle!
+      const bossRot =
+        q.timer < 0.85
+          ? (q.timer < 0.42 ? Math.sin(jamT * Math.PI) * 0.08 : 0.03 * Math.sin(time * 24))
+          : -fallEase * (Math.PI * 0.46);
+      const bossOx = bx + recoilPush + recoilShake * 0.5 - fallEase * 24;
+      const bossOy = groundY + 6 + fallEase * 10;
+
+      const [eyeScreenX, eyeScreenY] = toScreen(eyeLocalX, eyeLocalY, bossOx, bossOy, bossRot);
+      const [shScreenX, shScreenY] = toScreen(shLocalX, shLocalY, bossOx, bossOy, bossRot);
+
+      // Dropped corpse lies on ground behind Boss throughout finish
+      drawDroppedCorpse(bx + 106, groundY + 6);
+
+      // Draw Boss (unflipped, naturally LEFT-facing)
+      ctx.save();
+      ctx.translate(bossOx, bossOy);
+      ctx.rotate(bossRot);
+      drawBossSprite(true);
+      ctx.restore();
+
+      // Relaxed back arm behind hip
+      if (fallT < 0.9) {
         ctx.save();
-        ctx.translate(eyeScreenX, eyeScreenY);
-        ctx.rotate(-0.22);
-        if (spearImg) {
-          ctx.drawImage(spearImg, -76, -10, 92, 20);
+        ctx.strokeStyle = '#090707';
+        ctx.lineWidth = 17;
+        ctx.lineCap = 'round';
+        const [hipX, hipY] = toScreen(18, -116, bossOx, bossOy, bossRot);
+        const [hangX, hangY] = toScreen(42, -36, bossOx, bossOy, bossRot);
+        ctx.beginPath();
+        ctx.moveTo(hipX, hipY);
+        ctx.lineTo(hangX, hangY);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Compute Boss grabbing arm hand position across finish phases:
+      // 0..0.42: releases Hero; 0.42..0.58: reaches UP to eye spear; 0.58..0.85: yanks spear out; 0.85..1.6: drops limp forward
+      const spearBaseAngle = -0.34;
+      const eyePullDist = pullT * 68;
+      const spearEyeGripX = eyeScreenX - Math.cos(spearBaseAngle) * (36 + eyePullDist);
+      const spearEyeGripY = eyeScreenY - Math.sin(spearBaseAngle) * (36 + eyePullDist);
+      let armHandX = bx - 170;
+      let armHandY = groundY - 120;
+      if (q.timer < 0.42) {
+        armHandX = bx - 165 - jamT * 10;
+        armHandY = groundY - 140 + jamT * 18;
+      } else if (q.timer < 0.58) {
+        armHandX = bx - 175 + (spearEyeGripX - (bx - 175)) * reachT;
+        armHandY = groundY - 122 + (spearEyeGripY - (groundY - 122)) * reachT;
+      } else if (q.timer < 0.85) {
+        armHandX = spearEyeGripX;
+        armHandY = spearEyeGripY;
+      } else {
+        const [fallHandX, fallHandY] = toScreen(eyeLocalX - 42, eyeLocalY + 56, bossOx, bossOy, bossRot);
+        armHandX = spearEyeGripX + (fallHandX - spearEyeGripX) * clamp(dropT * 1.5, 0, 1);
+        armHandY = spearEyeGripY + (fallHandY - spearEyeGripY) * clamp(dropT * 1.5, 0, 1);
+      }
+
+      // Draw Boss's articulated arm reaching to pull out the spear (behind Hero when Hero leaps)
+      this.drawQteBossArm(ctx, shScreenX, shScreenY, armHandX, armHandY, 1 - fallT * 0.6);
+
+      // Blinding eye-impact flash & shockwave during initial stab (0..0.60s)
+      if (q.timer < 0.62) {
+        const flashA = clamp(1 - q.timer / 0.62, 0, 1);
+        const blast = ctx.createRadialGradient(eyeScreenX, eyeScreenY, 6, eyeScreenX, eyeScreenY, 132 * (1 - flashA * 0.25));
+        blast.addColorStop(0, `rgba(255, 255, 235, ${flashA.toFixed(3)})`);
+        blast.addColorStop(0.35, `rgba(255, 112, 28, ${(flashA * 0.85).toFixed(3)})`);
+        blast.addColorStop(1, 'rgba(255, 30, 10, 0)');
+        ctx.fillStyle = blast;
+        ctx.beginPath();
+        ctx.arc(eyeScreenX, eyeScreenY, 136, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(255, 236, 145, ${flashA.toFixed(3)})`;
+        ctx.lineWidth = 5 * flashA;
+        ctx.beginPath();
+        ctx.arc(eyeScreenX, eyeScreenY, 22 + jamT * 115, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Eye wound blood/spark spray while Boss pulls spear out (0.58..1.05s)
+      if (engine.bloodEnabled && q.timer >= 0.56 && q.timer <= 1.15) {
+        const spA = clamp(1 - (q.timer - 0.56) / 0.59, 0, 1);
+        ctx.fillStyle = `rgba(195, 24, 24, ${(spA * 0.85).toFixed(3)})`;
+        for (let b = 0; b < 6; b++) {
+          const bt = (q.timer - 0.56) * (3.2 + (b % 3) * 0.8);
+          const bxP = eyeScreenX - Math.cos(spearBaseAngle + (b - 2.5) * 0.16) * (14 + bt * 58);
+          const byP = eyeScreenY - Math.sin(spearBaseAngle + (b - 2.5) * 0.16) * (14 + bt * 42) + bt * bt * 24;
+          ctx.beginPath();
+          ctx.arc(bxP, byP, 2.8 + (b % 2) * 1.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Billowing dust impact cloud when Boss slams face-first onto the battlefield (LEFT of feet!)
+      if (fallT > 0.72) {
+        const dustT = clamp((fallT - 0.72) / 0.28, 0, 1);
+        for (let d = 0; d < 9; d++) {
+          const dx = bx - 55 - d * 24 + Math.sin(d * 3) * 16;
+          const dy = groundY + 4 - dustT * (18 + (d % 3) * 14);
+          ctx.fillStyle = `rgba(172, 154, 136, ${(0.54 * (1 - dustT * 0.35)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(dx, dy, 16 + dustT * 24, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Spear lifecycle: lodged in eye (0..0.58) -> pulled out (0.58..0.85) -> tumbles to ground (0.85..1.18) -> rests (1.18..1.32) -> reclaimed by Hero (1.32..2.00)!
+      const fallenSpearX = bx - 220;
+      const fallenSpearY = groundY - 4;
+      if (spearImg && q.timer < 1.32) {
+        ctx.save();
+        if (q.timer < 0.85) {
+          const tipX = eyeScreenX - Math.cos(spearBaseAngle) * eyePullDist;
+          const tipY = eyeScreenY - Math.sin(spearBaseAngle) * eyePullDist;
+          ctx.translate(tipX, tipY);
+          ctx.rotate(spearBaseAngle);
+          this.drawAspectSpear(ctx, spearImg, 112, 16);
+        } else if (q.timer < 1.18) {
+          const releaseX = eyeScreenX - Math.cos(spearBaseAngle) * 68;
+          const releaseY = eyeScreenY - Math.sin(spearBaseAngle) * 68;
+          const arcBounce = Math.sin(dropT * Math.PI) * 32;
+          const curX = releaseX + (fallenSpearX - releaseX) * dropT;
+          const curY = releaseY + (fallenSpearY - releaseY) * dropT - arcBounce;
+          ctx.translate(curX, curY);
+          ctx.rotate(spearBaseAngle + dropT * (Math.PI * 1.12));
+          this.drawAspectSpear(ctx, spearImg, 110, 56);
+        } else {
+          // Fallen gleaming spear resting on turf waiting for Hero to reclaim
+          ctx.translate(fallenSpearX, fallenSpearY);
+          ctx.rotate(-0.08);
+          this.drawAspectSpear(ctx, spearImg, 110, 56);
         }
         ctx.restore();
-      } else {
-        // Heroic backflip leap onto the battlefield, standing tall and raising spear in triumph!
-        const landX = bx - 74 - landT * 78;
-        const arcZ = Math.sin(landT * Math.PI) * 115;
-        hero.state = landT < 1 ? 'leap' : 'idle';
+      }
+
+      // Re-draw Boss clenched hand OVER spear shaft while pulling it out of eye
+      if (q.timer >= 0.54 && q.timer < 0.86) {
+        this.drawQteBossClenchedHand(ctx, armHandX, armHandY, Math.atan2(armHandY - shScreenY, armHandX - shScreenX));
+      }
+
+      // Hero Spearton choreography across 0..2.0s finish
+      if (q.timer < 0.42) {
+        const spX = bx - 168 + jamT * 26;
+        const spY = groundY - 144 - jamT * 14;
+        hero.hasSpear = false; // Spear already plunging into eye!
+        hero.state = 'attack';
+        hero.attackAnimProgress = 0.65;
+        hero.jumpZ = 0;
+        drawStickmanUnit(ctx, hero, spX, spY + 34, time, flipColors, engine.bloodEnabled);
+      } else if (q.timer < 0.88) {
+        // Backflip leap off Boss, landing empty-handed on battlefield left of fallen Boss
+        const landT = clamp((q.timer - 0.42) / 0.46, 0, 1);
+        const landX = bx - 142 - landT * 108;
+        const arcZ = Math.sin(landT * Math.PI) * 112;
+        hero.hasSpear = false;
+        hero.state = 'leap';
         hero.jumpZ = arcZ;
         hero.attackAnimProgress = 0;
-        drawStickmanUnit(ctx, hero, landX, groundY, time, flipColors);
+        drawStickmanUnit(ctx, hero, landX, groundY, time, flipColors, engine.bloodEnabled);
+      } else if (q.timer < 1.32) {
+        // Steps over & reaches down to reclaim fallen spear
+        const grabT = clamp((q.timer - 1.02) / 0.30, 0, 1);
+        const heroX = bx - 250 + grabT * 28;
+        hero.hasSpear = false;
+        hero.state = grabT > 0.05 ? 'move' : 'idle';
+        hero.jumpZ = 0;
+        hero.attackAnimProgress = 0;
+        ctx.save();
+        ctx.translate(heroX, groundY);
+        ctx.rotate(Math.sin(grabT * Math.PI) * 0.16);
+        drawStickmanUnit(ctx, hero, 0, 0, time, flipColors, engine.bloodEnabled);
+        ctx.restore();
+      } else {
+        // Triumph! Hero raises the reclaimed vertical eq_spearton_spear.png skyward!
+        const heroX = bx - 222;
+        hero.hasSpear = false; // Draw dedicated raised gleaming official spear overhead!
+        hero.state = 'idle';
+        hero.jumpZ = 0;
+        hero.attackAnimProgress = 0;
+        drawStickmanUnit(ctx, hero, heroX, groundY, time, flipColors, engine.bloodEnabled);
 
-        // Raised victorious spear gleaming skyward once landed!
-        if (landT >= 0.92) {
-          ctx.save();
-          ctx.translate(landX + 12, groundY - 56);
-          ctx.rotate(-Math.PI * 0.46);
-          if (spearImg) {
-            ctx.drawImage(spearImg, -20, -10, 86, 20);
-          }
-          // Victory golden star gleam at spear tip!
-          this.drawFourPointSparkle(ctx, 64, 0, 10 + Math.sin(time * 12) * 3, 0.95);
-          ctx.restore();
+        ctx.save();
+        ctx.translate(heroX + 12, groundY - 56);
+        ctx.rotate(-Math.PI * 0.46);
+        if (spearImg) {
+          this.drawAspectSpear(ctx, spearImg, 112, 88);
         }
+        // Victory golden star gleam at spear tip!
+        this.drawFourPointSparkle(ctx, 88, 0, 11 + Math.sin(time * 12) * 3.2, 0.96);
+        ctx.restore();
       }
     }
 
@@ -4323,7 +4853,7 @@ export class BattleRenderer {
     ctx.strokeStyle = '#000';
     ctx.lineWidth = 4.2;
     ctx.lineJoin = 'round';
-    ctx.font = '900 25px "Cinzel", "Noto Serif TC", serif';
+    ctx.font = '900 25px "Cinzel", "Noto Sans TC", serif';
     ctx.textAlign = 'center';
     ctx.strokeText(subtitle, w * 0.5, h - 38);
     ctx.fillText(subtitle, w * 0.5, h - 38);
@@ -4358,6 +4888,106 @@ export class BattleRenderer {
       ctx.fillText(promptText, 0, 0);
       ctx.restore();
     }
+  }
+
+  private drawQteBossArm(
+    ctx: CanvasRenderingContext2D,
+    shX: number,
+    shY: number,
+    handX: number,
+    handY: number,
+    tension: number
+  ): void {
+    const dx = handX - shX;
+    const dy = handY - shY;
+    const upper = 68;
+    const fore = 68;
+    const dist = clamp(Math.hypot(dx, dy), 16, upper + fore - 2);
+    const baseAngle = Math.atan2(dy, dx);
+    const cosA = clamp((upper * upper + dist * dist - fore * fore) / (2 * upper * dist), -1, 1);
+    const bend = Math.acos(cosA);
+    // Drop elbow downward for heavy menacing grip
+    const elbowAngle = baseAngle - bend * (dx >= 0 ? 1 : -1);
+    const elbowX = shX + Math.cos(elbowAngle) * upper;
+    const elbowY = shY + Math.sin(elbowAngle) * upper;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Shoulder deltoid silhouette
+    ctx.fillStyle = '#120e0d';
+    ctx.beginPath();
+    ctx.arc(shX, shY, 17, 0, Math.PI * 2);
+    ctx.fill();
+    // Outer dark silhouette
+    ctx.strokeStyle = '#090707';
+    ctx.lineWidth = 28;
+    ctx.beginPath();
+    ctx.moveTo(shX, shY);
+    ctx.lineTo(elbowX, elbowY);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+    // Inner charcoal muscle volume
+    ctx.strokeStyle = '#1e1816';
+    ctx.lineWidth = 20;
+    ctx.beginPath();
+    ctx.moveTo(shX, shY);
+    ctx.lineTo(elbowX, elbowY);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+    // Subtle rim highlight along upper forearm
+    ctx.strokeStyle = `rgba(110, 92, 82, ${(0.30 + tension * 0.16).toFixed(3)})`;
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.moveTo(shX - 2, shY - 5);
+    ctx.lineTo(elbowX, elbowY - 5);
+    ctx.lineTo(handX, handY - 5);
+    ctx.stroke();
+    // Wrist/palm base behind target
+    ctx.fillStyle = '#1a1413';
+    ctx.strokeStyle = '#090707';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(handX + 2, handY + 1, 15, 13, baseAngle, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawQteBossClenchedHand(
+    ctx: CanvasRenderingContext2D,
+    handX: number,
+    handY: number,
+    armAngle: number
+  ): void {
+    ctx.save();
+    ctx.translate(handX, handY);
+    ctx.rotate(armAngle * 0.15);
+    ctx.fillStyle = '#201917';
+    ctx.strokeStyle = '#0a0707';
+    ctx.lineWidth = 2.2;
+    // 4 curved clenched knuckles gripping cleanly over waist / spear shaft
+    for (let f = 0; f < 4; f++) {
+      const fy = -11 + f * 7.2;
+      const fw = 22 - Math.abs(f - 1.5) * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-10, fy - 3.2);
+      ctx.quadraticCurveTo(fw * 0.35, fy - 4.4, fw - 8, fy - 1.2);
+      ctx.quadraticCurveTo(fw - 6, fy + 3.4, -10, fy + 3.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    // Opposing curved thumb locking grip
+    ctx.fillStyle = '#281f1d';
+    ctx.beginPath();
+    ctx.moveTo(-12, -12);
+    ctx.quadraticCurveTo(-3, -18, 6, -12);
+    ctx.quadraticCurveTo(2, -7, -10, -7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawQteBossFallback(ctx: CanvasRenderingContext2D, bossH: number): void {

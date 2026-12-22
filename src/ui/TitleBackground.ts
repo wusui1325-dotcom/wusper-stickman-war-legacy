@@ -567,33 +567,52 @@ function renderEndlessDeadsBackdrop(
     ctx.fill();
   }
 
-  // Official Stick War: Legacy Zombie Horde along bottom edge (real official transparent sprites!)
-  const zombieSprites = [
-    { url: ASSETS.unitSprites.dead, scale: 1.0 },
-    { url: ASSETS.unitSprites.riser_dead, scale: 0.78 },
-    { url: ASSETS.unitSprites.toxic_dead, scale: 1.06 },
-    { url: ASSETS.unitSprites.pouncer_dead, scale: 1.02 },
-    { url: ASSETS.unitSprites.spearton_dead, scale: 1.12 },
-    { url: ASSETS.unitSprites.deadkai, scale: 1.16 },
-    { url: ASSETS.unitSprites.kai_rider, scale: 1.48 },
-  ];
-  const zombieCount = Math.max(7, Math.floor(w / 145));
-  for (let i = 0; i < zombieCount; i++) {
+  // Official Stick War: Legacy Endless Deads Zombie Horde along bottom edge (no non-canon Kai Rider!)
+  const extraSprites = ASSETS.unitSprites as Record<string, string | undefined>;
+  const zombieSprites: Array<{ url: string | undefined; scale: number; isRiser?: boolean; depth: number }> = [
+    { url: ASSETS.unitSprites.dead, scale: 1.0, depth: 0.94 },
+    { url: ASSETS.unitSprites.riser_dead, scale: 0.80, isRiser: true, depth: 0.90 },
+    { url: ASSETS.unitSprites.toxic_dead, scale: 1.05, depth: 0.95 },
+    { url: ASSETS.unitSprites.pouncer_dead, scale: 1.00, depth: 0.92 },
+    { url: ASSETS.unitSprites.spearton_dead, scale: 1.14, depth: 0.97 },
+    { url: extraSprites.giant_dead, scale: 1.48, depth: 0.86 },
+    { url: ASSETS.unitSprites.deadkai, scale: 1.18, depth: 0.98 },
+    { url: ASSETS.unitSprites.giant_spearton_dead, scale: 1.54, depth: 0.88 },
+  ].filter((spec) => Boolean(spec.url));
+  const zombieCount = Math.max(8, Math.floor(w / 140));
+  // Draw back giants slightly before foreground shamblers so silhouettes layer cleanly
+  const hordeIndices = Array.from({ length: zombieCount }, (_, idx) => idx).sort(
+    (a, b) => zombieSprites[a % zombieSprites.length].depth - zombieSprites[b % zombieSprites.length].depth
+  );
+  for (const i of hordeIndices) {
     const spec = zombieSprites[i % zombieSprites.length];
+    if (!spec.url) continue;
     const zImg = getLoadedImage(spec.url);
     if (!zImg) continue;
+    const phase = i * 1.73 + (i % 3) * 0.65;
+    const isGiant = spec.scale >= 1.4;
     const zx = (i + 0.5) * (w / zombieCount) + Math.sin(i * 2.9) * 18;
-    const sway = Math.sin(t * 1.9 + i * 1.37) * 4;
+    const driftFreq = isGiant ? 0.42 : spec.isRiser ? 0.35 : 0.68 + (i % 4) * 0.08;
+    const driftX = spec.isRiser ? 0 : Math.sin(t * driftFreq + phase) * (isGiant ? 1.6 : 2.6);
+    const breatheFreq = isGiant ? 1.15 : spec.isRiser ? 1.5 : 1.75 + (i % 3) * 0.22;
+    const breathe = Math.sin(t * breatheFreq + phase * 1.3);
+    const scaleY = 1 + breathe * (isGiant ? 0.022 : 0.028);
+    const scaleX = 1 - breathe * (isGiant ? 0.008 : 0.012);
+    const tilt = spec.isRiser
+      ? breathe * 0.015
+      : Math.sin(t * (driftFreq * 0.85) + phase + 0.9) * (isGiant ? 0.014 : 0.024);
+
     const baseH = Math.min(h * 0.34, 210) * spec.scale;
-    const drawW = baseH * (zImg.naturalWidth / zImg.naturalHeight);
+    const drawW = baseH * (zImg.naturalWidth / Math.max(1, zImg.naturalHeight));
     const drawH = baseH;
     const facing = i % 3 === 0 ? -1 : 1;
-    const groundOffset = spec.url === ASSETS.unitSprites.riser_dead ? 6 : 16;
+    const groundOffset = spec.isRiser ? 6 : isGiant ? 20 : 15;
 
     ctx.save();
-    ctx.globalAlpha = 0.86 + flash * 0.14;
-    ctx.translate(zx + sway, h + groundOffset);
-    ctx.scale(facing, 1);
+    ctx.globalAlpha = (isGiant ? 0.80 : 0.87) + flash * 0.13;
+    ctx.translate(zx + driftX, h + groundOffset);
+    ctx.rotate(tilt);
+    ctx.scale(facing * scaleX, scaleY);
     ctx.drawImage(zImg, -drawW * 0.5, -drawH, drawW, drawH);
     ctx.restore();
   }
@@ -950,6 +969,25 @@ function drawCampfireFlames(
   ctx.restore();
 }
 
+function solveCampLegKnee(
+  hipX: number,
+  hipY: number,
+  footX: number,
+  footY: number,
+  upperLen: number,
+  lowerLen: number
+): [number, number] {
+  const dx = footX - hipX;
+  const dy = footY - hipY;
+  const dist = Math.max(0.5, Math.min(upperLen + lowerLen - 0.1, Math.hypot(dx, dy)));
+  const baseAngle = Math.atan2(dy, dx);
+  const cosA = (upperLen * upperLen + dist * dist - lowerLen * lowerLen) / (2 * upperLen * dist);
+  const kneeOffset = Math.acos(Math.max(-1, Math.min(1, cosA)));
+  // Bend forward (+X facing right)
+  const kneeAngle = baseAngle - kneeOffset;
+  return [hipX + Math.cos(kneeAngle) * upperLen, hipY + Math.sin(kneeAngle) * upperLen];
+}
+
 function drawArticulatedCampPatrol(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -963,87 +1001,245 @@ function drawArticulatedCampPatrol(
   ctx.translate(x, y);
   ctx.scale(dir * scale, scale);
 
-  const bob = Math.abs(Math.sin(walkPhase)) * 2.2;
   const stride = Math.sin(walkPhase);
-  const legA = stride * 7.5;
-  const legB = -stride * 7.5;
-  const kneeLiftA = Math.max(0, Math.cos(walkPhase)) * 3.5;
-  const kneeLiftB = Math.max(0, -Math.cos(walkPhase)) * 3.5;
+  const liftA = Math.max(0, Math.cos(walkPhase));
+  const liftB = Math.max(0, -Math.cos(walkPhase));
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+  // Ground contact bob tied cleanly to double-frequency walk stride
+  const bob = (1 - Math.abs(stride)) * 1.4;
+  const hipX = 0;
+  const hipY = -14.2 + bob;
+  const leanX = weapon === 'sword' ? 3.2 : 1.9;
+  const shoulderX = hipX + leanX;
+  const shoulderY = hipY - 12.2;
+
+  // Grounded stance foot kisses y = 0; swinging foot lifts smoothly off turf
+  const footAX = stride * 7.8;
+  const footAY = -liftA * 2.6;
+  const footBX = -stride * 7.8;
+  const footBY = -liftB * 2.6;
+  const [kneeAX, kneeAY] = solveCampLegKnee(hipX, hipY, footAX, footAY, 8.2, 8.0);
+  const [kneeBX, kneeBY] = solveCampLegKnee(hipX, hipY, footBX, footBY, 8.2, 8.0);
+
+  // Soft ground contact shadow anchored directly beneath feet
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.30)';
   ctx.beginPath();
-  ctx.ellipse(0, 2, 10, 3, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.8, 1.2, 10.5, 2.9, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = '#141210';
-  ctx.fillStyle = '#141210';
+  const bodyCol = '#141210';
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Articulated legs with knee bend
-  ctx.lineWidth = 3.2;
-  const hipY = -12 - bob;
-  ctx.beginPath();
-  // Back leg
-  ctx.moveTo(0, hipY);
-  ctx.lineTo(legB * 0.5 + 1.5, hipY + 6 - kneeLiftB * 0.4);
-  ctx.lineTo(legB, 1 - kneeLiftB);
-  // Front leg
-  ctx.moveTo(0, hipY);
-  ctx.lineTo(legA * 0.5 + 1.5, hipY + 6 - kneeLiftA * 0.4);
-  ctx.lineTo(legA, 1 - kneeLiftA);
-  // Torso (slight forward march lean)
-  ctx.moveTo(0, hipY);
-  ctx.lineTo(1.5, hipY - 11);
-  ctx.stroke();
-
-  // Head
-  const headY = hipY - 17;
-  ctx.beginPath();
-  ctx.arc(2, headY, 5.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Swinging back arm & weapon-bearing front arm
+  // Far arm (counterbalance or shield brace) behind torso
+  ctx.strokeStyle = bodyCol;
   ctx.lineWidth = 2.6;
   ctx.beginPath();
-  ctx.moveTo(1.2, hipY - 9);
-  ctx.lineTo(-4 - stride * 3.5, hipY - 2);
-  ctx.moveTo(1.5, hipY - 9);
-  ctx.lineTo(6.5 + stride * 2.5, hipY - 5);
+  ctx.moveTo(shoulderX, shoulderY + 1);
+  if (weapon === 'sword') {
+    const baElbowX = shoulderX - 3.6 - stride * 2.2;
+    const baElbowY = shoulderY + 5.2;
+    ctx.lineTo(baElbowX, baElbowY);
+    ctx.lineTo(baElbowX - 2.6 - stride * 1.8, baElbowY + 4.4);
+  } else {
+    ctx.lineTo(shoulderX - 3.2 - stride * 2.4, shoulderY + 5.8);
+    ctx.lineTo(shoulderX - 1.4 - stride * 3.8, shoulderY + 10.2);
+  }
+  ctx.stroke();
+
+  // Back leg (2-bone bent knee + grounded boot)
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(hipX, hipY);
+  ctx.lineTo(kneeBX, kneeBY);
+  ctx.lineTo(footBX, footBY);
+  ctx.stroke();
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(footBX - 0.8, footBY);
+  ctx.lineTo(footBX + 2.8, footBY + (liftB > 0.15 ? 0.8 : 0));
+  ctx.stroke();
+
+  // Torso (slightly curved athletic march posture)
+  ctx.lineWidth = 3.8;
+  ctx.beginPath();
+  ctx.moveTo(hipX, hipY);
+  ctx.quadraticCurveTo(hipX + leanX * 0.35, hipY - 6.5, shoulderX, shoulderY);
+  ctx.stroke();
+
+  // Front leg (2-bone bent knee + grounded boot)
+  ctx.lineWidth = 3.3;
+  ctx.beginPath();
+  ctx.moveTo(hipX, hipY);
+  ctx.lineTo(kneeAX, kneeAY);
+  ctx.lineTo(footAX, footAY);
+  ctx.stroke();
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(footAX - 0.8, footAY);
+  ctx.lineTo(footAX + 2.9, footAY + (liftA > 0.15 ? 0.8 : 0));
+  ctx.stroke();
+
+  // Head + neck
+  const headX = shoulderX + 1.1;
+  const headY = shoulderY - 5.2;
+  ctx.fillStyle = bodyCol;
+  ctx.beginPath();
+  ctx.arc(headX, headY, 4.9, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Archetype helmets & flowing plumes (authentic classic Order silhouettes)
+  if (weapon === 'spear' || weapon === 'shield') {
+    // Crimson Corinthian plume crest
+    ctx.fillStyle = weapon === 'spear' ? '#9e231c' : '#852019';
+    ctx.beginPath();
+    ctx.moveTo(headX - 5.8, headY - 3.6);
+    ctx.quadraticCurveTo(headX - 0.5, headY - 12.2, headX + 4.8, headY - 6.2);
+    ctx.quadraticCurveTo(headX + 0.4, headY - 6.6, headX - 3.8, headY - 2.6);
+    ctx.closePath();
+    ctx.fill();
+    // Bronze/gold Corinthian helmet shell
+    ctx.fillStyle = '#c4a44a';
+    ctx.strokeStyle = '#1f180b';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.arc(headX, headY - 0.5, 5.4, Math.PI * 0.92, Math.PI * 2.08);
+    ctx.lineTo(headX + 5.2, headY + 3.2);
+    ctx.lineTo(headX + 1.8, headY + 2.2);
+    ctx.lineTo(headX + 1.2, headY + 0.4);
+    ctx.lineTo(headX - 4.8, headY + 2.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Swordwrath angled steel helm + trailing crest band
+    ctx.fillStyle = '#9aa4b0';
+    ctx.strokeStyle = '#17191d';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(headX - 5.8, headY + 0.5);
+    ctx.quadraticCurveTo(headX - 4.2, headY - 6.8, headX + 2.2, headY - 6.0);
+    ctx.lineTo(headX + 5.8, headY - 2.2);
+    ctx.lineTo(headX + 2.8, headY - 0.8);
+    ctx.lineTo(headX - 5.4, headY + 1.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2d1c16';
+    ctx.beginPath();
+    ctx.moveTo(headX - 5.2, headY - 1.2);
+    ctx.lineTo(headX - 9.2, headY + 1.6);
+    ctx.lineTo(headX - 4.4, headY + 0.8);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Front weapon-bearing arm & authentic weapon/shield carry angles
+  const handX = shoulderX + 5.2 + stride * 1.4;
+  const handY = shoulderY + 4.8 + bob * 0.25;
+  ctx.strokeStyle = bodyCol;
+  ctx.lineWidth = 2.7;
+  ctx.beginPath();
+  ctx.moveTo(shoulderX, shoulderY + 1);
+  ctx.lineTo(shoulderX + 2.4, shoulderY + 5.8);
+  ctx.lineTo(handX, handY);
   ctx.stroke();
 
   if (weapon === 'spear') {
-    // Classic vertical-tilted Order spear + crest helm hint
-    ctx.strokeStyle = '#2d241b';
-    ctx.lineWidth = 2.1;
+    // Tall angled Order spear carried upright-forward with leaf blade & bronze butt cap
+    ctx.save();
+    ctx.translate(handX, handY);
+    ctx.rotate(0.22);
+    ctx.strokeStyle = '#4a3219';
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
-    ctx.moveTo(6, hipY + 4);
-    ctx.lineTo(10, hipY - 30);
+    ctx.moveTo(0, 14);
+    ctx.lineTo(0, -28);
     ctx.stroke();
-    ctx.fillStyle = '#cfd6de';
+    // Leaf spearhead
+    ctx.fillStyle = '#d4dde6';
     ctx.beginPath();
-    ctx.moveTo(10, hipY - 35);
-    ctx.lineTo(12.2, hipY - 28);
-    ctx.lineTo(7.8, hipY - 28);
+    ctx.moveTo(0, -36);
+    ctx.lineTo(2.8, -26);
+    ctx.lineTo(0, -27.6);
+    ctx.lineTo(-2.8, -26);
     ctx.closePath();
     ctx.fill();
-  } else if (weapon === 'sword') {
-    ctx.strokeStyle = '#c8d0d8';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(6.5, hipY - 5);
-    ctx.lineTo(15, hipY - 14);
-    ctx.stroke();
-  } else {
-    // Shield + short spear
-    ctx.fillStyle = '#5c4c34';
-    ctx.strokeStyle = '#d9b23a';
+    ctx.restore();
+    // Compact curved hoplite shield slung at guard side
+    ctx.save();
+    ctx.translate(shoulderX + 2.2, shoulderY + 7.2);
+    ctx.rotate(0.08);
+    ctx.fillStyle = '#5c4b2d';
+    ctx.strokeStyle = '#d8b23d';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.ellipse(6.5, hipY - 6, 4.5, 8.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 3.8, 9.2, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
+  } else if (weapon === 'sword') {
+    // Ready-forward diagonal broadsword with crossguard & pommel
+    ctx.save();
+    ctx.translate(handX, handY);
+    ctx.rotate(0.68 + Math.sin(walkPhase * 2) * 0.05);
+    ctx.fillStyle = '#ced6de';
+    ctx.strokeStyle = '#20262c';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(-1.3, 0);
+    ctx.lineTo(-1.0, -17);
+    ctx.lineTo(0, -21);
+    ctx.lineTo(1.1, -17);
+    ctx.lineTo(1.3, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Crossguard + handle
+    ctx.strokeStyle = '#b99335';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-3.4, -0.5);
+    ctx.lineTo(3.4, -0.5);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, 4.2);
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    // Short angled spear resting behind large curved gold-rimmed hoplite shield
+    ctx.save();
+    ctx.translate(shoulderX + 1.0, shoulderY + 3.0);
+    ctx.rotate(-0.18);
+    ctx.strokeStyle = '#473018';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, 14);
+    ctx.lineTo(0, -24);
+    ctx.stroke();
+    ctx.fillStyle = '#ccd5de';
+    ctx.beginPath();
+    ctx.moveTo(0, -30);
+    ctx.lineTo(2.4, -22);
+    ctx.lineTo(-2.4, -22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(handX - 0.5, shoulderY + 7.2);
+    ctx.rotate(0.05);
+    ctx.fillStyle = '#5e492c';
+    ctx.strokeStyle = '#e0b83e';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 5.2, 10.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#d9b23a';
+    ctx.beginPath();
+    ctx.arc(0.8, 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   ctx.restore();

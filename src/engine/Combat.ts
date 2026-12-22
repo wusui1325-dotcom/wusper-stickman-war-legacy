@@ -74,6 +74,31 @@ export function isGiantAudioType(type: UnitType): boolean {
   );
 }
 
+/** Canonical Stick War: Legacy per-unit blood color (undead & living). */
+export function getUnitBloodColor(type: UnitType): string {
+  switch (type) {
+    case 'dead':
+    case 'giant_dead':
+      return '#1d5a24'; // dark green
+    case 'toxic_dead':
+      return '#7a298a'; // purple
+    case 'riser_dead':
+      return '#6bd93a'; // light green
+    case 'pouncer_dead':
+      return '#1c428f'; // dark blue
+    case 'spearton_dead':
+    case 'giant_spearton_dead':
+      return '#d9b820'; // yellow
+    case 'deadkai':
+    case 'kai_rider':
+      return '#111116'; // black
+    case 'stone_giant':
+      return '#5c5b52'; // dusty dark stone/ichor
+    default:
+      return '#b81d1d'; // crimson red (all living units)
+  }
+}
+
 export function spawnParticles(
   ctx: CombatContext,
   x: number,
@@ -230,6 +255,7 @@ export function applyDamageToUnit(
         // Holding Block enhances passive complete-block chance instead of overriding it!
         const activeCompleteBlockChance = target.blockChance > 0 ? Math.min(0.65, target.blockChance + 0.15) : 0;
         target.shieldRecoilTimer = 0.16;
+        target.recoilTimer = 0.16;
         soundEngine.playShieldBlock();
         if (activeCompleteBlockChance > 0 && Math.random() < activeCompleteBlockChance) {
           spawnParticles(ctx, target.x + target.facing * 12, target.y, 28, 5, 'spark', '#fff2b0', 90, 3.2, 0.28);
@@ -248,6 +274,7 @@ export function applyDamageToUnit(
       } else if (target.blockChance > 0 && Math.random() < target.blockChance) {
         // Upgraded Spearton / Native Spearman passive shield complete-block chance!
         target.shieldRecoilTimer = 0.16;
+        target.recoilTimer = 0.16;
         soundEngine.playShieldBlock();
         spawnParticles(ctx, target.x + target.facing * 12, target.y, 26, 4, 'spark', '#e8eef5', 75, 3, 0.25);
         opts.onBlockedByShield?.(true);
@@ -269,6 +296,7 @@ export function applyDamageToUnit(
   // Blood / hit visual feedback (headshot blood spawns at true head height 54 * s!)
   if (dmg > 0) {
     const bloodZ = opts.isHeadshot ? 54 * scale : 24 * scale;
+    const bloodColor = getUnitBloodColor(target.type);
     spawnParticles(
       ctx,
       target.x,
@@ -276,7 +304,7 @@ export function applyDamageToUnit(
       bloodZ,
       opts.isHeadshot ? 12 : 5,
       'blood',
-      targetStats.isDead ? '#4f8f3b' : '#b81414',
+      bloodColor,
       opts.isHeadshot ? 165 : 105,
       opts.isHeadshot ? 4.5 : 3.2,
       0.55
@@ -290,6 +318,8 @@ export function applyDamageToUnit(
         scale: opts.isHeadshot ? 1.15 : Math.min(1.3, 0.65 + dmg / 65),
         life: 18,
         maxLife: 18,
+        color: bloodColor,
+        unitType: target.type,
       });
     }
 
@@ -598,6 +628,7 @@ export function handleUnitDeath(
     (victim.type === 'dead' || victim.type === 'riser_dead' || victim.type === 'toxic_dead')
   ) {
     victim.isCrawling = true;
+    victim.crawlDropTimer = 0.32;
     victim.state = 'crawling';
     victim.hp = Math.max(1, Math.round(victim.maxHp * 0.35));
     victim.attackAnimProgress = 0;
@@ -607,6 +638,8 @@ export function handleUnitDeath(
     if (victim.type === 'toxic_dead') {
       victim.attackRange = 44;
     }
+    const crawlBlood = getUnitBloodColor(victim.type);
+    spawnParticles(ctx, victim.x, victim.y, 16, 8, 'blood', crawlBlood, 105, 3.6, 0.45);
     addFloatingText(ctx, victim.x, victim.y, 35, 'CRAWLING!', '#7ec850', 0.85, 0.7);
     if (ctx.bloodEnabled) {
       ctx.addGroundDecal({
@@ -617,6 +650,8 @@ export function handleUnitDeath(
         scale: 0.9,
         life: 16,
         maxLife: 16,
+        color: crawlBlood,
+        unitType: victim.type,
       });
     }
     return;
@@ -627,6 +662,8 @@ export function handleUnitDeath(
   victim.state = 'dead';
   victim.isUserControlled = false;
   victim.isBlocking = false;
+  victim.mericBarrierActive = false;
+  victim.effectiveMoveSpeed = 0;
   victim.spearThrowAnim = 0;
   victim.summonAnim = 0;
   victim.headbuttAnimTimer = 0;
@@ -667,7 +704,9 @@ export function handleUnitDeath(
   }
 
   victim.deathKind = deathKind;
-  victim.deathTimer = deathKind === 'smoke' ? 0.65 : stats.role === 'giant' || stats.role === 'boss' ? 3.2 : 2.6;
+  const deathDur = deathKind === 'smoke' ? 0.65 : stats.role === 'giant' || stats.role === 'boss' ? 3.2 : 2.6;
+  victim.deathDuration = deathDur;
+  victim.deathTimer = deathDur;
 
   // Authentic death audio & Meric smoke puff
   if (victim.type === 'meric') {
@@ -676,6 +715,11 @@ export function handleUnitDeath(
     spawnParticles(ctx, victim.x, victim.y, 20, 10, 'smoke', '#424754', 90, 8, 0.65);
   } else {
     soundEngine.playUnitDeath(isGiantAudioType(victim.type));
+  }
+
+  // SW:L Pouncer Dead immediately resets pounce cooldown when its target dies!
+  if (killer && killer.type === 'pouncer_dead' && killer.state !== 'dead') {
+    killer.pounceCooldown = 0;
   }
 
   if (killer) {
