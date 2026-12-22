@@ -11,8 +11,10 @@ export const SPELL_LIST: SpellId[] = [
   'meric',
   'golden_spearton',
   'summon_elite',
-  // Chaos / Elemental Spells (9)
+  'swordwrath_squad',
+  // Chaos / Elemental Spells (10)
   'raise_gold',
+  'gold_windfall',
   'pouncer_dead',
   'toxic_dead',
   'training_haste',
@@ -145,6 +147,19 @@ export const SPELLS: Record<SpellId, SpellConfig> = {
     icon: '🚩',
     color: '#e85d24',
   },
+  swordwrath_squad: {
+    id: 'swordwrath_squad',
+    category: 'order',
+    name: { 'zh-TW': '劍士團', en: 'Swordwrath Squad' },
+    description: {
+      'zh-TW': '立即召喚 12 名劍士組成衝鋒劍士團投入戰場！',
+      en: 'Immediately summons a legion of 12 Swordwraths to charge into battle!',
+    },
+    cost: 350,
+    cooldown: 3,
+    icon: '⚔️',
+    color: '#e6392e',
+  },
   raise_gold: {
     id: 'raise_gold',
     category: 'chaos',
@@ -157,6 +172,19 @@ export const SPELLS: Record<SpellId, SpellConfig> = {
     cooldown: 2,
     icon: '🪙',
     color: '#f2c230',
+  },
+  gold_windfall: {
+    id: 'gold_windfall',
+    category: 'chaos',
+    name: { 'zh-TW': '天降之財', en: 'Windfall Gold' },
+    description: {
+      'zh-TW': '天降黃金雨，釋放後立即獲得 2,000 金幣！',
+      en: 'A shower of gold from the sky — immediately grants 2,000 Gold!',
+    },
+    cost: 200,
+    cooldown: 3,
+    icon: '💰',
+    color: '#ffd633',
   },
   pouncer_dead: {
     id: 'pouncer_dead',

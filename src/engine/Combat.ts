@@ -115,7 +115,13 @@ export function spawnParticles(
     kind = 'spark';
     color = '#f0c45d';
   }
-  for (let i = 0; i < count; i++) {
+  const MAX_PARTICLES = 220;
+  const available = Math.max(0, MAX_PARTICLES - ctx.particles.length);
+  if (available === 0 && ctx.particles.length > 0) {
+    ctx.particles.splice(0, Math.min(count, ctx.particles.length));
+  }
+  const actualCount = Math.min(count, 24);
+  for (let i = 0; i < actualCount; i++) {
     const angle = Math.random() * Math.PI * 2;
     const speed = (0.3 + Math.random() * 0.85) * spread;
     ctx.particles.push({
@@ -148,6 +154,9 @@ export function addFloatingText(
   scale = 1,
   life = 0.95
 ): void {
+  if (ctx.floatingTexts.length >= 42) {
+    ctx.floatingTexts.shift();
+  }
   ctx.floatingTexts.push({ x, y, z, text, color, scale, life, maxLife: life });
 }
 
@@ -955,9 +964,30 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
       ctx.onBanner('THE ELITE HAVE ARRIVED!', '#ff7d38');
       break;
     }
+    case 'swordwrath_squad': {
+      const lanes = [0.2, 0.4, 0.6, 0.8];
+      for (let i = 0; i < 12; i++) {
+        const col = Math.floor(i / 4);
+        const row = i % 4;
+        const sx = spawnX + dir * (16 + col * 24);
+        const sy = lanes[row];
+        ctx.spawnUnit('swordwrath', team, sx, sy, { isSummonedSpell: true });
+      }
+      spawnParticles(ctx, spawnX + dir * 36, 0.5, 34, 18, 'spark', '#ff4d38', 150, 4.5, 0.65);
+      ctx.onBanner('劍士團出擊！×12', '#ff5733');
+      break;
+    }
     case 'raise_gold': {
       ctx.spawnRaiseGold(team);
       ctx.onBanner('GOLD MINE RAISED!', '#f5ce42');
+      break;
+    }
+    case 'gold_windfall': {
+      ctx.addGold(team, 2000);
+      soundEngine.playGoldClink();
+      spawnParticles(ctx, statue.x + dir * 30, 0.5, 110, 26, 'spark', '#ffe24d', 160, 4.8, 0.9);
+      addFloatingText(ctx, statue.x + dir * 20, 0.5, 115, '+2000 GOLD!', '#ffe24d', 1.35, 1.25);
+      ctx.onBanner('天降之財！+2,000 金幣！', '#ffd84d');
       break;
     }
     case 'pouncer_dead': {

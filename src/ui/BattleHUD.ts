@@ -86,6 +86,8 @@ export class BattleHUDController {
           | { type: 'train'; unit: OrderUnitType }
           | { type: 'cancel'; unit: OrderUnitType }
           | { type: 'command'; cmd: 'garrison' | 'defend' | 'attack' }
+          | { type: 'spell'; spell: SpellId }
+          | { type: 'control'; unitId: number | null }
       ) => void;
     }
   ): void {
@@ -166,8 +168,8 @@ export class BattleHUDController {
           </div>
         </div>
 
-        <!-- GOLDEN CIRCULAR LIGHTNING SPELL BUTTON UNDER MINER (hidden in fair PvP Multiplayer) -->
-        <button class="swl-spell-bolt-btn hud-interactive" id="btn-spell-drawer" style="${isMp ? 'display:none;' : ''}" title="${t(UI_TEXT.spells, lang)}">
+        <!-- GOLDEN CIRCULAR LIGHTNING SPELL BUTTON UNDER MINER (enabled in all modes including PvP!) -->
+        <button class="swl-spell-bolt-btn hud-interactive" id="btn-spell-drawer" title="${t(UI_TEXT.spells, lang)}">
           <svg viewBox="0 0 48 48" width="32" height="32">
             <polygon points="28,4 12,26 23,26 19,44 36,21 25,21" fill="#111"/>
           </svg>

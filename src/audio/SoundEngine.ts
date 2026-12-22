@@ -849,7 +849,11 @@ export class SoundEngine {
       case 'summon_elite':
         this.playSpawnElite();
         return;
+      case 'swordwrath_squad':
+        this.playClip('swordwrath_rage', 0.96, 250);
+        return;
       case 'raise_gold':
+      case 'gold_windfall':
         this.playRaiseGold();
         return;
       case 'lightning_storm':

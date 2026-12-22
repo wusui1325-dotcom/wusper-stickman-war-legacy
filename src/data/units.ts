@@ -71,10 +71,10 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 5,
     baseHp: 160,
-    baseDamage: 24,
+    baseDamage: 28.8,
     attackRange: 50,
-    attackCooldown: 0.67, // +100% base stats (2x HP, 2x dmg, 2x move speed, 2x atk speed)
-    moveSpeed: 290,
+    attackCooldown: 1.33, // Restored attack speed & move speed; +20% further base damage (24 -> 28.8)
+    moveSpeed: 145,
     sizeScale: 1.0,
     canUserControl: true,
     isOrderUnit: true,
@@ -259,10 +259,10 @@ export const UNIT_STATS: Record<UnitType, UnitStatsConfig> = {
     population: 1,
     trainTime: 0,
     baseHp: 320,
-    baseDamage: 40,
+    baseDamage: 48,
     attackRange: 54,
-    attackCooldown: 0.42,
-    moveSpeed: 312,
+    attackCooldown: 0.56,
+    moveSpeed: 156,
     sizeScale: 1.05,
     canUserControl: true,
     headshotVulnerable: true,
@@ -634,8 +634,8 @@ export function computeUnitEffectiveStats(
       break;
     }
     case 'swordwrath': {
-      // +100% all Swordwrath base stats (2x base HP/dmg/speed/atk speed, preserving +20%/lv upgrade scaling)
-      damage = [24, 28.8, 33.6, 38.4][upgrades.swordwrathSword] ?? 24;
+      // 2x base HP (160) & 2.4x base dmg (28.8), restored moveSpeed & attackCooldown (+20%/lv scaling)
+      damage = [28.8, 34.56, 40.32, 46.08][upgrades.swordwrathSword] ?? 28.8;
       meleeDamage = damage;
       hp = [160, 192, 224, 256][upgrades.swordwrathHelmet] ?? 160;
       speed *= 1 + upgrades.swordwrathHelmet * 0.1;

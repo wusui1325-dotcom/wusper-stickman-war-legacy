@@ -6776,3 +6776,227 @@ input, textarea {
     min-width: 0;
   }
 }
+
+/* ============================================================================
+   DEDICATED PORTRAIT PHONE SPATIAL LAYOUT OPTIMIZATION
+   Clear 3-band vertical ergonomics:
+   - Top Band: Compact Unit Train Bar + Gold/Pop Pill + Mini Command Wheel
+   - Middle Band: Full unobstructed 2.5D Battlefield
+   - Bottom Thumb Band: Virtual Joystick (Left) + UC Action Arc (Right) + Slim Minimap
+   ============================================================================ */
+@media (orientation: portrait) and (max-width: 720px) {
+  /* Battle HUD Top Zone */
+  .swl-top-bar {
+    top: max(4px, env(safe-area-inset-top));
+    left: 6px;
+    right: 122px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .swl-wood-plank {
+    max-width: 100%;
+    padding: 4px 6px;
+    border-radius: 10px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .swl-wood-plank::-webkit-scrollbar {
+    display: none;
+  }
+  .swl-unit-row {
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+  .swl-unit-circle {
+    width: 40px;
+    height: 40px;
+    border-width: 2px;
+  }
+  .swl-unit-circle .unit-sil-svg {
+    width: 24px;
+    height: 24px;
+  }
+  .swl-unit-cost {
+    font-size: 9px;
+    padding: 0 3px;
+    bottom: -4px;
+  }
+  .swl-hotkey-tag {
+    display: none;
+  }
+  .swl-res-tray {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+  }
+  .swl-res-img {
+    width: 16px;
+    height: 16px;
+  }
+
+  /* Compact Top-Right Command Wheel */
+  .swl-cmd-wheel-wrap {
+    top: max(0px, env(safe-area-inset-top));
+    right: 0;
+  }
+  .swl-cmd-wheel {
+    width: 118px;
+    height: 118px;
+  }
+  .swl-wheel-pause {
+    width: 30px;
+    height: 30px;
+    top: 6px;
+    right: 6px;
+  }
+  .swl-wheel-btn {
+    transform: scale(0.76);
+  }
+  .swl-w-garrison {
+    top: 8px;
+    left: 6px;
+  }
+  .swl-w-defend {
+    top: 38px;
+    left: 28px;
+  }
+  .swl-w-attack {
+    bottom: 6px;
+    right: 8px;
+  }
+  .swl-objective-tag {
+    font-size: 10px;
+    padding: 2px 7px;
+    max-width: 140px;
+  }
+  .swl-net-pill {
+    font-size: 10px;
+    padding: 2px 6px;
+  }
+
+  /* Yellow Lightning Spell Button & 2-Row Translucent Pill Spell Bar */
+  .swl-spell-bolt-btn {
+    top: calc(max(4px, env(safe-area-inset-top)) + 88px);
+    left: 8px;
+    width: 44px;
+    height: 44px;
+  }
+  .swl-spell-bolt-btn svg {
+    width: 24px;
+    height: 24px;
+  }
+  .swl-battle-spellbar {
+    top: calc(max(4px, env(safe-area-inset-top)) + 86px);
+    left: 8px;
+    right: 8px;
+    max-width: calc(100vw - 16px);
+  }
+  .swl-official-spell-rows {
+    max-width: 100%;
+  }
+  .swl-spell-pill-row {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 4px 8px;
+  }
+  .swl-spell-pill-row::-webkit-scrollbar {
+    display: none;
+  }
+  .swl-spell-bolt-spacer {
+    width: 44px;
+    flex-shrink: 0;
+  }
+  .swl-pill-spell-btn {
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+  }
+  .swl-spell-mini-tip {
+    max-width: calc(100vw - 20px);
+    font-size: 11px;
+    flex-wrap: wrap;
+  }
+
+  /* Bottom Thumb Control Zone (Joystick + UC Action Arc + Slim Minimap) */
+  .swl-minimap-wrap {
+    bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .minimap-box {
+    width: 176px;
+    height: 24px;
+  }
+  .swl-uc-joystick {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 36px) !important;
+    left: 14px !important;
+    width: 116px !important;
+    height: 116px !important;
+  }
+  .swl-uc-actions {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 36px) !important;
+    right: 12px !important;
+    gap: 8px !important;
+  }
+  .swl-uc-btn {
+    width: 54px !important;
+    height: 54px !important;
+  }
+  .swl-uc-btn-primary {
+    width: 64px !important;
+    height: 64px !important;
+  }
+
+  /* Soft Portrait Rotate Hint — subtle & non-blocking */
+  .swl-portrait-hint {
+    bottom: calc(max(6px, env(safe-area-inset-bottom)) + 34px);
+    top: auto;
+    transform: translateX(-50%) scale(0.88);
+    opacity: 0.85;
+  }
+
+  /* Shop Portrait Layout: Stack 2-Row Crystal Orbs Above Full-Width Parchment Card */
+  .swl-official-shop-stage {
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    padding: 10px 10px 18px !important;
+    gap: 12px !important;
+    overflow-y: auto !important;
+  }
+  .swl-shop-counter-area {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 8px 4px !important;
+  }
+  .swl-shop-orb-row {
+    gap: 6px !important;
+    justify-content: center !important;
+    flex-wrap: wrap !important;
+  }
+  .swl-counter-orb-btn {
+    width: 58px !important;
+  }
+  .swl-counter-crystal {
+    width: 48px !important;
+    height: 48px !important;
+  }
+  .swl-shop-parchment-card {
+    width: 100% !important;
+    max-width: 420px !important;
+    margin: 0 auto !important;
+  }
+
+  /* Armory Portrait Layout: Hanging Board Compact at Top, Units & Statue Below */
+  .swl-armory-hanging-board {
+    width: calc(100vw - 16px) !important;
+    max-width: 420px !important;
+    right: 8px !important;
+    top: 6px !important;
+  }
+}

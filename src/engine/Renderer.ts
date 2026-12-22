@@ -255,6 +255,8 @@ function clamp(v: number, min: number, max: number): number {
 
 export class BattleRenderer {
   private statueCache = new Map<string, CachedStatue>();
+  private skyGradCache: { key: string; grad: CanvasGradient } | null = null;
+  private groundGradCache: { key: string; grad: CanvasGradient } | null = null;
   private qteSpeartonUnit: BattleUnit | null = null;
 
   public render(
@@ -572,10 +574,17 @@ export class BattleRenderer {
       botCol = lerpColor(gBot, '#d95b24', duskT);
     }
 
-    const grad = ctx.createLinearGradient(0, 0, 0, horizonY + 18);
-    grad.addColorStop(0, topCol);
-    grad.addColorStop(0.55, midCol);
-    grad.addColorStop(1, botCol);
+    const skyKey = `${topCol}|${midCol}|${botCol}|${Math.round(horizonY)}`;
+    let grad: CanvasGradient;
+    if (this.skyGradCache && this.skyGradCache.key === skyKey) {
+      grad = this.skyGradCache.grad;
+    } else {
+      grad = ctx.createLinearGradient(0, 0, 0, horizonY + 18);
+      grad.addColorStop(0, topCol);
+      grad.addColorStop(0.55, midCol);
+      grad.addColorStop(1, botCol);
+      this.skyGradCache = { key: skyKey, grad };
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, horizonY + 28);
 
@@ -1597,9 +1606,16 @@ export class BattleRenderer {
     sunsetRatio: number
   ): void {
     // Contoured rolling ground plane (±6-8px gentle wave!)
-    const grad = ctx.createLinearGradient(0, groundStartY - 8, 0, h);
-    grad.addColorStop(0, pal.groundTop);
-    grad.addColorStop(1, pal.groundBottom);
+    const gndKey = `${pal.groundTop}|${pal.groundBottom}|${Math.round(groundStartY)}|${Math.round(h)}`;
+    let grad: CanvasGradient;
+    if (this.groundGradCache && this.groundGradCache.key === gndKey) {
+      grad = this.groundGradCache.grad;
+    } else {
+      grad = ctx.createLinearGradient(0, groundStartY - 8, 0, h);
+      grad.addColorStop(0, pal.groundTop);
+      grad.addColorStop(1, pal.groundBottom);
+      this.groundGradCache = { key: gndKey, grad };
+    }
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(0, h);
@@ -4442,12 +4458,14 @@ export class BattleRenderer {
     groundStartY: number,
     groundBandH: number
   ): void {
-    for (const p of engine.particles) {
+    if (engine.particles.length === 0) return;
+    ctx.save();
+    for (let i = 0; i < engine.particles.length; i++) {
+      const p = engine.particles[i];
       if (p.kind === 'blood' && !engine.bloodEnabled) continue;
       const px = p.x - engine.cameraX;
-      if (px < -150 || px > engine.viewportWidth + 150) continue;
+      if (px < -120 || px > engine.viewportWidth + 120) continue;
       const py = groundStartY + p.y * groundBandH - p.z;
-      ctx.save();
       ctx.globalAlpha = clamp(p.alpha, 0, 1);
 
       if (p.kind === 'ring') {
@@ -4489,8 +4507,8 @@ export class BattleRenderer {
         ctx.arc(px, py, p.size, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
     }
+    ctx.restore();
   }
 
   // OVERHAULED FINAL BOSS QTE CINEMATIC (Full Articulated drawStickmanUnit Spearton + Choreographed Boss + Localized UI_TEXT!)

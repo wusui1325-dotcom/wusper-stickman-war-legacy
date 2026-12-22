@@ -113,6 +113,8 @@ class StickWarApp {
   })();
   private mpJoinCode = '';
   private mpSyncAcc = 0;
+  private mpUcSyncAcc = 0;
+  private lastMpUcSig = '';
   private toastMessage: string | null = null;
   private chestRewardModal: {
     gems: number;
@@ -506,6 +508,40 @@ class StickWarApp {
           this.camVelX = 0;
         }
       }
+      if (this.engine.config.mode === 'multiplayer' && this.engine.config.multiplayerRole === 'guest') {
+        this.engine.guestInterpWindowSec = this.mp.getAdaptiveInterpWindowSec();
+        if (this.engine.controlledUnitId !== null) {
+          const inp = this.engine.manualInput;
+          const bits =
+            (inp.left ? 1 : 0) |
+            (inp.right ? 2 : 0) |
+            (inp.up ? 4 : 0) |
+            (inp.down ? 8 : 0) |
+            (inp.attack ? 16 : 0) |
+            (inp.block ? 32 : 0) |
+            (inp.special ? 64 : 0) |
+            (inp.headbutt ? 128 : 0) |
+            (inp.isAimingBow ? 256 : 0);
+          const modeIdx = inp.aimMode === 'stick' ? 2 : inp.aimMode === 'pointer' ? 1 : 0;
+          const pkt = [
+            bits,
+            Math.round(inp.aimWorldX),
+            Math.round(inp.aimWorldY),
+            modeIdx,
+            Math.round(inp.aimStickX * 100),
+            Math.round(inp.aimStickY * 100),
+          ];
+          const sig = pkt.join(',');
+          this.mpUcSyncAcc += dt;
+          if (sig !== this.lastMpUcSig || (bits !== 0 && this.mpUcSyncAcc >= 0.05)) {
+            this.lastMpUcSig = sig;
+            this.mpUcSyncAcc = 0;
+            this.mp.sendGuestUcInput(pkt);
+            if (inp.special) inp.special = false;
+            if (inp.headbutt) inp.headbutt = false;
+          }
+        }
+      }
       this.engine.update(dt);
       if (this.engine.config.mode === 'multiplayer' && this.engine.config.multiplayerRole === 'host') {
         this.mpSyncAcc += dt;
@@ -593,13 +629,30 @@ class StickWarApp {
         this.mp.sendBattleEnd(hostWon);
       }
     };
+    this.engine.onLocalControlChange = (unitId) => {
+      if (this.engine?.config.mode === 'multiplayer' && this.engine.config.multiplayerRole === 'guest') {
+        this.lastMpUcSig = '';
+        this.mp.sendGuestAction({ type: 'control', unitId });
+      }
+    };
 
     this.hud.mount(this.engine, saveManager.data, {
       onPause: () => this.togglePause(),
       onCastSpell: (spellId) => {
         if (!this.engine) return;
+        const isGuest =
+          this.engine.config.mode === 'multiplayer' && this.engine.config.multiplayerRole === 'guest';
+        if (isGuest) {
+          if ((this.engine.spellCooldowns[spellId] || 0) > 0) return;
+          if (saveManager.consumeSpell(spellId)) {
+            this.engine.spellCooldowns[spellId] = SPELLS[spellId].cooldown;
+            soundEngine.playSpellVoice(spellId);
+            this.mp.sendGuestAction({ type: 'spell', spell: spellId });
+          }
+          return;
+        }
         if (saveManager.consumeSpell(spellId)) {
-          this.engine.triggerSpell(spellId);
+          this.engine.triggerSpell(spellId, 'player');
         }
       },
       onMultiplayerAction: (action) => {
@@ -1626,6 +1679,12 @@ class StickWarApp {
       if (action.type === 'train') this.engine.queueUnit('enemy', action.unit);
       else if (action.type === 'cancel') this.engine.cancelQueuedUnit('enemy', action.unit);
       else if (action.type === 'command') this.engine.setCommand('enemy', action.cmd);
+      else if (action.type === 'spell') this.engine.triggerSpell(action.spell, 'enemy');
+      else if (action.type === 'control') this.engine.setRemoteControlledUnit(action.unitId);
+    };
+    this.mp.onGuestUcInput = (data) => {
+      if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'host') return;
+      this.engine.applyRemoteUcInput(data);
     };
     this.mp.onSnapshot = (data) => {
       if (!this.engine || this.engine.config.mode !== 'multiplayer' || this.engine.config.multiplayerRole !== 'guest') return;

@@ -68,13 +68,20 @@ export function getBattleViewScale(screenW: number, screenH: number): number {
   if (screenW >= screenH) {
     return Math.max(0.60, Math.min(1, screenH / 560));
   }
-  return Math.max(0.56, Math.min(0.84, screenW / 620));
+  // Portrait phone layout: wider horizontal battlefield visibility so both armies fit clearly
+  return Math.max(0.46, Math.min(0.76, screenW / 680));
 }
 
 export function getGroundMetrics(viewportH: number): { groundStartY: number; groundBandH: number } {
   const h = Math.max(320, viewportH);
+  // Tall portrait phones: center battlefield in middle band clear of top HUD and bottom thumb controls
+  if (h > 1050) {
+    const groundBandH = Math.min(h * 0.28, 310);
+    const groundStartY = h * 0.44;
+    return { groundStartY, groundBandH };
+  }
   const groundBandH = Math.min(h * 0.34, 310);
-  const groundStartY = h > 920 ? h * 0.52 : h * 0.56;
+  const groundStartY = h > 920 ? h * 0.50 : h * 0.56;
   return { groundStartY, groundBandH };
 }
 export const MAX_POPULATION = 50;
@@ -197,6 +204,31 @@ export class GameEngine {
   private wasDrawingBow = false;
   private ucHealTimer = 5.0;
 
+  // Online Multiplayer Guest Remote User Control (simulated authoritatively on Host!)
+  public remoteControlledUnitId: number | null = null;
+  public remoteManualInput: ManualInputState = {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    attack: false,
+    block: false,
+    special: false,
+    headbutt: false,
+    aimWorldX: 600,
+    aimWorldY: 360,
+    aimMode: 'none',
+    aimStickX: -1,
+    aimStickY: -0.2,
+    hasPointerAim: false,
+    isAimingBow: false,
+  };
+  private remoteBowCharge = 0;
+  private remotePendingBowShot = false;
+  private remoteWasDrawingBow = false;
+  public guestInterpWindowSec = 0.22;
+  public onLocalControlChange?: (unitId: number | null) => void;
+
   // Buffs & Timers
   public minerHustleTimer: Record<Team, number> = { player: 0, enemy: 0 };
   public trainingHasteTimer: Record<Team, number> = { player: 0, enemy: 0 };
@@ -205,6 +237,7 @@ export class GameEngine {
   public healAllTimer: Record<Team, number> = { player: 0, enemy: 0 };
   public healAllTick: Record<Team, number> = { player: 0, enemy: 0 };
   public spellCooldowns: Partial<Record<SpellId, number>> = {};
+  public enemySpellCooldowns: Partial<Record<SpellId, number>> = {};
   public castleFireTimer: Record<Team, number> = { player: 0, enemy: 0 };
   public superDeathmatchTimer = 60;
   public superDeathmatchDropsDone = 0;
@@ -1128,9 +1161,13 @@ export class GameEngine {
         prev.bowDraw = 0;
       }
     }
+    const prevId = this.controlledUnitId;
     this.controlledUnitId = null;
     this.clearManualInput();
-    if (unitId === null) return;
+    if (unitId === null) {
+      if (prevId !== null) this.onLocalControlChange?.(null);
+      return;
+    }
 
     const localTeam = this.getLocalTeam();
     const u = this.units.find((x) => x.id === unitId && x.team === localTeam && x.state !== 'dead');
@@ -1149,6 +1186,73 @@ export class GameEngine {
       this.manualCameraControl = false;
       this.introPanTimer = 0;
       soundEngine.playUserControl();
+      if (prevId !== u.id) this.onLocalControlChange?.(u.id);
+    } else if (prevId !== null) {
+      this.onLocalControlChange?.(null);
+    }
+  }
+
+  public setRemoteControlledUnit(unitId: number | null): void {
+    if (this.remoteControlledUnitId !== null) {
+      const prev = this.units.find((u) => u.id === this.remoteControlledUnitId);
+      if (prev) {
+        prev.isUserControlled = false;
+        prev.isBlocking = false;
+        prev.bowDraw = 0;
+      }
+    }
+    this.remoteControlledUnitId = null;
+    this.remoteBowCharge = 0;
+    this.remotePendingBowShot = false;
+    this.remoteWasDrawingBow = false;
+    this.remoteManualInput.left = false;
+    this.remoteManualInput.right = false;
+    this.remoteManualInput.up = false;
+    this.remoteManualInput.down = false;
+    this.remoteManualInput.attack = false;
+    this.remoteManualInput.block = false;
+    this.remoteManualInput.special = false;
+    this.remoteManualInput.headbutt = false;
+    this.remoteManualInput.isAimingBow = false;
+    this.remoteManualInput.aimMode = 'none';
+    if (unitId === null) return;
+    const u = this.units.find((x) => x.id === unitId && x.team === 'enemy' && x.state !== 'dead');
+    if (u && UNIT_STATS[u.type].canUserControl) {
+      if (u.state === 'garrisoned') {
+        u.state = 'idle';
+        u.x = this.enemyStatue.x - 50;
+      }
+      u.isUserControlled = true;
+      u.ucSelectTimer = 0.48;
+      u.aimAngle = 0.14;
+      u.bowDraw = 0;
+      this.remoteControlledUnitId = u.id;
+    }
+  }
+
+  public applyRemoteUcInput(d: number[]): void {
+    if (!Array.isArray(d) || d.length < 6) return;
+    const bits = d[0] || 0;
+    const inp = this.remoteManualInput;
+    inp.left = Boolean(bits & 1);
+    inp.right = Boolean(bits & 2);
+    inp.up = Boolean(bits & 4);
+    inp.down = Boolean(bits & 8);
+    inp.attack = Boolean(bits & 16);
+    inp.block = Boolean(bits & 32);
+    if (bits & 64) inp.special = true;
+    if (bits & 128) inp.headbutt = true;
+    inp.isAimingBow = Boolean(bits & 256);
+    const modeIdx = d[3] || 0;
+    inp.aimMode = modeIdx === 2 ? 'stick' : modeIdx === 1 ? 'pointer' : 'none';
+    inp.aimStickX = (d[4] || 0) / 100;
+    inp.aimStickY = (d[5] || 0) / 100;
+    if (inp.aimMode === 'pointer') {
+      inp.aimWorldX = d[1] || 0;
+      inp.aimWorldY = d[2] || 0;
+      inp.hasPointerAim = true;
+    } else {
+      inp.hasPointerAim = false;
     }
   }
 
@@ -1250,11 +1354,12 @@ export class GameEngine {
     return u;
   }
 
-  public triggerSpell(spellId: SpellId): boolean {
+  public triggerSpell(spellId: SpellId, team: Team = 'player'): boolean {
     if (this.finished) return false;
-    if ((this.spellCooldowns[spellId] || 0) > 0) return false;
-    this.spellCooldowns[spellId] = SPELLS[spellId].cooldown;
-    castSpell(this.buildCombatContext(), 'player', spellId);
+    const cds = team === 'enemy' ? this.enemySpellCooldowns : this.spellCooldowns;
+    if ((cds[spellId] || 0) > 0) return false;
+    cds[spellId] = SPELLS[spellId].cooldown;
+    castSpell(this.buildCombatContext(), team, spellId);
     return true;
   }
 
@@ -1571,17 +1676,29 @@ export class GameEngine {
 
     const clampedDt = rawDt;
 
-    // Online Multiplayer Guest: Host is authoritative; Guest runs 60fps dead-reckoning + exponential smoothing!
+    // Online Multiplayer Guest: Host is authoritative; Guest runs 60fps dead-reckoning + instant local UC prediction!
     if (this.config.mode === 'multiplayer' && this.config.multiplayerRole === 'guest') {
       this.hitStopTimer = 0;
       this.elapsedTime += clampedDt;
+      for (const s of Object.keys(this.spellCooldowns) as SpellId[]) {
+        if ((this.spellCooldowns[s] || 0) > 0) {
+          this.spellCooldowns[s] = Math.max(0, (this.spellCooldowns[s] || 0) - clampedDt);
+        }
+      }
       for (let i = this.banners.length - 1; i >= 0; i--) {
         this.banners[i].timer -= clampedDt;
         if (this.banners[i].timer <= 0) this.banners.splice(i, 1);
       }
       if (this.shakeAmount > 0) this.shakeAmount = Math.max(0, this.shakeAmount - clampedDt * 26);
 
-      const blend = 1 - Math.exp(-clampedDt * 15);
+      const blend = 1 - Math.exp(-clampedDt * 16);
+      const ucBlend = 1 - Math.exp(-clampedDt * 10);
+      const inp = this.manualInput;
+      const mx = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+      const my = (inp.down ? 1 : 0) - (inp.up ? 1 : 0);
+      const predictWin = this.guestInterpWindowSec || 0.22;
+
+      let activeGuestUc: BattleUnit | null = null;
       for (let i = this.units.length - 1; i >= 0; i--) {
         const u = this.units[i];
         if (u.freezeTimer <= 0 && u.stunTimer <= 0) {
@@ -1610,22 +1727,50 @@ export class GameEngine {
         if (u.state === 'mine') {
           u.mineProgress = (u.mineProgress + clampedDt * 0.9) % 1;
         }
+
+        // Instant client-side prediction for Guest's own User Controlled unit (0ms responsiveness!)
+        if (u.id === this.controlledUnitId) {
+          activeGuestUc = u;
+          if (mx !== 0 || my !== 0) {
+            const predSpd = u.moveSpeed * 1.15;
+            u.x = Math.max(70, Math.min(WORLD_WIDTH - 70, u.x + mx * predSpd * clampedDt));
+            u.y = Math.max(0.1, Math.min(0.9, u.y + my * 0.42 * clampedDt));
+            if (mx !== 0) u.facing = mx > 0 ? 1 : -1;
+            if (u.state === 'idle') u.state = 'move';
+          }
+          const it = this.guestInterp.get(u.id);
+          if (it) {
+            it.age += clampedDt;
+            u.x += (it.tx - u.x) * ucBlend;
+            u.y += (it.ty - u.y) * ucBlend;
+            u.jumpZ += (it.tz - u.jumpZ) * blend;
+          }
+          continue;
+        }
+
         const it = this.guestInterp.get(u.id);
         if (it) {
           it.age += clampedDt;
-          const canPredict = it.age <= 0.22 && (u.state === 'move' || u.state === 'return_gold');
+          const canPredict = it.age <= predictWin && (u.state === 'move' || u.state === 'return_gold');
           const predX = it.tx + (canPredict ? it.vx * it.age : 0);
           u.x += (predX - u.x) * blend;
           u.y += (it.ty - u.y) * blend;
           u.jumpZ += (it.tz - u.jumpZ) * blend;
         }
       }
-      // Smooth local ballistic extrapolation matching Host gravity
+
+      // Smooth local ballistic extrapolation matching Host gravity (preserve turret_laser beams!)
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const pr = this.projectiles[i];
+        if (pr.kind === 'turret_laser') {
+          pr.life = (pr.life ?? 0.22) - clampedDt;
+          if (pr.life <= 0) this.projectiles.splice(i, 1);
+          continue;
+        }
         if (!pr.trail) pr.trail = [];
         pr.trail.push({ x: pr.x, z: pr.z });
-        if (pr.trail.length > 6) pr.trail.shift();
+        const maxLen = pr.isCastleArrow || pr.isArrowRain ? 12 : 6;
+        if (pr.trail.length > maxLen) pr.trail.shift();
         const grav = pr.kind === 'toxic_glob' ? 540 : 480;
         pr.x += pr.vx * clampedDt;
         pr.z += pr.vz * clampedDt;
@@ -1633,6 +1778,9 @@ export class GameEngine {
         if (pr.z < -8 || pr.x < -80 || pr.x > WORLD_WIDTH + 80) this.projectiles.splice(i, 1);
       }
       this.updateParticlesAndTexts(clampedDt);
+      if (activeGuestUc && !this.manualCameraControl) {
+        this.targetCameraX = activeGuestUc.x - this.viewportWidth * 0.52;
+      }
       const maxCam = Math.max(0, WORLD_WIDTH - this.viewportWidth);
       this.targetCameraX = Math.max(0, Math.min(maxCam, this.targetCameraX));
       this.cameraX += (this.targetCameraX - this.cameraX) * Math.min(1, clampedDt * 8.5);
@@ -1702,6 +1850,11 @@ export class GameEngine {
     for (const s of Object.keys(this.spellCooldowns) as SpellId[]) {
       if ((this.spellCooldowns[s] || 0) > 0) {
         this.spellCooldowns[s] = Math.max(0, (this.spellCooldowns[s] || 0) - clampedDt);
+      }
+    }
+    for (const s of Object.keys(this.enemySpellCooldowns) as SpellId[]) {
+      if ((this.enemySpellCooldowns[s] || 0) > 0) {
+        this.enemySpellCooldowns[s] = Math.max(0, (this.enemySpellCooldowns[s] || 0) - clampedDt);
       }
     }
     for (const team of ['player', 'enemy'] as Team[]) {
@@ -2928,6 +3081,26 @@ export class GameEngine {
       this.bossIntroActive && (u.id === this.fakeStoneGiantId || u.id === this.finalBossUnitId);
     if (u.id === this.controlledUnitId) {
       this.updateUserControlledUnit(ctx, u, dt);
+    } else if (u.id === this.remoteControlledUnitId) {
+      const savedInp = this.manualInput;
+      const savedCharge = this.bowCharge;
+      const savedPending = this.pendingBowShot;
+      const savedDraw = this.wasDrawingBow;
+      this.manualInput = this.remoteManualInput;
+      this.bowCharge = this.remoteBowCharge;
+      this.pendingBowShot = this.remotePendingBowShot;
+      this.wasDrawingBow = this.remoteWasDrawingBow;
+      try {
+        this.updateUserControlledUnit(ctx, u, dt);
+      } finally {
+        this.remoteBowCharge = this.bowCharge;
+        this.remotePendingBowShot = this.pendingBowShot;
+        this.remoteWasDrawingBow = this.wasDrawingBow;
+        this.manualInput = savedInp;
+        this.bowCharge = savedCharge;
+        this.pendingBowShot = savedPending;
+        this.wasDrawingBow = savedDraw;
+      }
     } else if (!isBossIntroActor) {
       updateUnitAI(ctx, u, dt);
     }
@@ -3454,6 +3627,11 @@ export class GameEngine {
 
   private updateProjectiles(ctx: AIUpdateContext, dt: number): void {
     const { groundBandH } = getGroundMetrics(this.viewportHeight);
+    if (this.projectiles.length === 0) return;
+    const unitById = new Map<number, BattleUnit>();
+    for (let i = 0; i < this.units.length; i++) {
+      unitById.set(this.units[i].id, this.units[i]);
+    }
     for (const p of this.projectiles) {
       if (!p.active) continue;
       if (p.kind === 'turret_laser') {
@@ -3477,7 +3655,7 @@ export class GameEngine {
       p.vz -= gravity * dt;
 
       const enemyTeam: Team = p.team === 'player' ? 'enemy' : 'player';
-      const shooter = this.units.find((u) => u.id === p.shooterId) || null;
+      const shooter = p.shooterId > 0 ? unitById.get(p.shooterId) || null : null;
 
       // Meric Projectile Barrier interception!
       let blockedByBarrier = false;
@@ -4013,7 +4191,7 @@ export class GameEngine {
         metaBits,
         stuckPack,
       ];
-      const sig = JSON.stringify(tup);
+      const sig = `${tIdx},${skIdx},${tup[3]},${tup[4]},${tup[5]},${tup[6]},${stIdx},${tup[9]},${flags},${tup[11]},${tup[12]},${sFlags},${tup[14]},${tup[15]},${tup[16]},${tup[17]},${tup[18]},${tup[19]},${metaBits},${u.stuckArrows.length}`;
       if (isKeyframe || this.lastNetUnitSig.get(u.id) !== sig) {
         this.lastNetUnitSig.set(u.id, sig);
         changedUnits.push(tup);
@@ -4061,6 +4239,7 @@ export class GameEngine {
       Math.max(0, NET_SKINS.indexOf(pr.skin)),
       pr.userControlled ? 1 : 0,
       (pr.isCastleArrow ? 1 : 0) | (pr.isArrowRain || pr.shooterId === -2 ? 2 : 0),
+      pr.kind === 'turret_laser' ? Math.round((pr.life ?? 0.22) * 100) : 0,
     ]);
 
     return {
@@ -4073,8 +4252,8 @@ export class GameEngine {
       ec: Math.max(0, NET_CMDS.indexOf(this.enemyCommand)),
       pq: packQ(this.playerQueue),
       eq: packQ(this.enemyQueue),
-      ps: [Math.round(this.playerStatue.hp), this.playerStatue.maxHp, Math.round(this.playerStatue.crumbleProgress * 100)],
-      es: [Math.round(this.enemyStatue.hp), this.enemyStatue.maxHp, Math.round(this.enemyStatue.crumbleProgress * 100)],
+      ps: [Math.round(this.playerStatue.hp), this.playerStatue.maxHp, Math.round(this.playerStatue.crumbleProgress * 100), this.playerStatue.turretTimer > 0 ? 1 : 0],
+      es: [Math.round(this.enemyStatue.hp), this.enemyStatue.maxHp, Math.round(this.enemyStatue.crumbleProgress * 100), this.enemyStatue.turretTimer > 0 ? 1 : 0],
       m: changedMines,
       u: changedUnits,
       ru: removedIds,
@@ -4117,11 +4296,13 @@ export class GameEngine {
       this.playerStatue.hp = raw.ps[0];
       this.playerStatue.maxHp = raw.ps[1];
       this.playerStatue.crumbleProgress = (raw.ps[2] || 0) / 100;
+      this.playerStatue.turretTimer = raw.ps[3] ? 1 : 0;
     }
     if (Array.isArray(raw.es)) {
       this.enemyStatue.hp = raw.es[0];
       this.enemyStatue.maxHp = raw.es[1];
       this.enemyStatue.crumbleProgress = (raw.es[2] || 0) / 100;
+      this.enemyStatue.turretTimer = raw.es[3] ? 1 : 0;
     }
     if (Array.isArray(raw.m) && raw.m.length > 0) {
       const mineMap = new Map(this.mines.map((m) => [m.id, m]));

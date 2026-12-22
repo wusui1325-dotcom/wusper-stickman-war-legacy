@@ -4,12 +4,15 @@ import {
   MultiplayerRuleset,
   OrderUnitType,
   SkinId,
+  SpellId,
 } from '../types/game';
 
 export type MultiplayerGuestAction =
   | { type: 'train'; unit: OrderUnitType }
   | { type: 'cancel'; unit: OrderUnitType }
-  | { type: 'command'; cmd: ArmyCommand };
+  | { type: 'command'; cmd: ArmyCommand }
+  | { type: 'spell'; spell: SpellId }
+  | { type: 'control'; unitId: number | null };
 
 export interface MultiplayerStartPayload {
   biome: BiomeId;
@@ -33,6 +36,7 @@ export type MultiplayerPacket =
   | { k: 'st'; p: MultiplayerStartPayload } // start
   | { k: 'a'; q: number; a: MultiplayerGuestAction } // sequenced action
   | { k: 'ak'; q: number } // action ack
+  | { k: 'ui'; d: number[] } // low-latency latest-state guest UC input
   | { k: 'sn'; d: unknown } // compressed snapshot / delta
   | { k: 'rk' } // request keyframe
   | { k: 'pg'; t: number } // ping
@@ -121,6 +125,7 @@ export class MultiplayerManager {
   private ws: WebSocket | null = null;
   private paired = false;
   private pingTimer: number | null = null;
+  private retryTimer: number | null = null;
   private keepaliveTimer: number | null = null;
   private reconnectTimer: number | null = null;
   private matchAutoStartTimer: number | null = null;
@@ -142,6 +147,7 @@ export class MultiplayerManager {
   public onQuickMatchReady?: (payload: MultiplayerStartPayload) => void;
   public onStartMatch?: (payload: MultiplayerStartPayload) => void;
   public onGuestAction?: (action: MultiplayerGuestAction) => void;
+  public onGuestUcInput?: (data: number[]) => void;
   public onSnapshot?: (data: unknown) => void;
   public onRequestKeyframe?: () => void;
   public onBattleEnd?: (hostWon: boolean) => void;
@@ -158,11 +164,18 @@ export class MultiplayerManager {
     return Math.max(0, Math.floor((Date.now() - this.matchStartAt) / 1000));
   }
 
-  /** Adaptive snapshot interval: 15Hz on good, 10Hz on fair, 6.6Hz on poor network! */
+  /** Adaptive snapshot interval: 20Hz on good (<90ms), 12.5Hz on fair, 6.6Hz on poor network! */
   public getSnapshotIntervalSec(): number {
     if (this.quality === 'poor') return 0.15;
-    if (this.quality === 'fair') return 0.10;
-    return 0.066;
+    if (this.quality === 'fair') return 0.08;
+    return 0.05;
+  }
+
+  /** Adaptive dead-reckoning prediction window for weak-network jitter smoothing */
+  public getAdaptiveInterpWindowSec(): number {
+    if (this.quality === 'poor') return 0.36;
+    if (this.quality === 'fair') return 0.24;
+    return 0.16;
   }
 
   /** Returns true when WebSocket send buffer is congested */
@@ -173,13 +186,14 @@ export class MultiplayerManager {
   private startHeartbeat(): void {
     this.stopHeartbeat();
     this.lastPacketAt = performance.now();
-    this.pingTimer = window.setInterval(() => {
+    // Fast 350ms retransmit loop for reliable actions on weak/lossy networks
+    this.retryTimer = window.setInterval(() => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.paired) return;
-      this.send({ k: 'pg', t: Date.now() });
+      if (this.pendingActions.size === 0) return;
       const now = Date.now();
       for (const [seq, item] of this.pendingActions.entries()) {
-        if (now - item.sentAt >= 600) {
-          if (item.tries >= 5) {
+        if (now - item.sentAt >= 350) {
+          if (item.tries >= 8) {
             this.pendingActions.delete(seq);
           } else {
             item.sentAt = now;
@@ -188,18 +202,27 @@ export class MultiplayerManager {
           }
         }
       }
+    }, 250);
+    // 1000ms RTT probe & weak-network stall recovery
+    this.pingTimer = window.setInterval(() => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.paired) return;
+      this.send({ k: 'pg', t: Date.now() });
       const silentMs = performance.now() - this.lastPacketAt;
-      if (silentMs > 3200) {
+      if (silentMs > 2600) {
         this.quality = 'poor';
         if (this.role === 'guest') this.send({ k: 'rk' });
       }
-    }, 1200);
+    }, 1000);
   }
 
   private stopHeartbeat(): void {
     if (this.pingTimer !== null) {
       window.clearInterval(this.pingTimer);
       this.pingTimer = null;
+    }
+    if (this.retryTimer !== null) {
+      window.clearInterval(this.retryTimer);
+      this.retryTimer = null;
     }
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
@@ -317,17 +340,18 @@ export class MultiplayerManager {
 
       if (this.status === 'error' || this.status === 'idle') return;
 
-      // Auto-reconnect if disconnected mid-match or mid-queue
-      if ((this.status === 'playing' || this.status === 'reconnecting') && this.roomCode && this.role && this.reconnectAttempts < 4) {
+      // Auto-reconnect up to 8 times with fast backoff on weak mobile/Wi-Fi networks
+      if ((this.status === 'playing' || this.status === 'reconnecting') && this.roomCode && this.role && this.reconnectAttempts < 8) {
         this.reconnectAttempts++;
-        this.setStatus('reconnecting', `網路波動，正在重新連線 (${this.reconnectAttempts}/4)...`);
+        this.setStatus('reconnecting', `弱網波動，自動重連中 (${this.reconnectAttempts}/8)...`);
         const reconnectQuery =
           this.role === 'host'
             ? `mode=host&code=${encodeURIComponent(this.roomCode)}`
             : `mode=join&code=${encodeURIComponent(this.roomCode)}`;
+        const backoffMs = Math.min(3200, 700 + this.reconnectAttempts * 350);
         this.reconnectTimer = window.setTimeout(() => {
           this.openSocket(session, reconnectQuery);
-        }, 1400);
+        }, backoffMs);
         return;
       }
 
@@ -426,6 +450,12 @@ export class MultiplayerManager {
     const seq = this.nextActionSeq++;
     this.pendingActions.set(seq, { action, sentAt: Date.now(), tries: 1 });
     this.send({ k: 'a', q: seq, a: action });
+  }
+
+  /** Low-latency unreliable latest-state UC input packet (bypasses reliable queue to minimize latency) */
+  public sendGuestUcInput(data: number[]): void {
+    if (this.isCongested()) return;
+    this.send({ k: 'ui', d: data });
   }
 
   public sendSnapshot(data: unknown, force = false): void {
@@ -537,7 +567,7 @@ export class MultiplayerManager {
     } else if (pkt.k === 'po') {
       const sample = Math.max(1, Date.now() - pkt.t);
       this.rttMs = this.rttMs === 0 ? sample : Math.round(this.rttMs * 0.65 + sample * 0.35);
-      this.quality = this.rttMs < 120 ? 'good' : this.rttMs < 280 ? 'fair' : 'poor';
+      this.quality = this.rttMs < 95 ? 'good' : this.rttMs < 220 ? 'fair' : 'poor';
     } else if (pkt.k === 'h') {
       this.peerName = pkt.n || '紅方指揮官';
       this.peerSkin = pkt.s || 'classic';
@@ -592,6 +622,8 @@ export class MultiplayerManager {
       }
     } else if (pkt.k === 'ak') {
       this.pendingActions.delete(pkt.q);
+    } else if (pkt.k === 'ui') {
+      if (Array.isArray(pkt.d)) this.onGuestUcInput?.(pkt.d);
     } else if (pkt.k === 'sn') {
       this.onSnapshot?.(pkt.d);
     } else if (pkt.k === 'rk') {
