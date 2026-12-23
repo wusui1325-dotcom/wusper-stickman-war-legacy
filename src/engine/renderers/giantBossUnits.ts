@@ -1,7 +1,8 @@
 import { BattleUnit, SkinId } from '../../types/game';
 import { ASSETS, getLoadedImage } from '../../assets/AssetLoader';
 import { WeaponsAndArmsArgs } from './types';
-import { clamp, drawIKArm, smoothstep } from './kinematics';
+import { clamp, drawIKArm, easeInCubic, easeInQuad, easeOutCubic, lerp, smoothstep } from './kinematics';
+import { getUnitRig, smoothArmsPose } from './poseRig';
 
 // Safe optional lookup for upcoming split Kai Rider sub-sprites from asset-fixer
 // (`eq_kai_saddle.png` / `eq_kai_rider_body.png`) without requiring AssetLoader edits here.
@@ -23,18 +24,31 @@ export function drawMountedDeadkai(
   time: number,
   summonP: number
 ): void {
+  const rig = getUnitRig(u);
+  const loco = rig ? rig.locoBlend : u.state === 'move' ? 1 : 0;
+  const thud = rig ? clamp(rig.stepThudSpring, -1.5, 4.5) : 0;
+  const hitRecoil = rig ? clamp(rig.hitSpring, -1.5, 1.5) : 0;
+  const atkShudder = rig ? clamp(rig.attackImpactSpring, -1, 1.6) : 0;
+
   const isAttacking = u.state === 'attack';
   const ap = isAttacking ? u.attackAnimProgress : 0;
-  // Rider leans forward slightly with the Giant's tree smash, or arches upright raising hands during Summon!
+  // Rider leans smoothly with the Giant's tree smash, bounces on heavy strides, and arches up during Summon!
   const smashLean = isAttacking
     ? ap < 0.38
-      ? -0.09 * smoothstep(ap / 0.38)
+      ? -0.14 * smoothstep(ap / 0.38)
       : ap < 0.62
-      ? -0.09 + 0.24 * ((ap - 0.38) / 0.24)
-      : 0.15 * (1 - (ap - 0.62) / 0.38)
+      ? lerp(-0.14, 0.28, easeInQuad((ap - 0.38) / 0.24))
+      : ap < 0.74
+      ? 0.28 - atkShudder * 0.08 + Math.sin((ap - 0.62) * 70) * 0.025
+      : 0.28 * (1 - smoothstep((ap - 0.74) / 0.26))
     : 0;
+  const strideLean = rig ? Math.sin(rig.stridePhase) * 0.055 * loco : 0;
   const summonArc = summonP > 0 ? Math.sin(clamp(summonP, 0, 1) * Math.PI) : 0;
-  const bob = summonArc > 0 ? -summonArc * 5.2 : Math.sin(time * 4 + u.id) * 1.1;
+  const breath = Math.sin(time * 3.4 + u.id) * 0.9;
+  const bob =
+    summonArc > 0
+      ? -summonArc * 6.2 + Math.sin(time * 14 + u.id) * 0.7 * summonArc
+      : breath + thud * 1.35 + (isAttacking && ap >= 0.58 && ap <= 0.76 ? atkShudder * 2.2 : 0);
 
   const saddleUrl = getOptionalEquipUrl('kaiSaddle');
   const riderBodyUrl = getOptionalEquipUrl('kaiRiderBody');
@@ -43,7 +57,7 @@ export function drawMountedDeadkai(
   const topFallbackImg = getLoadedImage(ASSETS.equip.kaiRiderTop);
 
   ctx.save();
-  ctx.translate(shoulderX - 10, shoulderY + 12 + bob);
+  ctx.translate(shoulderX - 10 + hitRecoil * 1.8, shoulderY + 12 + bob);
 
   if (saddleImg && riderBodyImg) {
     // Split saddle + animated Deadkai rider silhouette (zero chroma-keyed torso holes!)
@@ -53,7 +67,7 @@ export function drawMountedDeadkai(
 
     ctx.save();
     ctx.translate(0, -10);
-    ctx.rotate(smashLean - summonArc * 0.16);
+    ctx.rotate(smashLean + strideLean - summonArc * 0.18 + hitRecoil * 0.08);
     const rh = 40;
     const rw = rh * (riderBodyImg.naturalWidth / Math.max(1, riderBodyImg.naturalHeight));
     ctx.drawImage(riderBodyImg, -rw * 0.52, -rh * 0.88, rw, rh);
@@ -64,7 +78,7 @@ export function drawMountedDeadkai(
     const dh = 54;
     const dw = dh * (topFallbackImg.naturalWidth / Math.max(1, topFallbackImg.naturalHeight));
     ctx.save();
-    ctx.rotate(smashLean * 0.65);
+    ctx.rotate((smashLean + strideLean) * 0.65 - summonArc * 0.1 + hitRecoil * 0.06);
     ctx.drawImage(topFallbackImg, -dw * 0.55, -dh * 0.78, dw, dh);
     drawDeadkaiRiderSummonHands(ctx, summonArc, time, u.id);
     ctx.restore();
@@ -73,14 +87,14 @@ export function drawMountedDeadkai(
   // Necromantic purple cast aura radiating from the mounted Deadkai during Deads Rise kneel ritual
   if (summonArc > 0.04) {
     ctx.save();
-    ctx.globalAlpha = summonArc * 0.88;
-    const glow = ctx.createRadialGradient(2, -32, 3, 2, -32, 26);
-    glow.addColorStop(0, 'rgba(244, 214, 255, 0.92)');
-    glow.addColorStop(0.42, 'rgba(182, 86, 255, 0.62)');
+    ctx.globalAlpha = summonArc * 0.9;
+    const glow = ctx.createRadialGradient(2, -33, 3, 2, -33, 28 + Math.sin(time * 12) * 3);
+    glow.addColorStop(0, 'rgba(248, 224, 255, 0.94)');
+    glow.addColorStop(0.42, 'rgba(182, 86, 255, 0.66)');
     glow.addColorStop(1, 'rgba(120, 32, 198, 0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(2, -32, 26, 0, Math.PI * 2);
+    ctx.arc(2, -33, 30, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -95,26 +109,27 @@ function drawDeadkaiRiderSummonHands(
   unitId: number
 ): void {
   if (summonArc <= 0.04) return;
-  const raise = summonArc * 11;
-  const pulse = 1 + Math.sin(time * 16 + unitId) * 0.18;
+  const raise = summonArc * 12;
+  const sway = Math.sin(time * 11 + unitId) * 1.6 * summonArc;
+  const pulse = 1 + Math.sin(time * 18 + unitId) * 0.2;
   ctx.save();
   ctx.strokeStyle = '#0f1820';
   ctx.lineWidth = 4.2;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   // Left & right raised necromancer arms invoking Riser Deads
-  drawIKArm(ctx, -4, -18, -11, -29 - raise, 9, 8.5, -1);
-  drawIKArm(ctx, 4, -18, 12, -30 - raise, 9, 8.5, 1);
+  drawIKArm(ctx, -4, -18, -11.5 - sway * 0.5, -29 - raise + sway * 0.4, 9, 8.5, -1);
+  drawIKArm(ctx, 4, -18, 12.5 + sway * 0.5, -30 - raise - sway * 0.4, 9, 8.5, 1);
 
   for (const [ox, oy] of [
-    [-11, -29 - raise],
-    [12, -30 - raise],
+    [-11.5 - sway * 0.5, -29 - raise + sway * 0.4],
+    [12.5 + sway * 0.5, -30 - raise - sway * 0.4],
   ]) {
-    ctx.fillStyle = '#e7b8ff';
+    ctx.fillStyle = '#efd2ff';
     ctx.shadowColor = '#b44cff';
-    ctx.shadowBlur = 9;
+    ctx.shadowBlur = 10;
     ctx.beginPath();
-    ctx.arc(ox, oy, 2.8 * pulse, 0, Math.PI * 2);
+    ctx.arc(ox, oy, 2.9 * pulse, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -137,6 +152,11 @@ export function drawGiantDraggedCorpse(
   // SW:L Giant Dead is strictly bare-handed — NEVER drags a corpse!
   if (u.type === 'giant_dead') return;
 
+  const rig = getUnitRig(u);
+  const loco = rig ? rig.locoBlend : u.state === 'move' ? 1 : 0;
+  const thud = rig ? clamp(rig.stepThudSpring, -1, 3.6) : 0;
+  const atkShudder = rig ? clamp(rig.attackImpactSpring, -0.8, 1.5) : 0;
+
   ctx.save();
   ctx.strokeStyle = bodyColor;
   ctx.fillStyle = bodyColor;
@@ -145,32 +165,39 @@ export function drawGiantDraggedCorpse(
 
   const isCorpseSlam = u.state === 'attack' && u.attackVariant === 1;
   if (isCorpseSlam) {
-    // Synchronized Corpse Slam: windup 0..0.38 -> whip slam hitting y=0 at EXACT p=0.62 -> hold -> recover!
+    // Synchronized Corpse Slam: heavy heave back (0..0.38) -> explosive whip slam hitting y=0 at EXACT p=0.62 -> bounce hold -> sluggish recover!
     const p = u.attackAnimProgress;
     let armAngle: number;
     let whipLag: number;
+    let limbWhip: number;
     if (p < 0.38) {
       const t = smoothstep(p / 0.38);
-      armAngle = 2.35 - 4.30 * t; // +2.35 -> -1.95 rad (high behind head)
-      whipLag = 0.32 * Math.sin(t * Math.PI);
+      armAngle = lerp(2.35, -2.02, t); // high heave behind head
+      whipLag = 0.42 * Math.sin(t * Math.PI);
+      limbWhip = 1;
     } else if (p < 0.62) {
       const t = (p - 0.38) / 0.24;
-      const accel = t * t;
-      armAngle = -1.95 + 2.87 * accel; // -1.95 -> +0.92 rad (corpse head slams right at y = 0!)
-      whipLag = -0.34 * Math.sin(t * Math.PI);
-    } else if (p < 0.72) {
-      armAngle = 0.92 + Math.sin((p - 0.62) * 75) * 0.03;
-      whipLag = 0.08 * (1 - (p - 0.62) / 0.1);
+      const accel = easeInCubic(t);
+      armAngle = lerp(-2.02, 0.92, accel); // violent whip acceleration into turf at p = 0.62!
+      whipLag = -0.46 * Math.sin(t * Math.PI);
+      limbWhip = -1;
+    } else if (p < 0.74) {
+      const st = (p - 0.62) / 0.12;
+      const rebound = Math.sin(st * Math.PI * 2.2) * (1 - st) * 0.065;
+      armAngle = 0.92 - rebound - atkShudder * 0.03;
+      whipLag = 0.14 * (1 - st);
+      limbWhip = 0.2;
     } else {
-      const t = smoothstep((p - 0.72) / 0.28);
-      armAngle = 0.92 + 1.43 * t; // +0.92 -> +2.35 rad
-      whipLag = 0.16 * Math.sin(t * Math.PI);
+      const t = smoothstep((p - 0.74) / 0.26);
+      armAngle = lerp(0.92, 2.35, t); // sluggish drag back to rear ankle grip
+      whipLag = 0.22 * Math.sin(t * Math.PI);
+      limbWhip = 0.65;
     }
 
     const shOriginX = shoulderX - 3;
     const shOriginY = shoulderY + 3;
-    const handX = shOriginX + Math.cos(armAngle) * 26;
-    const handY = shOriginY + Math.sin(armAngle) * 26;
+    const handX = shOriginX + Math.cos(armAngle) * 26.5;
+    const handY = shOriginY + Math.sin(armAngle) * 26.5;
 
     // Giant's taut slamming arm reaching wrist -> corpse ankle
     ctx.lineWidth = 8.8;
@@ -179,34 +206,35 @@ export function drawGiantDraggedCorpse(
     ctx.lineTo(handX, handY);
     ctx.stroke();
 
-    // Articulated limp corpse whipping behind the held ankle with trailing arms (NEVER jutting past head!)
+    // Articulated limp corpse whipping behind held ankle with trailing inertia (NEVER jutting past skull!)
     ctx.save();
     ctx.translate(handX, handY);
     ctx.rotate(armAngle + whipLag);
 
     ctx.lineWidth = 6.0;
-    // Held leg (ankle at 0,0 -> hip at 11,0) & bent second leg from hip
+    // Held leg (ankle at 0,0 -> hip at 11,0) & floppy second leg trailing whip momentum
+    const freeKneeY = -10 + limbWhip * 2.5;
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(11, 0);
     ctx.moveTo(11, 0);
-    ctx.lineTo(15, -10);
-    ctx.lineTo(22, -4);
+    ctx.lineTo(15, freeKneeY);
+    ctx.lineTo(21.5, freeKneeY + 6.5);
     ctx.stroke();
 
     // Torso (hip -> shoulder) with secondary whip lag on upper body & head
     ctx.save();
     ctx.translate(11, 0);
-    ctx.rotate(whipLag * 0.7);
+    ctx.rotate(whipLag * 0.78);
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(17, 2);
-    // Trailing limp arms dragging BEHIND shoulder (along swing trail, never past skull!)
+    // Trailing limp arms dragging BEHIND shoulder along swing trail
     const trailDir = p >= 0.38 && p < 0.65 ? -1 : 1;
     ctx.moveTo(15, 2);
-    ctx.lineTo(5, 2 + trailDir * 11);
+    ctx.lineTo(4.5, 2 + trailDir * 11.5);
     ctx.moveTo(16, 2);
-    ctx.lineTo(8, 2 + trailDir * 14);
+    ctx.lineTo(7.5, 2 + trailDir * 14.5);
     ctx.stroke();
     // Corpse head slammed forward into turf at local (21, 2) -> world y ≈ 0 at p=0.62!
     ctx.beginPath();
@@ -215,23 +243,37 @@ export function drawGiantDraggedCorpse(
     ctx.restore();
     ctx.restore();
 
-    // Motion swoosh & ground impact ring synced right under slammed corpse head!
-    if (p >= 0.42 && p <= 0.68) {
+    // Multi-layered overhead whip motion smear
+    if (p >= 0.40 && p <= 0.67) {
+      const sp = (p - 0.40) / 0.27;
+      const fade = Math.sin(clamp(sp, 0, 1) * Math.PI);
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 240, 200, 0.50)';
-      ctx.lineWidth = 5.5;
+      ctx.strokeStyle = `rgba(255, 238, 198, ${(0.52 * fade).toFixed(3)})`;
+      ctx.lineWidth = 7.5;
       ctx.beginPath();
-      ctx.arc(shOriginX + 8, shOriginY + 4, 52, -1.75, 0.88);
+      ctx.arc(shOriginX + 8, shOriginY + 4, 52, -1.82, 0.88);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 252, 238, ${(0.64 * fade).toFixed(3)})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(shOriginX + 8, shOriginY + 4, 56, -1.55, 0.88);
       ctx.stroke();
       ctx.restore();
     }
-    if (p >= 0.59 && p <= 0.88) {
-      const gt = (p - 0.59) / 0.29;
+    // Double ground impact shockwave + turf dust puffs synced right under slammed corpse skull!
+    if (p >= 0.59 && p <= 0.89) {
+      const gt = (p - 0.59) / 0.30;
+      const impX = shOriginX + 34;
       ctx.save();
-      ctx.strokeStyle = `rgba(235, 200, 130, ${Math.max(0, 0.88 - gt * 0.88)})`;
-      ctx.lineWidth = 3.6;
+      ctx.strokeStyle = `rgba(238, 204, 134, ${Math.max(0, 0.9 - gt * 0.9)})`;
+      ctx.lineWidth = 3.8 * (1 - gt * 0.4);
       ctx.beginPath();
-      ctx.ellipse(shOriginX + 34, -2, 11 + gt * 38, 3.6 + gt * 8.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(impX, -2, 11 + gt * 40, 3.6 + gt * 9.0, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 240, 205, ${Math.max(0, 0.55 - gt * 0.6)})`;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.ellipse(impX, -2, 6 + gt * 24, 2.2 + gt * 5.2, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -239,14 +281,17 @@ export function drawGiantDraggedCorpse(
     return;
   }
 
-  // Idle / Walk / Club-Smash: taut back arm dragging limp corpse by the ankle (exact giant_3_full.png silhouette!)
-  const dragBob = Math.abs(walkCycle) * 1.8;
-  const ankleX = hipX - 20;
-  const ankleY = -14 - dragBob * 0.4;
-  const corpseHipX = hipX - 30;
-  const corpseHipY = -7 - dragBob * 0.2;
-  const corpseShoulderX = hipX - 43;
-  const corpseShoulderY = -4;
+  // Idle / Walk / Club-Smash: velocity-lagged limp dragging inertia (matches giant_3_full.png silhouette!)
+  const dragStretch = lerp(0, 4.8, loco);
+  const bump = (Math.abs(walkCycle) * 2.1 + thud * 0.65) * loco;
+  const idleSway = Math.sin(u.animTime * 2.1 + u.id) * 0.8 * (1 - loco);
+
+  const ankleX = hipX - 19.5 - dragStretch * 0.35 + idleSway;
+  const ankleY = lerp(-12.5, -14.8, loco) - bump * 0.35;
+  const corpseHipX = hipX - 29.5 - dragStretch * 0.72;
+  const corpseHipY = lerp(-6.2, -7.4, loco) - bump * 0.25;
+  const corpseShoulderX = hipX - 42.5 - dragStretch;
+  const corpseShoulderY = -3.8 - bump * 0.14;
 
   // Giant's back dragging arm reaching straight down-back to corpse's ankle
   ctx.lineWidth = 8.4;
@@ -259,15 +304,15 @@ export function drawGiantDraggedCorpse(
   ctx.lineTo(corpseHipX, corpseHipY);
   ctx.lineTo(corpseShoulderX, corpseShoulderY);
   ctx.moveTo(corpseHipX, corpseHipY);
-  ctx.lineTo(corpseHipX + 9, corpseHipY - 9);
-  ctx.lineTo(corpseHipX + 8, -2.5);
+  ctx.lineTo(corpseHipX + 8.5 - dragStretch * 0.25, corpseHipY - 8.5 + bump * 0.3);
+  ctx.lineTo(corpseHipX + 7.5 - dragStretch * 0.3, -2.4);
   ctx.moveTo(corpseShoulderX, corpseShoulderY);
-  ctx.lineTo(corpseShoulderX - 13, -6.5);
+  ctx.lineTo(corpseShoulderX - 12.5 - dragStretch * 0.25, -6.4 + bump * 0.25);
   ctx.moveTo(corpseShoulderX, corpseShoulderY);
-  ctx.lineTo(corpseShoulderX - 15, -2.2);
+  ctx.lineTo(corpseShoulderX - 14.5 - dragStretch * 0.3, -2.2);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(corpseShoulderX - 4, -5.2, 5.4, 0, Math.PI * 2);
+  ctx.arc(corpseShoulderX - 4.2, -5.2 - bump * 0.12, 5.4, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -277,134 +322,183 @@ export function drawGiantDraggedCorpse(
 // ============================================================================
 
 export function drawStoneGiantArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {
-  const { u, sx, sy, walkCycle, upperArm, foreArm, layerPass } = args;
+  const { u, rig, sx, sy, walkCycle, upperArm, foreArm, layerPass } = args;
   const drawBack = !layerPass || layerPass === 'all' || layerPass === 'back';
   const drawFront = !layerPass || layerPass === 'all' || layerPass === 'front';
+
+  const loco = rig.locoBlend;
+  const thud = clamp(rig.stepThudSpring, -1.5, 4.0);
+  const shieldKick = clamp(rig.shieldSpring, -1.5, 1.5);
+  const atkShudder = clamp(rig.attackImpactSpring, -0.8, 1.5);
 
   const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
   const isEarthquake = (u.earthquakeAnimTimer || 0) > 0;
   const eqP = isEarthquake ? clamp(1 - (u.earthquakeAnimTimer || 0) / 0.72, 0, 1) : 0;
   const isShieldPush = u.state === 'attack' && u.attackVariant === 1;
   const isOverheadSmash = u.state === 'attack' && u.attackVariant !== 1;
+  const idleBreath = Math.sin(rig.breathPhase) * 1.4;
 
-  // Compute synchronized shield center (shX, shY) & tilt for every Stone Giant state
-  let shX = sx + 8 + (u.state === 'move' ? walkCycle * 2.5 : 0);
-  let shY = sy + 14 + (u.state === 'move' ? Math.abs(walkCycle) * 1.4 : 0);
-  let shTilt = 0;
+  // Target synchronized shield center (shX, shY) & tilt for every Stone Giant state
+  let tShX = sx + 8.5 + walkCycle * 3.0 * loco + shieldKick * 4.5;
+  let tShY = sy + 14.0 + (Math.abs(walkCycle) * 1.6 + thud * 0.9) * loco + idleBreath * 0.55;
+  let tShTilt = -0.04 * (1 - loco) + walkCycle * 0.05 * loco + shieldKick * 0.14;
   let bashGlow = false;
   let pushBurstT = 0;
 
-  // Back arm position (roaring/balance vs 2-hand shield hoist/shove)
-  let backHandX = sx + 16 + walkCycle * 3;
-  let backHandY = sy + 2;
+  // Back arm position (heavy marching counterbalance vs 2-hand shield hoist/shove)
+  let tBackHandX = sx + 15.5 - walkCycle * 4.2 * loco;
+  let tBackHandY = sy + 3.0 + Math.abs(walkCycle) * 2.2 * loco + idleBreath * 0.8;
 
   if (isEarthquake) {
     // SW:L Stone Giant Earthquake: hoist colossal stone shield high (0..0.42) ->
-    // VIOLENT SLAM straight into groundY at p=0.56 (0.42..0.56) -> ground shudder hold (0.56..0.72) -> heave up!
+    // VIOLENT SLAM straight into groundY at p=0.56 -> ground shudder hold (0.56..0.72) -> heavy heave up!
     if (eqP < 0.42) {
       const t = smoothstep(eqP / 0.42);
-      shX = sx + 8 - 4 * t;
-      shY = sy + 14 - 30 * t; // raises high up to sy - 16
-      shTilt = -0.35 * t;
-      backHandX = shX - 6;
-      backHandY = shY + 4;
+      tShX = sx + 8 - 5.5 * t;
+      tShY = sy + 14 - 33 * t;
+      tShTilt = -0.40 * t;
+      tBackHandX = tShX - 6.5;
+      tBackHandY = tShY + 4;
     } else if (eqP < 0.56) {
       const t = (eqP - 0.42) / 0.14;
-      const slam = t * t;
+      const slam = easeInCubic(t);
       const groundShieldY = -20; // sh=44 -> bottom edge kisses y=+2/0!
-      shX = sx + 4 + 10 * slam;
-      shY = (sy - 16) + (groundShieldY - (sy - 16)) * slam;
-      shTilt = -0.35 + 0.48 * slam;
-      backHandX = shX - 6;
-      backHandY = shY - 2;
+      tShX = sx + 2.5 + 12.5 * slam;
+      tShY = lerp(sy - 19, groundShieldY, slam);
+      tShTilt = lerp(-0.40, 0.15, slam);
+      tBackHandX = tShX - 6;
+      tBackHandY = tShY - 2;
     } else if (eqP < 0.72) {
-      const shudder = Math.sin((eqP - 0.56) * 95) * 1.6;
-      shX = sx + 14;
-      shY = -20 + shudder;
-      shTilt = 0.13;
+      const shudder = Math.sin((eqP - 0.56) * 105) * 1.8;
+      tShX = sx + 15;
+      tShY = -20 + shudder;
+      tShTilt = 0.15;
       bashGlow = true;
-      backHandX = shX - 6;
-      backHandY = shY - 2;
+      tBackHandX = tShX - 6;
+      tBackHandY = tShY - 2;
     } else {
       const t = smoothstep((eqP - 0.72) / 0.28);
-      shX = sx + 14 - 6 * t;
-      shY = -20 + (sy + 14 - -20) * t;
-      shTilt = 0.13 * (1 - t);
-      backHandX = sx + 16 * t + (shX - 6) * (1 - t);
-      backHandY = (sy + 2) * t + (shY - 2) * (1 - t);
+      tShX = lerp(sx + 15, sx + 8.5, t);
+      tShY = lerp(-20, sy + 14, t);
+      tShTilt = 0.15 * (1 - t);
+      tBackHandX = lerp(tShX - 6, sx + 15.5, t);
+      tBackHandY = lerp(tShY - 2, sy + 3, t);
     }
   } else if (isShieldPush) {
-    // Variant 1: Two-beat braced forward Shield Push (pierces Savage stun resist!)
+    // Variant 1: Two-beat braced forward Tectonic Shield Push (pierces Savage stun resist!)
     if (ap < 0.28) {
       const t = smoothstep(ap / 0.28);
-      shX = sx + 8 - 11 * t;
-      shY = sy + 14 - 4 * t;
-      shTilt = -0.14 * t;
-      backHandX = shX - 6;
-      backHandY = shY;
+      tShX = sx + 8.5 - 12.5 * t;
+      tShY = sy + 14 - 4.5 * t;
+      tShTilt = -0.18 * t;
+      tBackHandX = tShX - 6;
+      tBackHandY = tShY + 1;
     } else if (ap < 0.58) {
-      const t = (ap - 0.28) / 0.3;
-      const shove = t * t * (2 - t);
-      shX = sx - 3 + 25 * shove;
-      shY = sy + 10 + 2 * shove;
-      shTilt = -0.14 + 0.24 * shove;
-      backHandX = shX - 8;
-      backHandY = shY + 1;
+      const t = (ap - 0.28) / 0.30;
+      const shove = easeOutCubic(t);
+      tShX = lerp(sx - 4, sx + 24, shove);
+      tShY = lerp(sy + 9.5, sy + 11.5, shove);
+      tShTilt = lerp(-0.18, 0.14, shove);
+      tBackHandX = tShX - 8;
+      tBackHandY = tShY + 1.5;
     } else if (ap < 0.74) {
-      shX = sx + 22;
-      shY = sy + 12;
-      shTilt = 0.1;
+      tShX = sx + 24 - atkShudder * 3.0;
+      tShY = sy + 11.5;
+      tShTilt = 0.14 - atkShudder * 0.06;
       bashGlow = true;
       pushBurstT = (ap - 0.58) / 0.16;
-      backHandX = shX - 8;
-      backHandY = shY + 1;
+      tBackHandX = tShX - 8;
+      tBackHandY = tShY + 1.5;
     } else {
       const t = smoothstep((ap - 0.74) / 0.26);
-      shX = sx + 22 - 14 * t;
-      shY = sy + 12 + 2 * t;
-      shTilt = 0.1 * (1 - t);
-      backHandX = sx + 14 * t + (shX - 8) * (1 - t);
-      backHandY = (sy + 2) * t + (shY + 1) * (1 - t);
+      tShX = lerp(sx + 24, sx + 8.5, t);
+      tShY = lerp(sy + 11.5, sy + 14, t);
+      tShTilt = 0.14 * (1 - t);
+      tBackHandX = lerp(tShX - 8, sx + 15.5, t);
+      tBackHandY = lerp(tShY + 1.5, sy + 3, t);
     }
   } else if (isOverheadSmash) {
-    // Variant 0: Heavy forearm/shield overhead slam down onto frontline enemies
+    // Variant 0: Colossal overhead shield-edge crush onto frontline enemies
     if (ap < 0.36) {
       const t = smoothstep(ap / 0.36);
-      shX = sx + 8 - 10 * t;
-      shY = sy + 14 - 24 * t;
-      shTilt = -0.45 * t;
-      backHandX = sx + 12 - 14 * t;
-      backHandY = sy + 2 - 10 * t;
-    } else if (ap < 0.6) {
+      tShX = sx + 8.5 - 12 * t;
+      tShY = sy + 14 - 27 * t;
+      tShTilt = -0.52 * t;
+      tBackHandX = sx + 13 - 15 * t;
+      tBackHandY = sy + 3 - 12 * t;
+    } else if (ap < 0.60) {
       const t = (ap - 0.36) / 0.24;
-      const slam = t * t;
-      shX = sx - 2 + 20 * slam;
-      shY = sy - 10 + 30 * slam;
-      shTilt = -0.45 + 0.72 * slam;
-      backHandX = sx - 2 + 20 * slam;
-      backHandY = sy - 8 + 14 * slam;
+      const slam = easeInCubic(t);
+      tShX = lerp(sx - 3.5, sx + 19.5, slam);
+      tShY = lerp(sy - 13, sy + 21, slam);
+      tShTilt = lerp(-0.52, 0.32, slam);
+      tBackHandX = lerp(sx - 2, sx + 18.5, slam);
+      tBackHandY = lerp(sy - 9, sy + 7, slam);
     } else if (ap < 0.74) {
-      shX = sx + 18;
-      shY = sy + 20;
-      shTilt = 0.27;
+      const st = (ap - 0.60) / 0.14;
+      const shudder = Math.sin(st * Math.PI * 3) * (1 - st) * 1.4;
+      tShX = sx + 19.5 - atkShudder * 2.0;
+      tShY = sy + 21 + shudder;
+      tShTilt = 0.32 - atkShudder * 0.05;
       bashGlow = true;
-      backHandX = sx + 18;
-      backHandY = sy + 6;
+      tBackHandX = sx + 18.5;
+      tBackHandY = sy + 7 + shudder * 0.5;
     } else {
       const t = smoothstep((ap - 0.74) / 0.26);
-      shX = sx + 18 - 10 * t;
-      shY = sy + 20 - 6 * t;
-      shTilt = 0.27 * (1 - t);
-      backHandX = sx + 16;
-      backHandY = sy + 2;
+      tShX = lerp(sx + 19.5, sx + 8.5, t);
+      tShY = lerp(sy + 21, sy + 14, t);
+      tShTilt = 0.32 * (1 - t);
+      tBackHandX = lerp(sx + 18.5, sx + 15.5, t);
+      tBackHandY = lerp(sy + 7, sy + 3, t);
     }
   }
 
+  const smoothLam = isEarthquake || u.state === 'attack' ? 32 : 14;
+  const arms =
+    !layerPass || layerPass !== 'front'
+      ? smoothArmsPose(
+          rig,
+          {
+            backHandX: tBackHandX,
+            backHandY: tBackHandY,
+            shieldX: tShX,
+            shieldY: tShY,
+            shieldRot: tShTilt,
+          },
+          smoothLam
+        )
+      : rig.arms;
+
+  const shX = arms.shieldX;
+  const shY = arms.shieldY;
+  const shTilt = arms.shieldRot;
+
   if (drawBack) {
-    drawIKArm(ctx, sx - 2, sy + 2, backHandX, backHandY, upperArm, foreArm, isEarthquake || isShieldPush ? -1 : 1);
+    drawIKArm(
+      ctx,
+      sx - 2,
+      sy + 2,
+      arms.backHandX,
+      arms.backHandY,
+      upperArm,
+      foreArm,
+      isEarthquake || isShieldPush ? -1 : 1
+    );
   }
 
   if (drawFront) {
+    // Overhead Stone Smash motion arc
+    if (isOverheadSmash && ap >= 0.38 && ap <= 0.64) {
+      const fade = Math.sin(clamp((ap - 0.38) / 0.26, 0, 1) * Math.PI);
+      ctx.save();
+      ctx.strokeStyle = `rgba(215, 228, 244, ${(0.52 * fade).toFixed(3)})`;
+      ctx.lineWidth = 7.2;
+      ctx.beginPath();
+      ctx.arc(sx + 6, sy + 2, 34, -1.6, 0.78);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     drawIKArm(ctx, sx + 1, sy + 3, shX - 4, shY, upperArm, foreArm, 1);
 
     ctx.save();
@@ -413,39 +507,44 @@ export function drawStoneGiantArms(ctx: CanvasRenderingContext2D, args: WeaponsA
     drawStoneGiantShield(ctx, 0, 0, bashGlow);
     ctx.restore();
 
-    // Wider stone shockwave arc & horizontal dust lines on Shield Push!
-    if (isShieldPush && ap >= 0.54 && ap <= 0.84) {
-      const pt = (ap - 0.54) / 0.3;
+    // Wider tectonic shockwave arcs & horizontal force streaks on Shield Push!
+    if (isShieldPush && ap >= 0.54 && ap <= 0.85) {
+      const pt = (ap - 0.54) / 0.31;
       ctx.save();
-      ctx.strokeStyle = `rgba(220, 232, 246, ${Math.max(0, 0.9 - pt * 0.9)})`;
-      ctx.lineWidth = 4.2 * (1 - pt * 0.4);
+      ctx.strokeStyle = `rgba(224, 236, 250, ${Math.max(0, 0.92 - pt * 0.92)})`;
+      ctx.lineWidth = 4.6 * (1 - pt * 0.42);
       ctx.beginPath();
-      ctx.arc(shX + 6 + pt * 14, shY, 22 + pt * 18, -1.05, 1.05);
+      ctx.arc(shX + 6 + pt * 15, shY, 22 + pt * 20, -1.08, 1.08);
       ctx.stroke();
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(shX + 12 + pt * 22, shY, 16 + pt * 24, -0.78, 0.78);
+      ctx.arc(shX + 13 + pt * 24, shY, 16 + pt * 26, -0.82, 0.82);
       ctx.stroke();
       if (pushBurstT > 0) {
-        ctx.strokeStyle = `rgba(205, 214, 224, ${0.75 * (1 - pushBurstT * 0.5)})`;
-        for (const dy of [-10, 0, 12]) {
+        ctx.strokeStyle = `rgba(210, 222, 235, ${0.78 * (1 - pushBurstT * 0.5)})`;
+        for (const dy of [-11, 0, 12]) {
           ctx.beginPath();
           ctx.moveTo(shX + 14, shY + dy);
-          ctx.lineTo(shX + 26 + pushBurstT * 14, shY + dy);
+          ctx.lineTo(shX + 28 + pushBurstT * 16, shY + dy);
           ctx.stroke();
         }
       }
       ctx.restore();
     }
 
-    // Ground fissure slam ring synced right under shield impact during Earthquake (p = 0.56)!
-    if (isEarthquake && eqP >= 0.54 && eqP <= 0.9) {
-      const rt = (eqP - 0.54) / 0.36;
+    // Double ground fissure slam ring synced right under shield impact during Earthquake (p = 0.56)!
+    if (isEarthquake && eqP >= 0.54 && eqP <= 0.91) {
+      const rt = (eqP - 0.54) / 0.37;
       ctx.save();
-      ctx.strokeStyle = `rgba(218, 228, 240, ${Math.max(0, 0.92 - rt * 0.92)})`;
-      ctx.lineWidth = 4.0 * (1 - rt * 0.45);
+      ctx.strokeStyle = `rgba(222, 234, 248, ${Math.max(0, 0.94 - rt * 0.94)})`;
+      ctx.lineWidth = 4.4 * (1 - rt * 0.45);
       ctx.beginPath();
-      ctx.ellipse(shX + 6, -2, 14 + rt * 44, 4.5 + rt * 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(shX + 6, -2, 14 + rt * 48, 4.5 + rt * 11, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(182, 198, 218, ${Math.max(0, 0.6 - rt * 0.65)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(shX + 6, -2, 8 + rt * 30, 2.5 + rt * 6.5, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -458,7 +557,7 @@ export function drawStoneGiantArms(ctx: CanvasRenderingContext2D, args: WeaponsA
 
 export function drawGiantClassArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {
   const {
-    u, visualSkin, sx, sy, walkCycle,
+    u, rig, visualSkin, sx, sy, walkCycle,
     gearColor, accentColor, ucSaluteP, upperArm, foreArm, time, roarP, layerPass,
   } = args;
 
@@ -471,8 +570,8 @@ export function drawGiantClassArms(ctx: CanvasRenderingContext2D, args: WeaponsA
       ? ap < 0.35
         ? -14 * smoothstep(ap / 0.35)
         : ap < 0.58
-        ? -14 + 34 * ((ap - 0.35) / 0.23)
-        : 20 * (1 - (ap - 0.58) / 0.42)
+        ? -14 + 34 * easeInQuad((ap - 0.35) / 0.23)
+        : 20 * (1 - smoothstep((ap - 0.58) / 0.42))
       : walkCycle * 4;
     if (drawBackDead) {
       drawIKArm(ctx, sx - 2, sy + 3, sx + 22 - walkCycle * 4, sy + 6 + slam * 0.65, upperArm, foreArm, 1);
@@ -486,104 +585,170 @@ export function drawGiantClassArms(ctx: CanvasRenderingContext2D, args: WeaponsA
   const drawBack = !layerPass || layerPass === 'all' || layerPass === 'back';
   const drawFront = !layerPass || layerPass === 'all' || layerPass === 'front';
 
+  const loco = rig.locoBlend;
+  const thud = clamp(rig.stepThudSpring, -1.5, 4.0);
+  const atkShudder = clamp(rig.attackImpactSpring, -0.8, 1.5);
+
   const isClubSmash = u.state === 'attack' && (u.attackVariant === 0 || u.type === 'kai_rider');
   const isCorpseSlam = u.state === 'attack' && u.attackVariant === 1 && u.type !== 'kai_rider';
   const isStomping = (u.earthquakeAnimTimer || 0) > 0;
   const isKaiRider = u.type === 'kai_rider';
-  const walkBob = u.state === 'move' ? walkCycle * 0.09 : Math.sin(u.animTime * 2.4 + u.id) * 0.025;
+  const idleSway = Math.sin(rig.breathPhase) * 0.032;
+  const walkBob = walkCycle * 0.11 * loco + idleSway * (1 - loco);
   const roarLift = roarP && roarP > 0 ? Math.sin(clamp(roarP, 0, 1) * Math.PI) : 0;
+  const roarShake = roarLift > 0.2 ? Math.sin(time * 36 + u.id) * 0.045 * roarLift : 0;
 
-  // Idle/Walk: hand lowered to (sx + 12, sy + 11) with natural downward elbow bend matching giant_3_full.png!
-  // Club Smash: windup high behind head -> explosive ground strike at p=0.62 with handY = sy + 24 so club hits y = 0!
-  let handX = sx + 12 + (u.state === 'move' ? walkCycle * 2.2 : 0);
-  let handY = sy + 11 + walkBob * 12 - ucSaluteP * 9 - roarLift * 8;
-  let clubWorldAngle = isKaiRider
-    ? -2.42 + walkBob * 0.72 - ucSaluteP * 0.25
-    : -2.32 + walkBob * 0.85 - ucSaluteP * 0.32 + roarLift * 0.28;
+  // Idle/Walk: heavy shoulder-carried club with stride-synced weight & footfall thud inertia!
+  // Club Smash: high coiled windup -> explosive easeInCubic crush at p=0.62 -> contact shudder -> heavy lift recovery!
+  let tHandX = sx + 12 + walkCycle * 2.8 * loco - roarLift * 5.0;
+  let tHandY = sy + 11 + walkBob * 12 + thud * 0.9 * loco - ucSaluteP * 9.5 - roarLift * 14.5;
+  let tClubAngle = isKaiRider
+    ? -2.42 + walkBob * 0.78 - ucSaluteP * 0.25 + roarLift * 0.42 + roarShake
+    : -2.32 + walkBob * 0.92 - ucSaluteP * 0.34 + roarLift * 0.52 + roarShake;
+
+  let tBackHandX = sx - 9 - walkCycle * 7.5 * loco + (isClubSmash ? -4 : 0);
+  let tBackHandY = sy + 23.5 - Math.abs(walkCycle) * 3.0 * loco - roarLift * 14;
 
   if (isClubSmash) {
     const p = u.attackAnimProgress;
-    // Keep Kai Rider's uprooted pine tree sweeping forward overhead (-2.42 -> -1.65 -> +0.36) so it NEVER flips upside-down!
+    // Keep Kai Rider's uprooted pine tree sweeping forward overhead (-2.42 -> -1.62 -> +0.36) so it NEVER flips upside-down!
     const idleA = isKaiRider ? -2.42 : -2.32;
-    const peakA = isKaiRider ? -1.65 : -1.78;
+    const peakA = isKaiRider ? -1.60 : -1.72;
     const slamA = isKaiRider ? 0.36 : u.type === 'griffon' || u.type === 'final_boss' ? 0.74 : 0.78;
-    const slamHandX = isKaiRider ? sx + 18 : sx + 19;
+    const slamHandX = isKaiRider ? sx + 18.5 : sx + 19.5;
     const slamHandY = isKaiRider ? sy + 20 : sy + 24;
 
     if (p < 0.38) {
       const t = smoothstep(p / 0.38);
-      handX = sx + 12 - 16 * t;
-      handY = sy + 11 - 28 * t;
-      clubWorldAngle = idleA + (peakA - idleA) * t;
+      tHandX = lerp(sx + 12, sx - 5.5, t);
+      tHandY = lerp(sy + 11, sy - 19, t);
+      tClubAngle = lerp(idleA, peakA, t);
+      tBackHandX = lerp(sx - 9, sx + 8, t);
+      tBackHandY = lerp(sy + 23.5, sy + 12, t);
     } else if (p < 0.62) {
       const t = (p - 0.38) / 0.24;
-      const accel = t * t;
-      handX = sx - 4 + (slamHandX - (sx - 4)) * accel;
-      handY = sy - 17 + (slamHandY - (sy - 17)) * accel;
-      clubWorldAngle = peakA + (slamA - peakA) * accel;
+      const accel = easeInCubic(t);
+      tHandX = lerp(sx - 5.5, slamHandX, accel);
+      tHandY = lerp(sy - 19, slamHandY, accel);
+      tClubAngle = lerp(peakA, slamA, accel);
+      tBackHandX = lerp(sx + 8, sx - 16, easeOutCubic(t));
+      tBackHandY = lerp(sy + 12, sy + 18, t);
     } else if (p < 0.74) {
-      const shudder = Math.sin((p - 0.62) * 85) * 0.04;
-      handX = slamHandX;
-      handY = slamHandY;
-      clubWorldAngle = slamA + shudder;
+      const st = (p - 0.62) / 0.12;
+      const shudder = Math.sin(st * Math.PI * 3.0) * (1 - st) * 0.055;
+      tHandX = slamHandX - atkShudder * 1.8;
+      tHandY = slamHandY - atkShudder * 1.4;
+      tClubAngle = slamA + shudder - atkShudder * 0.06;
+      tBackHandX = sx - 16;
+      tBackHandY = sy + 18;
     } else {
       const t = smoothstep((p - 0.74) / 0.26);
-      handX = slamHandX + (sx + 12 - slamHandX) * t;
-      handY = slamHandY + (sy + 11 - slamHandY) * t;
-      clubWorldAngle = slamA + (idleA - slamA) * t;
+      tHandX = lerp(slamHandX, sx + 12, t);
+      tHandY = lerp(slamHandY, sy + 11, t);
+      tClubAngle = lerp(slamA, idleA, t);
+      tBackHandX = lerp(sx - 16, sx - 9, t);
+      tBackHandY = lerp(sy + 18, sy + 23.5, t);
     }
   } else if (isCorpseSlam) {
-    // Brace club steadily on shoulder while back arm whips corpse overhead
-    handX = sx + 11;
-    handY = sy + 10;
-    clubWorldAngle = -2.38;
+    // Brace club firmly on shoulder while back arm whips corpse overhead
+    const p = u.attackAnimProgress;
+    const counterBrace = Math.sin(clamp(p, 0, 1) * Math.PI);
+    tHandX = sx + 11 - counterBrace * 2.5;
+    tHandY = sy + 10.5 + counterBrace * 2.0;
+    tClubAngle = -2.38 - counterBrace * 0.12;
   } else if (isStomping) {
     const sp = clamp(1 - (u.earthquakeAnimTimer || 0) / 0.72, 0, 1);
     const lift = sp < 0.42 ? smoothstep(sp / 0.42) : 1 - smoothstep((sp - 0.42) / 0.58);
-    handX = sx + 12 - 5 * lift;
-    handY = sy + 11 - 12 * lift;
-    clubWorldAngle = -2.32 + 0.45 * lift;
+    tHandX = sx + 12 - 6 * lift;
+    tHandY = sy + 11 - 14 * lift;
+    tClubAngle = -2.32 + 0.52 * lift;
+    tBackHandX = sx - 9 - 8 * lift;
+    tBackHandY = sy + 23.5 - 10 * lift;
   }
 
-  // Kai Rider back arm swings naturally (no dragged corpse)
+  const smoothLam = isClubSmash || isStomping ? 34 : 15;
+  const arms =
+    !layerPass || layerPass !== 'front'
+      ? smoothArmsPose(
+          rig,
+          {
+            frontHandX: tHandX,
+            frontHandY: tHandY,
+            weaponRot: tClubAngle,
+            backHandX: tBackHandX,
+            backHandY: tBackHandY,
+          },
+          smoothLam
+        )
+      : rig.arms;
+
+  const handX = arms.frontHandX;
+  const handY = arms.frontHandY;
+  const clubWorldAngle = arms.weaponRot;
+
+  // Kai Rider back arm swings naturally & counterbalances pine tree smashes (no dragged corpse)
   if (drawBack && isKaiRider) {
-    drawIKArm(ctx, sx - 4, sy + 4, sx - 10 - walkCycle * 6, sy + 24, upperArm, foreArm, 1);
+    drawIKArm(ctx, sx - 4, sy + 4, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
   }
 
   if (!drawFront) return;
 
-  // Ground impact shockwave ring synced to Club Smash impact at p = 0.62!
-  if (isClubSmash && u.attackAnimProgress >= 0.59 && u.attackAnimProgress <= 0.88) {
-    const gt = (u.attackAnimProgress - 0.59) / 0.29;
+  // Double concentric ground impact shockwave ring synced to Club Smash impact at p = 0.62!
+  if (isClubSmash && u.attackAnimProgress >= 0.59 && u.attackAnimProgress <= 0.89) {
+    const gt = (u.attackAnimProgress - 0.59) / 0.30;
     const ringX = isKaiRider ? sx + 74 : sx + 46;
     ctx.save();
     ctx.strokeStyle =
       u.type === 'griffon'
-        ? `rgba(255, 132, 32, ${Math.max(0, 0.9 - gt * 0.9)})`
+        ? `rgba(255, 132, 32, ${Math.max(0, 0.92 - gt * 0.92)})`
         : isKaiRider
-        ? `rgba(195, 224, 212, ${Math.max(0, 0.8 - gt * 0.8)})`
-        : `rgba(235, 200, 130, ${Math.max(0, 0.88 - gt * 0.88)})`;
-    ctx.lineWidth = isKaiRider ? 3.0 : 3.8;
+        ? `rgba(195, 224, 212, ${Math.max(0, 0.82 - gt * 0.82)})`
+        : `rgba(235, 200, 130, ${Math.max(0, 0.9 - gt * 0.9)})`;
+    ctx.lineWidth = (isKaiRider ? 3.2 : 4.2) * (1 - gt * 0.4);
     ctx.beginPath();
-    ctx.ellipse(ringX, -2, (isKaiRider ? 9 : 11) + gt * (isKaiRider ? 28 : 38), 3.6 + gt * 8.0, 0, 0, Math.PI * 2);
+    ctx.ellipse(ringX, -2, (isKaiRider ? 10 : 12) + gt * (isKaiRider ? 32 : 42), 3.6 + gt * 8.6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner bright shock core
+    ctx.strokeStyle =
+      u.type === 'griffon'
+        ? `rgba(255, 232, 110, ${Math.max(0, 0.72 - gt * 0.8)})`
+        : `rgba(255, 246, 218, ${Math.max(0, 0.58 - gt * 0.65)})`;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.ellipse(ringX, -2, 6 + gt * (isKaiRider ? 18 : 24), 2.2 + gt * 4.8, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 
-  // Overhead smash crescent motion-blur arc
-  if (isClubSmash && u.attackAnimProgress >= 0.4 && u.attackAnimProgress <= 0.66) {
+  // Multi-layered overhead smash crescent motion-blur arc
+  if (isClubSmash && u.attackAnimProgress >= 0.40 && u.attackAnimProgress <= 0.67) {
+    const sp = (u.attackAnimProgress - 0.40) / 0.27;
+    const fade = Math.sin(clamp(sp, 0, 1) * Math.PI);
+    const arcR = isKaiRider ? 56 : 48;
+    const aStart = isKaiRider ? -1.8 : -1.85;
+    const aEnd = isKaiRider ? 0.38 : 0.76;
     ctx.save();
     ctx.strokeStyle =
       u.type === 'griffon'
-        ? 'rgba(255, 145, 36, 0.66)'
+        ? `rgba(255, 138, 32, ${(0.68 * fade).toFixed(3)})`
         : u.type === 'final_boss'
-        ? 'rgba(255, 86, 62, 0.56)'
+        ? `rgba(255, 86, 62, ${(0.60 * fade).toFixed(3)})`
         : isKaiRider
-        ? 'rgba(130, 218, 214, 0.46)'
-        : 'rgba(255, 232, 175, 0.56)';
-    ctx.lineWidth = 8.0;
+        ? `rgba(130, 218, 214, ${(0.48 * fade).toFixed(3)})`
+        : `rgba(255, 230, 172, ${(0.58 * fade).toFixed(3)})`;
+    ctx.lineWidth = 9.2;
     ctx.beginPath();
-    ctx.arc(sx + 10, sy + 2, isKaiRider ? 56 : 48, isKaiRider ? -1.8 : -1.85, isKaiRider ? 0.38 : 0.76);
+    ctx.arc(sx + 10, sy + 2, arcR, aStart, aEnd);
+    ctx.stroke();
+
+    ctx.strokeStyle =
+      u.type === 'griffon'
+        ? `rgba(255, 242, 130, ${(0.76 * fade).toFixed(3)})`
+        : `rgba(255, 252, 236, ${(0.64 * fade).toFixed(3)})`;
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.arc(sx + 10, sy + 2, arcR + 4.5, aStart + 0.28, aEnd);
     ctx.stroke();
     ctx.restore();
   }
@@ -615,7 +780,7 @@ export function drawGiantClassArms(ctx: CanvasRenderingContext2D, args: WeaponsA
     const gClub = getLoadedImage(ASSETS.equip.griffonClub);
     const ch = 48;
     const cw = gClub ? ch * (gClub.naturalWidth / Math.max(1, gClub.naturalHeight)) : 38;
-    const flameBoost = isClubSmash ? 1.35 : isStomping ? 1.25 : 1.0;
+    const flameBoost = isClubSmash ? 1.38 : isStomping ? 1.25 : roarLift > 0.2 ? 1.3 : 1.0;
 
     // Warm magma radial underglow & flickering flame tongues around the club blade head
     ctx.save();
@@ -624,8 +789,8 @@ export function drawGiantClassArms(ctx: CanvasRenderingContext2D, args: WeaponsA
     const headCy = -ch * 0.56;
     const glowR = 24 * flameBoost * (0.94 + Math.sin(time * 13 + u.id) * 0.08);
     const magmaGlow = ctx.createRadialGradient(headCx, headCy, 3, headCx, headCy, glowR);
-    magmaGlow.addColorStop(0, 'rgba(255, 232, 92, 0.52)');
-    magmaGlow.addColorStop(0.5, 'rgba(255, 108, 16, 0.28)');
+    magmaGlow.addColorStop(0, 'rgba(255, 232, 92, 0.54)');
+    magmaGlow.addColorStop(0.5, 'rgba(255, 108, 16, 0.30)');
     magmaGlow.addColorStop(1, 'rgba(255, 52, 0, 0)');
     ctx.fillStyle = magmaGlow;
     ctx.beginPath();

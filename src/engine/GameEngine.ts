@@ -107,6 +107,7 @@ const NET_PROJS: Projectile['kind'][] = [
 ];
 const NET_DEATH_KINDS: DeathKind[] = [
   'collapse','kneel','headshot_front','headshot_back','ragdoll','smoke',
+  'decapitate','impale_fling','cleave','crushed','skewer_pin','burn_shock',
 ];
 
 export interface ManualInputState {
@@ -2750,29 +2751,81 @@ export class GameEngine {
       u.ucSelectTimer = Math.max(0, u.ucSelectTimer - dt);
     }
 
-    // Dead units STILL update gravity, horizontal velocity drag, ground bounce & tumble instead of freezing mid-air!
+    // Dead units STILL update gravity, impale-fling launch, horizontal skid drag, ground bounce & tumble!
     if (u.state === 'dead') {
       u.effectiveMoveSpeed = 0;
       u.deathTimer -= dt;
       if (u.hitFlashTimer > 0) u.hitFlashTimer = Math.max(0, u.hitFlashTimer - dt);
+      if (u.flingAnimTimer && u.flingAnimTimer > 0) u.flingAnimTimer = Math.max(0, u.flingAnimTimer - dt);
+      if (u.attackHitImpactTimer && u.attackHitImpactTimer > 0) u.attackHitImpactTimer = Math.max(0, u.attackHitImpactTimer - dt);
+
+      // IMPALE & VIOLENT FLING PHYSICS:
+      // Phase 1 (0..0.27s): victim hangs skewered and lifted slightly on the killer's weapon tip.
+      // Phase 2 (at 0.27s): killer whips weapon outward, flinging the body spinning across the battlefield!
+      if (u.deathKind === 'impale_fling' && !u.deathFlingDone) {
+        const totalDur = u.deathDuration ?? 3.35;
+        const elapsed = Math.max(0, totalDur - u.deathTimer);
+        const killer = u.deathKillerId !== undefined ? this.units.find((k) => k.id === u.deathKillerId) : null;
+        if (elapsed < 0.27) {
+          const liftP = elapsed / 0.27;
+          if (killer && killer.state !== 'dead' && Math.abs(killer.x - u.x) < 165) {
+            const kScale = killer.sizeScale * (killer.unitScaleOverride ?? 1);
+            const targetX = killer.x + killer.facing * (44 * kScale);
+            u.x += (targetX - u.x) * Math.min(1, dt * 22);
+            u.deathDir = killer.facing;
+          }
+          u.jumpZ = 9 + liftP * 17;
+          u.jumpVz = 0;
+          u.vx = 0;
+          return;
+        }
+        // Trigger violent whip-fling off the spear tip!
+        u.deathFlingDone = true;
+        const flingDir: 1 | -1 = u.deathDir ?? (killer ? killer.facing : u.facing === 1 ? -1 : 1);
+        const scale = u.sizeScale || 1;
+        u.vx = flingDir * (275 + (u.id % 5) * 20);
+        u.jumpVz = 240 + (u.id % 4) * 22;
+        u.jumpZ = Math.max(u.jumpZ, 22);
+        const bloodCol = UNIT_STATS[u.type].isDead ? getUnitBloodColor(u.type) : '#8a1419';
+        spawnParticles(ctx, u.x + flingDir * 6, u.y, 34 * scale, 14, 'blood', bloodCol, 175, 3.6, 0.58);
+        soundEngine.playSwordSlash();
+        if (u.deathKillerId === this.controlledUnitId) {
+          this.shakeAmount = Math.max(this.shakeAmount, 3.4);
+        }
+      }
+
       if (u.jumpZ > 0 || u.jumpVz !== 0) {
         u.jumpZ += u.jumpVz * dt;
         u.jumpVz -= 980 * dt;
         if (u.jumpZ <= 0) {
           u.jumpZ = 0;
-          if (Math.abs(u.jumpVz) > 140) {
-            u.jumpVz = -u.jumpVz * 0.24;
-            u.vx *= 0.55;
-            spawnParticles(ctx, u.x, u.y, 2, 4, 'smoke', '#8a7a68', 60, 3.5, 0.35);
+          if (Math.abs(u.jumpVz) > 135) {
+            u.jumpVz = -u.jumpVz * 0.28;
+            u.vx *= 0.62;
+            spawnParticles(ctx, u.x, u.y, 3, 6, 'smoke', '#8a7a68', 75, 4.2, 0.42);
+            if (this.bloodEnabled) {
+              const bCol = UNIT_STATS[u.type].isDead ? getUnitBloodColor(u.type) : '#7c1419';
+              this.addGroundDecal({
+                kind: UNIT_STATS[u.type].isDead ? 'undead_blood' : 'blood',
+                x: u.x,
+                y: u.y,
+                angle: (Math.random() - 0.5) * 0.5,
+                scale: 0.9,
+                life: 18,
+                maxLife: 18,
+                color: bCol,
+                unitType: u.type,
+              });
+            }
           } else {
             u.jumpVz = 0;
-            u.vx *= 0.45;
+            u.vx *= 0.48;
           }
         }
       }
       if (Math.abs(u.vx) > 2) {
         u.x += u.vx * dt;
-        const drag = u.jumpZ > 0 ? 0.65 : 0.03;
+        const drag = u.jumpZ > 0 ? 0.72 : 0.035;
         u.vx *= Math.pow(drag, dt);
         u.x = Math.max(70, Math.min(WORLD_WIDTH - 70, u.x));
       } else {
@@ -2783,6 +2836,8 @@ export class GameEngine {
 
     // Timers
     if (u.hitFlashTimer > 0) u.hitFlashTimer = Math.max(0, u.hitFlashTimer - dt);
+    if (u.flingAnimTimer && u.flingAnimTimer > 0) u.flingAnimTimer = Math.max(0, u.flingAnimTimer - dt);
+    if (u.attackHitImpactTimer && u.attackHitImpactTimer > 0) u.attackHitImpactTimer = Math.max(0, u.attackHitImpactTimer - dt);
     if (u.attackTimer > 0) u.attackTimer = Math.max(0, u.attackTimer - dt);
     if (u.leapCooldown > 0) u.leapCooldown = Math.max(0, u.leapCooldown - dt);
     if (u.headbuttCooldown > 0) u.headbuttCooldown = Math.max(0, u.headbuttCooldown - dt);
@@ -3156,7 +3211,8 @@ export class GameEngine {
         if (u.idleTime >= 5.0 && (!u.idleFlourish || u.idleFlourish === 'none')) {
           if (Math.random() < dt * 0.45) {
             if (u.type === 'swordwrath' || u.type === 'elite_swordwrath') {
-              u.idleFlourish = Math.random() < 0.5 ? 'pushup' : 'inspect';
+              const r = Math.random();
+              u.idleFlourish = r < 0.34 ? 'pushup' : r < 0.58 ? 'inspect' : r < 0.80 ? 'wrist_spin' : 'arm_shake';
             } else {
               u.idleFlourish = Math.random() < 0.5 ? 'pushup' : 'shield_roll';
             }
@@ -4155,7 +4211,7 @@ export class GameEngine {
         (u.weaponTier & 7) |
         ((u.armorTier & 7) << 3) |
         (u.isCrawling ? 64 : 0) |
-        ((dkIdx & 7) << 7);
+        ((dkIdx & 15) << 7);
       const stuckPack =
         u.stuckArrows.length > 0
           ? u.stuckArrows.map((sa) => [
@@ -4368,7 +4424,7 @@ export class GameEngine {
         const weaponTier = metaBits & 7;
         const armorTier = (metaBits >> 3) & 7;
         const isCrawling = Boolean(metaBits & 64);
-        const deathKind = NET_DEATH_KINDS[(metaBits >> 7) & 7] || 'collapse';
+        const deathKind = NET_DEATH_KINDS[(metaBits >> 7) & 15] || 'collapse';
         const stuckArrows = Array.isArray(tu[21])
           ? tu[21].map((sa: any) => ({
               offsetX: sa[0] || 0,

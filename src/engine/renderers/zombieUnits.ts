@@ -1,7 +1,8 @@
 import { BattleUnit } from '../../types/game';
 import { ASSETS, getLoadedImage } from '../../assets/AssetLoader';
 import { WeaponsAndArmsArgs } from './types';
-import { clamp, drawIKArm, smoothstep } from './kinematics';
+import { clamp, drawIKArm, easeInCubic, easeInQuad, easeOutCubic, lerp, smoothstep } from './kinematics';
+import { getUnitRig, smoothArmsPose } from './poseRig';
 
 // ============================================================================
 // HOSTILE ZOMBIES & UNDEAD HORDE
@@ -48,12 +49,12 @@ function drawClawScratchSmear(
   ctx.globalAlpha *= fade;
   ctx.strokeStyle = color;
   ctx.lineCap = 'round';
-  const startA = dir === 1 ? -0.92 : -0.58;
-  const endA = startA + 1.48;
+  const startA = dir === 1 ? -0.96 : -0.62;
+  const endA = startA + 1.54;
   for (let i = -1; i <= 1; i++) {
     const r = radius + i * (lineWidth * 1.9);
     const yOff = i * (lineWidth * 0.85);
-    ctx.lineWidth = lineWidth * (i === 0 ? 1.15 : 0.78);
+    ctx.lineWidth = lineWidth * (i === 0 ? 1.2 : 0.78);
     ctx.beginPath();
     ctx.arc(cx, cy + yOff, r, startA, endA);
     ctx.stroke();
@@ -122,7 +123,7 @@ function drawToxicFleshChunk(
 }
 
 // ============================================================================
-// CRAWLING DEAD (Smooth drop-to-crawl, alternating 2-arm drag, official wounds)
+// CRAWLING DEAD (Painful drop-to-crawl, labored hand-over-hand drag, ankle swipe)
 // ============================================================================
 
 export function drawCrawlingDead(
@@ -134,30 +135,72 @@ export function drawCrawlingDead(
   bloodEnabled: boolean,
   crawlDropP?: number
 ): void {
+  const rig = getUnitRig(u);
+  const flinchX = rig ? clamp(rig.hitSpring, -1.5, 1.5) * 3.8 : 0;
+
   const dropT =
     crawlDropP !== undefined
       ? clamp(crawlDropP, 0, 1)
       : u.crawlDropTimer && u.crawlDropTimer > 0
       ? clamp(1 - u.crawlDropTimer / 0.32, 0, 1)
       : 1;
-  const k = smoothstep(dropT);
-  const impactDip = dropT > 0.68 && dropT < 1 ? Math.sin(((dropT - 0.68) / 0.32) * Math.PI) * 2.2 : 0;
+  // Gravity-accelerated drop into turf with visceral thud-bounce!
+  const k = dropT < 0.72 ? easeInQuad(dropT / 0.72) : 1;
+  const impactDip =
+    dropT >= 0.68 && dropT < 1
+      ? Math.sin(((dropT - 0.68) / 0.32) * Math.PI) * 2.8
+      : 0;
 
   const isMoving = u.state === 'move' || u.state === 'crawling';
   const isAttacking = u.state === 'attack';
-  const phase = isMoving ? u.animTime * 8.4 + u.id : time * 2.0 + u.id;
-  const pull1 = Math.sin(phase);
-  const pull2 = Math.sin(phase + Math.PI);
-  const lunge = Math.abs(Math.sin(phase)) * 2.4 * k;
+  const phase = isMoving ? u.animTime * 7.8 + u.id : time * 2.0 + u.id;
+  // Labored asymmetric pull: forward reach lifts slightly, dragging pull grips turf and heaves shoulders up!
+  const p1 = ((phase / (Math.PI * 2)) % 1 + 1) % 1;
+  const p2 = (p1 + 0.5) % 1;
+  const sampleCrawlHand = (t: number): { dx: number; lift: number; heave: number } => {
+    if (t < 0.44) {
+      // Reaching forward through air to claw the dirt
+      const s = smoothstep(t / 0.44);
+      return { dx: lerp(-4.5, 13.5, s), lift: Math.sin(s * Math.PI) * 7.8, heave: 0 };
+    }
+    // Anchored in dirt pulling severed torso forward!
+    const s = (t - 0.44) / 0.56;
+    return { dx: lerp(13.5, -4.5, smoothstep(s)), lift: 0, heave: Math.sin(s * Math.PI) };
+  };
+  const c1 = isMoving ? sampleCrawlHand(p1) : { dx: 8.5, lift: 0, heave: 0 };
+  const c2 = isMoving ? sampleCrawlHand(p2) : { dx: 1.5, lift: 0, heave: 0 };
+  const heave = (c1.heave + c2.heave) * 2.4 * k;
 
-  // Interpolate smoothly from hunched-standing collapse (k=0) to flat ground crawl (k=1)
-  const hipX = -6 - 10 * k;
-  const hipY = -20 + 15 * k;
-  const shoulderX = 3 + 6 * k;
-  const shoulderY = -36 + 26.5 * k - lunge * 0.32 + impactDip;
-  const headX = shoulderX + 3.5 + 4.8 * k;
-  const headY = shoulderY - 8.5 + 5.5 * k;
+  // Interpolate smoothly from severed collapse (k=0) to dragging ground crawl (k=1)
+  const hipX = -6 - 10 * k + flinchX * 0.4;
+  const hipY = -20 + 15.2 * k;
+  const shoulderX = 3 + 6 * k + heave * 0.45 + flinchX;
+  const shoulderY = -36 + 26.5 * k - heave * 0.65 + impactDip;
+  const headX = shoulderX + 3.5 + 4.8 * k + (isAttacking ? 1.5 : 0);
+  const headY = shoulderY - 8.5 + 5.5 * k + Math.sin(phase) * 0.6 * k;
   const torsoAngle = Math.atan2(shoulderY - hipY, shoulderX - hipX) + Math.PI * 0.5;
+
+  // Subtle trailing ichor drag smear behind severed waist when moving (bloodEnabled only)
+  if (bloodEnabled && k > 0.85) {
+    ctx.save();
+    ctx.fillStyle = getZombieScratchColor(u.type, 0.36);
+    ctx.beginPath();
+    ctx.ellipse(hipX - 7, -1.6, 11 + (isMoving ? 4 : 0), 2.0, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Impact dust puff right on drop-to-crawl turf slam
+  if (dropT > 0.66 && dropT < 0.98) {
+    const dtP = (dropT - 0.66) / 0.32;
+    ctx.save();
+    ctx.globalAlpha *= (1 - dtP) * 0.45;
+    ctx.fillStyle = '#a39278';
+    ctx.beginPath();
+    ctx.ellipse(shoulderX + 2, -2, 8 + dtP * 14, 2.5 + dtP * 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -168,26 +211,26 @@ export function drawCrawlingDead(
   if (isAttacking) {
     const ap = u.attackAnimProgress;
     const clawRise =
-      ap < 0.30
-        ? -14 * smoothstep(ap / 0.30)
-        : ap < 0.50
-        ? -14 + 22 * ((ap - 0.30) / 0.20)
-        : 8 * (1 - (ap - 0.50) / 0.50);
-    drawIKArm(ctx, shoulderX - 1, shoulderY + 0.5, shoulderX + 15, shoulderY + 4 + clawRise * 0.65, 12, 11, -1);
+      ap < 0.28
+        ? -14 * smoothstep(ap / 0.28)
+        : ap < 0.48
+        ? lerp(-14, 9, easeInQuad((ap - 0.28) / 0.20))
+        : 9 * (1 - smoothstep((ap - 0.48) / 0.52));
+    drawIKArm(ctx, shoulderX - 1, shoulderY + 0.5, shoulderX + 15.5, shoulderY + 4 + clawRise * 0.65, 12, 11, -1);
   } else {
-    const h2x = shoulderX + 4 + pull2 * 9.5 * k;
-    const h2y = -2.6 - Math.max(0, pull2) * 6.5 * k;
+    const h2x = shoulderX + 2 + c2.dx * k;
+    const h2y = -2.4 - c2.lift * k;
     drawIKArm(ctx, shoulderX - 2, shoulderY + 0.5, h2x, h2y, 12, 11, -1);
   }
 
-  // Hunched low torso (tapers cleanly at torn waist — zero hand-drawn stick spine)
+  // Hunched low torso (tapers cleanly at torn waist)
   ctx.strokeStyle = bodyColor;
   ctx.lineWidth = 7.6;
   ctx.beginPath();
   ctx.moveTo(hipX, hipY);
   ctx.quadraticCurveTo(
     (hipX + shoulderX) * 0.5,
-    (hipY + shoulderY) * 0.5 - 3.6 - lunge * 0.25,
+    (hipY + shoulderY) * 0.5 - 3.6 - heave * 0.35,
     shoulderX,
     shoulderY
   );
@@ -237,36 +280,36 @@ export function drawCrawlingDead(
     const ap = u.attackAnimProgress;
     const lead = u.attackVariant % 2 === 0 ? 1 : -1;
     const swipe =
-      ap < 0.30
-        ? -16 * smoothstep(ap / 0.30)
-        : ap < 0.50
-        ? -16 + 25 * ((ap - 0.30) / 0.20)
-        : 9 * (1 - (ap - 0.50) / 0.50);
+      ap < 0.28
+        ? -17 * smoothstep(ap / 0.28)
+        : ap < 0.48
+        ? lerp(-17, 10, easeInQuad((ap - 0.28) / 0.20))
+        : 10 * (1 - smoothstep((ap - 0.48) / 0.52));
     drawIKArm(
       ctx,
       shoulderX,
       shoulderY + 1,
-      shoulderX + 16 + (ap >= 0.30 && ap <= 0.56 ? 4 : 0),
+      shoulderX + 16.5 + (ap >= 0.28 && ap <= 0.56 ? 4.5 : 0),
       shoulderY + 3 + swipe * 0.65,
       12,
       11,
       -1
     );
-    if (ap >= 0.32 && ap <= 0.60) {
+    if (ap >= 0.30 && ap <= 0.58) {
       drawClawScratchSmear(
         ctx,
-        shoulderX + 14,
+        shoulderX + 14.5,
         shoulderY + 2,
-        13,
+        13.5,
         lead,
-        getZombieScratchColor(u.type, 0.52),
-        (ap - 0.32) / 0.28,
-        1.7
+        getZombieScratchColor(u.type, 0.55),
+        (ap - 0.30) / 0.28,
+        1.8
       );
     }
   } else {
-    const h1x = shoulderX + 5 + pull1 * 9.8 * k;
-    const h1y = -2.6 - Math.max(0, pull1) * 7.0 * k;
+    const h1x = shoulderX + 3 + c1.dx * k;
+    const h1y = -2.4 - c1.lift * k;
     drawIKArm(ctx, shoulderX, shoulderY + 1, h1x, h1y, 12, 11, -1);
   }
 }
@@ -288,8 +331,8 @@ export function drawDeadkaiMantle(
   const mantleImg = getLoadedImage(ASSETS.equip.deadkaiMantle);
   if (!mantleImg) return;
   const summonFlare = summonP > 0 ? Math.sin(clamp(summonP, 0, 1) * Math.PI) : 0;
-  const flutter = Math.sin(time * 5.0) * 0.045 + walkCycle * 0.04 - summonFlare * 0.16;
-  const dh = 31 + summonFlare * 3;
+  const flutter = Math.sin(time * 5.0) * 0.045 + walkCycle * 0.045 - summonFlare * 0.18;
+  const dh = 31 + summonFlare * 3.5;
   const dw = dh * (mantleImg.naturalWidth / mantleImg.naturalHeight);
   ctx.save();
   ctx.translate(shoulderX - 2.5, shoulderY + 3.5);
@@ -303,90 +346,116 @@ export function drawDeadkaiMantle(
 // ============================================================================
 
 export function drawGiantDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {
-  const { u, sx, sy, walkCycle, upperArm, foreArm, armW } = args;
+  const { u, rig, sx, sy, walkCycle, upperArm, foreArm, armW } = args;
   const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
   const w = Math.max(armW, 9.0);
   const ua = Math.max(upperArm, 17.5);
   const fa = Math.max(foreArm, 17.0);
-  const scratchCol = getZombieScratchColor('giant_dead', 0.48);
+  const scratchCol = getZombieScratchColor('giant_dead', 0.52);
+
+  const loco = rig.locoBlend;
+  const thud = clamp(rig.stepThudSpring, -1.5, 4.0);
+  const atkShudder = clamp(rig.attackImpactSpring, -0.8, 1.5);
+  const idleSway = Math.sin(rig.breathPhase) * 1.8;
 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.lineWidth = w;
 
-  if (u.state === 'attack') {
-    const isOverheadSlam = u.attackVariant % 2 === 0;
-    if (isOverheadSlam) {
-      // Variant 0: Heavy bare-handed double-arm overhead smash (windup 0..0.38, slam 0.38..0.62, hold 0.62..0.74)
-      let reachX: number;
-      let reachY: number;
-      if (ap < 0.38) {
-        const t = smoothstep(ap / 0.38);
-        reachX = sx + 14 - 16 * t;
-        reachY = sy + 2 - 26 * t;
-      } else if (ap < 0.62) {
-        const t = (ap - 0.38) / 0.24;
-        const accel = t * t;
-        reachX = sx - 2 + 24 * accel;
-        reachY = sy - 24 + 52 * accel;
-      } else if (ap < 0.74) {
-        const shudder = Math.sin((ap - 0.62) * 70) * 1.4;
-        reachX = sx + 22;
-        reachY = sy + 28 + shudder;
-      } else {
-        const t = smoothstep((ap - 0.74) / 0.26);
-        reachX = sx + 22 - 4 * t;
-        reachY = sy + 28 - 24 * t;
-      }
+  let tBackX = sx + 20 - walkCycle * 4.2 * loco;
+  let tBackY = sy + 9.5 + (-Math.abs(walkCycle) * 1.8 + thud * 0.7) * loco + idleSway * (1 - loco);
+  let tFrontX = sx + 23 + walkCycle * 4.8 * loco;
+  let tFrontY = sy + 1.5 + (walkCycle * 1.6 + thud * 0.6) * loco - idleSway * 0.7 * (1 - loco);
 
-      // Ground impact dust/ichor ring synced to bare-hand touchdown (0.59..0.88)
-      if (ap >= 0.59 && ap <= 0.88) {
-        const gt = (ap - 0.59) / 0.29;
-        ctx.save();
-        ctx.strokeStyle = `rgba(54, 128, 62, ${Math.max(0, 0.72 * (1 - gt))})`;
-        ctx.lineWidth = 3.2;
-        ctx.beginPath();
-        ctx.ellipse(sx + 28, -2, 10 + gt * 32, 3.2 + gt * 7.2, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
+  const isAttacking = u.state === 'attack';
+  const isOverheadSlam = isAttacking && u.attackVariant % 2 === 0;
+  const isClawSwipe = isAttacking && u.attackVariant % 2 === 1;
 
-      ctx.lineWidth = w;
-      drawIKArm(ctx, sx - 2, sy + 2, reachX - 5, reachY - 2, ua, fa, 1);
-      drawIKArm(ctx, sx + 2, sy + 3, reachX + 2, reachY, ua, fa, 1);
-      if (ap >= 0.40 && ap <= 0.66) {
-        drawClawScratchSmear(ctx, sx + 14, sy + 4, 24, 1, scratchCol, (ap - 0.40) / 0.26, 2.8);
-      }
-      return;
+  if (isOverheadSlam) {
+    // Variant 0: Heavy bare-handed double-arm overhead smash (windup 0..0.38, slam 0.38..0.62, hold 0.62..0.74)
+    let reachX: number;
+    let reachY: number;
+    if (ap < 0.38) {
+      const t = smoothstep(ap / 0.38);
+      reachX = lerp(sx + 15, sx - 4, t);
+      reachY = lerp(sy + 2, sy - 27, t);
+    } else if (ap < 0.62) {
+      const t = (ap - 0.38) / 0.24;
+      const accel = easeInCubic(t);
+      reachX = lerp(sx - 4, sx + 23, accel);
+      reachY = lerp(sy - 27, sy + 28, accel);
+    } else if (ap < 0.74) {
+      const st = (ap - 0.62) / 0.12;
+      const shudder = Math.sin(st * Math.PI * 3.0) * (1 - st) * 1.8;
+      reachX = sx + 23 - atkShudder * 1.8;
+      reachY = sy + 28 + shudder - atkShudder * 1.2;
+    } else {
+      const t = smoothstep((ap - 0.74) / 0.26);
+      reachX = lerp(sx + 23, sx + 20, t);
+      reachY = lerp(sy + 28, sy + 4, t);
     }
-
-    // Variant 1: Lumbering single-arm diagonal claw swipe (synced to hitFrame = 0.62)
+    tBackX = reachX - 5;
+    tBackY = reachY - 2;
+    tFrontX = reachX + 2;
+    tFrontY = reachY;
+  } else if (isClawSwipe) {
+    // Variant 1: Lumbering brutal diagonal claw rake (synced to hitFrame = 0.62)
     const lunge =
       ap < 0.36
-        ? -10 * smoothstep(ap / 0.36)
+        ? -12 * smoothstep(ap / 0.36)
         : ap < 0.62
-        ? -10 + 36 * ((ap - 0.36) / 0.26)
-        : 26 * (1 - smoothstep((ap - 0.62) / 0.38));
+        ? lerp(-12, 27, easeInQuad((ap - 0.36) / 0.26))
+        : 27 * (1 - smoothstep((ap - 0.62) / 0.38));
     const swipeY =
       ap < 0.36
-        ? -16 * smoothstep(ap / 0.36)
+        ? -18 * smoothstep(ap / 0.36)
         : ap < 0.62
-        ? -16 + 34 * ((ap - 0.36) / 0.26)
-        : 18 * (1 - smoothstep((ap - 0.62) / 0.38));
+        ? lerp(-18, 20, easeInQuad((ap - 0.36) / 0.26))
+        : 20 * (1 - smoothstep((ap - 0.62) / 0.38));
 
-    drawIKArm(ctx, sx - 2, sy + 3, sx + 10 - lunge * 0.2, sy + 14, ua, fa, 1);
-    drawIKArm(ctx, sx + 2, sy + 2, sx + 16 + lunge, sy - 1 + swipeY, ua, fa, 1);
-    if (ap >= 0.38 && ap <= 0.68) {
-      drawClawScratchSmear(ctx, sx + 18, sy + 4, 23, -1, scratchCol, (ap - 0.38) / 0.30, 2.8);
-    }
-    return;
+    tBackX = sx + 10 - lunge * 0.28;
+    tBackY = sy + 14.5;
+    tFrontX = sx + 16 + lunge - atkShudder * 2.2;
+    tFrontY = sy - 1 + swipeY;
   }
 
-  // Idle / Walk: heavy hunched shambling forward reach synced to walkCycle
-  const sway1 = walkCycle * 4.2;
-  const sway2 = -walkCycle * 3.6;
-  drawIKArm(ctx, sx - 2, sy + 3, sx + 20 + sway2, sy + 9 - Math.abs(walkCycle) * 1.4, ua, fa, 1);
-  drawIKArm(ctx, sx + 2, sy + 2, sx + 23 + sway1, sy + 1 + sway1 * 0.25, ua, fa, 1);
+  const arms = smoothArmsPose(
+    rig,
+    {
+      backHandX: tBackX,
+      backHandY: tBackY,
+      frontHandX: tFrontX,
+      frontHandY: tFrontY,
+    },
+    isAttacking ? 34 : 14
+  );
+
+  // Double ground impact ichor/dust ring synced to bare-hand touchdown (0.59..0.89)
+  if (isOverheadSlam && ap >= 0.59 && ap <= 0.89) {
+    const gt = (ap - 0.59) / 0.30;
+    ctx.save();
+    ctx.strokeStyle = `rgba(54, 134, 62, ${Math.max(0, 0.78 * (1 - gt))})`;
+    ctx.lineWidth = 3.6 * (1 - gt * 0.35);
+    ctx.beginPath();
+    ctx.ellipse(sx + 28, -2, 10 + gt * 36, 3.2 + gt * 8.0, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(148, 208, 128, ${Math.max(0, 0.48 * (1 - gt))})`;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(sx + 28, -2, 6 + gt * 22, 2.0 + gt * 4.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.lineWidth = w;
+  drawIKArm(ctx, sx - 2, sy + 3, arms.backHandX, arms.backHandY, ua, fa, 1);
+  drawIKArm(ctx, sx + 2, sy + 2, arms.frontHandX, arms.frontHandY, ua, fa, 1);
+
+  if (isOverheadSlam && ap >= 0.40 && ap <= 0.67) {
+    drawClawScratchSmear(ctx, sx + 14, sy + 4, 25, 1, scratchCol, (ap - 0.40) / 0.27, 2.9);
+  } else if (isClawSwipe && ap >= 0.38 && ap <= 0.68) {
+    drawClawScratchSmear(ctx, sx + 18, sy + 4, 24, -1, scratchCol, (ap - 0.38) / 0.30, 2.9);
+  }
 }
 
 // ============================================================================
@@ -394,84 +463,105 @@ export function drawGiantDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAn
 // ============================================================================
 
 export function drawSpeartonDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {
-  const { u, sx, sy, walkCycle, upperArm, foreArm, isGiantClass } = args;
+  const { u, rig, sx, sy, walkCycle, upperArm, foreArm, isGiantClass } = args;
   const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
   const sc = isGiantClass ? 10.2 / 7.6 : 1.0; // Proportional scaling for Giant Spearton Dead
+  const loco = rig.locoBlend;
+  const shieldKick = clamp(rig.shieldSpring, -1.6, 1.6);
+  const atkShudder = clamp(rig.attackImpactSpring, -0.8, 1.5);
   const recoilP = (u.shieldRecoilTimer || 0) > 0 ? clamp((u.shieldRecoilTimer || 0) / 0.16, 0, 1) : 0;
-  const recoilX = -4.6 * recoilP * sc;
-  const recoilY = -1.4 * recoilP * sc;
-  const scratchCol = getZombieScratchColor(u.type, 0.45);
-  const hitP = isGiantClass ? 0.62 : 0.50; // Synced to engine-fixer getUnitAttackHitFrame!
+  const recoilX = (-4.6 * recoilP + shieldKick * 4.0) * sc;
+  const recoilY = (-1.4 * recoilP + Math.abs(shieldKick) * -1.2) * sc;
+  const scratchCol = getZombieScratchColor(u.type, 0.50);
+  const hitP = isGiantClass ? 0.62 : 0.50; // Synced to engine getUnitAttackHitFrame!
 
   const isAttacking = u.state === 'attack';
   const isShieldShove = isAttacking && u.attackVariant % 2 === 1;
+  const idleSway = Math.sin(rig.breathPhase) * 1.2 * sc;
 
-  // Back / lead clawing arm (diagonal vertical claw rake, NOT rigid horizontal slide)
+  // Back / lead clawing arm target
+  let tBackX = sx + (21 + walkCycle * 3.8 * loco) * sc;
+  let tBackY = sy + (-2 + Math.sin(rig.stridePhase) * 2.4 * loco) * sc + idleSway * (1 - loco);
+
   if (isAttacking && !isShieldShove) {
     const wEnd = hitP - 0.22;
     const reachX =
       ap < wEnd
-        ? -8 * smoothstep(ap / wEnd)
+        ? -9.5 * smoothstep(ap / wEnd)
         : ap < hitP
-        ? -8 + 20 * ((ap - wEnd) / 0.22)
-        : 12 * (1 - smoothstep((ap - hitP) / (1 - hitP)));
+        ? lerp(-9.5, 13.5, easeInQuad((ap - wEnd) / 0.22))
+        : 13.5 * (1 - smoothstep((ap - hitP) / (1 - hitP)));
     const swipeY =
       ap < wEnd
-        ? -14 * smoothstep(ap / wEnd)
+        ? -15.5 * smoothstep(ap / wEnd)
         : ap < hitP
-        ? -14 + 28 * ((ap - wEnd) / 0.22)
-        : 14 * (1 - smoothstep((ap - hitP) / (1 - hitP)));
-    drawIKArm(
-      ctx,
-      sx,
-      sy + 2,
-      sx + (19 + reachX) * sc,
-      sy + (-2 + swipeY) * sc,
-      upperArm,
-      foreArm,
-      1
-    );
-    if (ap >= wEnd + 0.02 && ap <= hitP + 0.08) {
-      drawClawScratchSmear(
-        ctx,
-        sx + 16 * sc,
-        sy + 2 * sc,
-        15 * sc,
-        1,
-        scratchCol,
-        (ap - (wEnd + 0.02)) / 0.28,
-        2.0 * sc
-      );
-    }
+        ? lerp(-15.5, 15.5, easeInQuad((ap - wEnd) / 0.22))
+        : 15.5 * (1 - smoothstep((ap - hitP) / (1 - hitP)));
+    tBackX = sx + (19 + reachX) * sc - atkShudder * 2.2 * sc;
+    tBackY = sy + (-2 + swipeY) * sc;
   } else if (isShieldShove) {
-    const backPull = Math.sin(ap * Math.PI) * 5 * sc;
-    drawIKArm(ctx, sx, sy + 2, sx + 18 * sc - backPull, sy - 4 * sc, upperArm, foreArm, 1);
-  } else {
-    drawIKArm(
-      ctx,
-      sx,
-      sy + 2,
-      sx + (21 + walkCycle * 3.2) * sc,
-      sy + (-2 + Math.sin(walkCycle * Math.PI * 0.5) * 2.2) * sc,
-      upperArm,
-      foreArm,
-      1
-    );
+    const backPull = Math.sin(ap * Math.PI) * 6.0 * sc;
+    tBackX = sx + 18 * sc - backPull;
+    tBackY = sy - 4 * sc;
   }
 
   // Front shield arm hangs LOW below helm so face stays completely visible (SW:L spec!)
   const wShoveEnd = hitP - 0.22;
   const shoveX = isShieldShove
     ? ap < wShoveEnd
-      ? -4 * smoothstep(ap / wShoveEnd)
+      ? -5.0 * smoothstep(ap / wShoveEnd)
       : ap < hitP
-      ? -4 + 17 * ((ap - wShoveEnd) / 0.22)
-      : 13 * (1 - smoothstep((ap - hitP) / (1 - hitP)))
+      ? lerp(-5.0, 14.5, easeOutCubic((ap - wShoveEnd) / 0.22))
+      : 14.5 * (1 - smoothstep((ap - hitP) / (1 - hitP)))
     : 0;
-  const shX = sx + (2 + walkCycle * 2.4 + shoveX) * sc + recoilX;
-  const shY = sy + (17 + Math.abs(walkCycle) * 1.4 - shoveX * 0.22) * sc + recoilY;
-  drawIKArm(ctx, sx - 2, sy + 3, shX - 2 * sc, shY - 2 * sc, upperArm, foreArm, 1);
-  drawSpeartonDeadShield(ctx, shX, shY, sc, recoilP * -0.18 + (shoveX > 4 ? 0.1 : 0));
+  const tShX = sx + (2 + walkCycle * 2.8 * loco + shoveX) * sc + recoilX - (isShieldShove ? atkShudder * 2.5 * sc : 0);
+  const tShY = sy + (17 + Math.abs(walkCycle) * 1.6 * loco - shoveX * 0.24) * sc + recoilY + idleSway * 0.4 * (1 - loco);
+  const tShTilt = recoilP * -0.18 + shieldKick * 0.16 + (shoveX > 4 ? 0.14 : walkCycle * 0.05 * loco);
+
+  const arms = smoothArmsPose(
+    rig,
+    {
+      backHandX: tBackX,
+      backHandY: tBackY,
+      shieldX: tShX,
+      shieldY: tShY,
+      shieldRot: tShTilt,
+    },
+    isAttacking ? 34 : 16
+  );
+
+  drawIKArm(ctx, sx, sy + 2, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+
+  if (isAttacking && !isShieldShove) {
+    const wEnd = hitP - 0.22;
+    if (ap >= wEnd + 0.02 && ap <= hitP + 0.08) {
+      drawClawScratchSmear(
+        ctx,
+        sx + 16 * sc,
+        sy + 2 * sc,
+        15.5 * sc,
+        1,
+        scratchCol,
+        (ap - (wEnd + 0.02)) / 0.28,
+        2.1 * sc
+      );
+    }
+  }
+
+  drawIKArm(ctx, sx - 2, sy + 3, arms.shieldX - 2 * sc, arms.shieldY - 2 * sc, upperArm, foreArm, 1);
+  drawSpeartonDeadShield(ctx, arms.shieldX, arms.shieldY, sc, arms.shieldRot);
+
+  // Shield shove impact wave
+  if (isShieldShove && ap >= hitP - 0.04 && ap <= hitP + 0.24) {
+    const bt = (ap - (hitP - 0.04)) / 0.28;
+    ctx.save();
+    ctx.strokeStyle = `rgba(235, 212, 112, ${Math.max(0, 0.78 * (1 - bt)).toFixed(3)})`;
+    ctx.lineWidth = 2.8 * sc * (1 - bt * 0.4);
+    ctx.beginPath();
+    ctx.arc(arms.shieldX + (6 + bt * 10) * sc, arms.shieldY, (13 + bt * 10) * sc, -0.88, 0.88);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 export function drawSpeartonDeadShield(
@@ -497,60 +587,95 @@ export function drawSpeartonDeadShield(
 // ============================================================================
 
 export function drawDeadkaiArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {
-  const { u, sx, sy, walkCycle, isSummoning, summonP, time, upperArm, foreArm } = args;
+  const { u, rig, sx, sy, walkCycle, isSummoning, summonP, time, upperArm, foreArm } = args;
   if (u.type !== 'deadkai') return;
+
+  const loco = rig.locoBlend;
+  const atkShudder = clamp(rig.attackImpactSpring, -0.8, 1.5);
+  const idleSway = Math.sin(rig.breathPhase) * 1.1;
 
   const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
   const summonArc = isSummoning ? Math.sin(clamp(summonP, 0, 1) * Math.PI) : 0;
+  const summonTremor = isSummoning ? Math.sin(time * 24 + u.id) * 0.8 * summonArc : 0;
 
-  let handX = sx + 13 + walkCycle * 2.8;
-  let handY = sy + 4 + Math.abs(walkCycle) * 1.2;
-  let scytheAngle = -0.06 + walkCycle * 0.055; // gently forward upright during walk/idle
-  let backHandX = sx + 10 + walkCycle * 2.0;
-  let backHandY = sy + 14;
+  let tHandX = sx + 13 + walkCycle * 3.2 * loco;
+  let tHandY = sy + 4 + Math.abs(walkCycle) * 1.4 * loco + idleSway * (1 - loco);
+  let tScytheAngle = -0.06 + walkCycle * 0.065 * loco + idleSway * 0.02;
+  let tBackHandX = sx + 10 + walkCycle * 2.4 * loco;
+  let tBackHandY = sy + 14 + idleSway * 0.6 * (1 - loco);
 
   if (isSummoning) {
-    // Kneeling ritual: raise both arms high overhead, tilting scythe dramatically backward!
-    handX = sx + 10 + summonArc * 3;
-    handY = sy + 2 - summonArc * 19;
-    scytheAngle = -0.58 * summonArc;
-    backHandX = sx - 4 - summonArc * 5;
-    backHandY = sy + 4 - summonArc * 20;
+    // Kneeling ritual: heave scythe & both arms skyward with dark-magic oscillation!
+    tHandX = sx + 10 + summonArc * 3.5 + summonTremor;
+    tHandY = sy + 2 - summonArc * 20.5;
+    tScytheAngle = -0.64 * summonArc + summonTremor * 0.05;
+    tBackHandX = sx - 4 - summonArc * 5.5 - summonTremor;
+    tBackHandY = sy + 4 - summonArc * 21.5;
   } else if (u.state === 'attack') {
-    // Reaper cast: pull scythe high back (0..0.34), sweep forward (0.34..0.60), hold (0.60..0.72), recover
+    // Reaper harvest cast: pull scythe high back (0..0.34), whip forward (0.34..0.60), ominous hold (0.60..0.72), recover
     if (ap < 0.34) {
       const t = smoothstep(ap / 0.34);
-      handX = sx + 13 - 5 * t;
-      handY = sy + 4 - 16 * t;
-      scytheAngle = -0.06 - 0.44 * t;
-      backHandX = sx + 10 - 6 * t;
-      backHandY = sy + 14 - 10 * t;
+      tHandX = lerp(sx + 13, sx + 7, t);
+      tHandY = lerp(sy + 4, sy - 13.5, t);
+      tScytheAngle = lerp(-0.06, -0.58, t);
+      tBackHandX = lerp(sx + 10, sx + 3, t);
+      tBackHandY = lerp(sy + 14, sy + 3, t);
     } else if (ap < 0.60) {
       const t = (ap - 0.34) / 0.26;
-      const accel = smoothstep(t);
-      handX = sx + 8 + 16 * accel;
-      handY = sy - 12 + 16 * accel;
-      scytheAngle = -0.50 + 1.04 * accel;
-      backHandX = sx + 4 - 7 * accel;
-      backHandY = sy + 4 + 8 * accel;
+      const accel = easeInQuad(t);
+      tHandX = lerp(sx + 7, sx + 25.5, accel);
+      tHandY = lerp(sy - 13.5, sy + 4.5, accel);
+      tScytheAngle = lerp(-0.58, 0.62, accel);
+      tBackHandX = lerp(sx + 3, sx - 4.5, easeOutCubic(t));
+      tBackHandY = lerp(sy + 3, sy + 12.5, t);
     } else if (ap < 0.72) {
-      handX = sx + 24;
-      handY = sy + 4;
-      scytheAngle = 0.54;
-      backHandX = sx - 3;
-      backHandY = sy + 12;
+      tHandX = sx + 25.5 - atkShudder * 2.0;
+      tHandY = sy + 4.5;
+      tScytheAngle = 0.62 - atkShudder * 0.08;
+      tBackHandX = sx - 4.5;
+      tBackHandY = sy + 12.5;
     } else {
       const t = smoothstep((ap - 0.72) / 0.28);
-      handX = sx + 24 - 11 * t;
-      handY = sy + 4;
-      scytheAngle = 0.54 - 0.60 * t;
-      backHandX = sx - 3 + 13 * t;
-      backHandY = sy + 12 + 2 * t;
+      tHandX = lerp(sx + 25.5, sx + 13, t);
+      tHandY = lerp(sy + 4.5, sy + 4, t);
+      tScytheAngle = lerp(0.62, -0.06, t);
+      tBackHandX = lerp(sx - 4.5, sx + 10, t);
+      tBackHandY = lerp(sy + 12.5, sy + 14, t);
     }
   }
 
+  const arms = smoothArmsPose(
+    rig,
+    {
+      frontHandX: tHandX,
+      frontHandY: tHandY,
+      weaponRot: tScytheAngle,
+      backHandX: tBackHandX,
+      backHandY: tBackHandY,
+    },
+    u.state === 'attack' ? 32 : 16
+  );
+
   // Back support / ritual arm
-  drawIKArm(ctx, sx - 2, sy + 3, backHandX, backHandY, upperArm, foreArm, 1);
+  drawIKArm(ctx, sx - 2, sy + 3, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+
+  // Reaper scythe crescent trail during harvest sweep
+  if (u.state === 'attack' && ap >= 0.38 && ap <= 0.66) {
+    const fade = Math.sin(clamp((ap - 0.38) / 0.28, 0, 1) * Math.PI);
+    ctx.save();
+    ctx.strokeStyle = `rgba(176, 86, 255, ${(0.52 * fade).toFixed(3)})`;
+    ctx.lineWidth = 4.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(sx + 10, sy - 4, 34, -1.25, 0.55);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(242, 212, 255, ${(0.68 * fade).toFixed(3)})`;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(sx + 10, sy - 4, 36.5, -1.0, 0.55);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Official extracted Deadkai bone/gold scythe (`eq_deadkai_scythe.png`, 141×156):
   // Measured PIL shaft center at y=0.50 is x=0.121; shaft tilts +0.172 rad CW natively.
@@ -561,21 +686,21 @@ export function drawDeadkaiArms(ctx: CanvasRenderingContext2D, args: WeaponsAndA
     const gripX = sw * 0.121;
     const gripY = sh * 0.50;
     ctx.save();
-    ctx.translate(handX, handY);
-    ctx.rotate(scytheAngle - 0.172);
+    ctx.translate(arms.frontHandX, arms.frontHandY);
+    ctx.rotate(arms.weaponRot - 0.172);
     ctx.drawImage(dkScytheImg, -gripX, -gripY, sw, sh);
 
-    // Soft radial necromantic bloom at scythe blade collar during summon / cast (NO flat stroked ring!)
+    // Soft radial necromantic bloom at scythe blade collar during summon / cast
     if (isSummoning || (u.state === 'attack' && ap >= 0.18 && ap <= 0.74)) {
       const pulse = isSummoning
         ? summonArc
         : Math.sin(((ap - 0.18) / 0.56) * Math.PI);
       const bx = sw * 0.08;
       const by = -sh * 0.30;
-      const rad = (13 + Math.sin(time * 16) * 2.5) * Math.max(0.45, pulse);
+      const rad = (13.5 + Math.sin(time * 16) * 2.8) * Math.max(0.45, pulse);
       const bloom = ctx.createRadialGradient(bx, by, 1, bx, by, rad);
-      bloom.addColorStop(0, `rgba(244, 214, 255, ${(0.82 * pulse).toFixed(3)})`);
-      bloom.addColorStop(0.42, `rgba(176, 82, 255, ${(0.56 * pulse).toFixed(3)})`);
+      bloom.addColorStop(0, `rgba(248, 222, 255, ${(0.86 * pulse).toFixed(3)})`);
+      bloom.addColorStop(0.42, `rgba(176, 82, 255, ${(0.58 * pulse).toFixed(3)})`);
       bloom.addColorStop(1, 'rgba(92, 24, 160, 0)');
       ctx.fillStyle = bloom;
       ctx.beginPath();
@@ -585,8 +710,8 @@ export function drawDeadkaiArms(ctx: CanvasRenderingContext2D, args: WeaponsAndA
     ctx.restore();
   }
 
-  // Front hand gripping scythe shaft directly at (handX, handY)
-  drawIKArm(ctx, sx, sy + 2, handX, handY, upperArm, foreArm, 1);
+  // Front hand gripping scythe shaft directly at (arms.frontHandX, arms.frontHandY)
+  drawIKArm(ctx, sx, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
 }
 
 // ============================================================================
@@ -594,7 +719,7 @@ export function drawDeadkaiArms(ctx: CanvasRenderingContext2D, args: WeaponsAndA
 // ============================================================================
 
 export function drawBasicDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {
-  const { u, sx, sy, walkCycle, upperArm, foreArm, landingP = 0 } = args;
+  const { u, rig, sx, sy, walkCycle, upperArm, foreArm, landingP = 0 } = args;
 
   // Safety fallback if drawUnit.ts routes giant_dead here before calling drawGiantDeadArms directly
   if (u.type === 'giant_dead') {
@@ -602,46 +727,78 @@ export function drawBasicDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAn
     return;
   }
 
+  const loco = rig.locoBlend;
+  const run = rig.runBlend;
+  const atkShudder = clamp(rig.attackImpactSpring, -0.8, 1.5);
   const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
-  const scratchCol = getZombieScratchColor(u.type, 0.48);
+  const scratchCol = getZombieScratchColor(u.type, 0.50);
 
   // RISER DEAD: alternating claw-and-hoist climb emerging out of dirt mound
   if (u.state === 'rising') {
     const rp = clamp(u.riseProgress, 0, 1);
+    let tBackX: number;
+    let tBackY: number;
+    let tFrontX: number;
+    let tFrontY: number;
+    let backBend: 1 | -1 = -1;
+    let frontBend: 1 | -1 = 1;
     if (rp < 0.45) {
       // Phase 1: clawing skyward/forward breaking through the turf
       const t = rp / 0.45;
-      const alt = Math.sin(t * Math.PI * 3.0) * 5;
-      drawIKArm(ctx, sx - 1, sy + 2, sx + 10 + alt * 0.5, sy - 14 - t * 4 - alt, upperArm, foreArm, -1);
-      drawIKArm(ctx, sx + 1, sy + 3, sx + 15 - alt * 0.4, sy - 10 - t * 5 + alt, upperArm, foreArm, 1);
+      const alt = Math.sin(t * Math.PI * 3.0) * 5.2;
+      tBackX = sx + 10 + alt * 0.5;
+      tBackY = sy - 14 - t * 4.5 - alt;
+      tFrontX = sx + 15.5 - alt * 0.4;
+      tFrontY = sy - 10 - t * 5 + alt;
     } else if (rp < 0.85) {
       // Phase 2: planting both hands firmly on mound rim to hoist torso up
       const braceY = -4 - rp * 4;
-      drawIKArm(ctx, sx, sy + 2, sx + 13, braceY, upperArm, foreArm, -1);
-      drawIKArm(ctx, sx - 2, sy + 3, sx - 9, braceY + 1, upperArm, foreArm, 1);
+      tBackX = sx + 13;
+      tBackY = braceY;
+      tFrontX = sx - 9;
+      tFrontY = braceY + 1;
     } else {
-      // Phase 3: pulling hands up into shambling zombie lunge
+      // Phase 3: pulling hands smoothly into shambling zombie lunge
       const t = smoothstep((rp - 0.85) / 0.15);
-      drawIKArm(ctx, sx, sy + 2, sx + 13 + 7 * t, (-7.4) * (1 - t) + (sy - 1) * t, upperArm, foreArm, -1);
-      drawIKArm(ctx, sx - 2, sy + 3, sx - 9 + 26 * t, (-6.4) * (1 - t) + (sy + 6) * t, upperArm, foreArm, 1);
+      tBackX = lerp(sx + 13, sx + 20, t);
+      tBackY = lerp(-7.4, sy - 1, t);
+      tFrontX = lerp(sx - 9, sx + 17, t);
+      tFrontY = lerp(-6.4, sy + 6, t);
     }
+    const arms = smoothArmsPose(
+      rig,
+      { backHandX: tBackX, backHandY: tBackY, frontHandX: tFrontX, frontHandY: tFrontY },
+      28
+    );
+    drawIKArm(ctx, sx - 1, sy + 2, arms.backHandX, arms.backHandY, upperArm, foreArm, backBend);
+    drawIKArm(ctx, sx + 1, sy + 3, arms.frontHandX, arms.frontHandY, upperArm, foreArm, frontBend);
     return;
   }
 
   // POUNCER / RISER DEAD: explosive midair frog-stretch pounce lunge!
   if (u.state === 'pouncing') {
-    drawIKArm(ctx, sx - 1, sy + 2, sx + 24, sy - 7, upperArm, foreArm, 1);
-    drawIKArm(ctx, sx + 1, sy + 5, sx + 18, sy + 5, upperArm, foreArm, 1);
+    const arms = smoothArmsPose(
+      rig,
+      {
+        backHandX: sx + 25,
+        backHandY: sy - 7.5,
+        frontHandX: sx + 19,
+        frontHandY: sy + 5.5,
+      },
+      36
+    );
+    drawIKArm(ctx, sx - 1, sy + 2, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+    drawIKArm(ctx, sx + 1, sy + 5, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
     if (u.jumpZ > 8) {
       ctx.save();
       ctx.strokeStyle = scratchCol;
-      ctx.lineWidth = 1.6;
-      ctx.globalAlpha *= 0.45;
+      ctx.lineWidth = 1.8;
+      ctx.globalAlpha *= 0.52;
       ctx.beginPath();
       ctx.moveTo(sx + 6, sy - 8);
-      ctx.lineTo(sx - 12, sy - 11);
+      ctx.lineTo(sx - 14, sy - 11);
       ctx.moveTo(sx + 4, sy + 4);
-      ctx.lineTo(sx - 14, sy + 6);
+      ctx.lineTo(sx - 16, sy + 6);
       ctx.stroke();
       ctx.restore();
     }
@@ -651,101 +808,177 @@ export function drawBasicDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAn
   // POUNCER DEAD landing crouch recovery (brief low ground brace after touchdown)
   if (landingP > 0 && u.state !== 'attack') {
     const brace = Math.sin(clamp(landingP, 0, 1) * Math.PI);
-    drawIKArm(ctx, sx, sy + 2, sx + 16, sy + 11 * brace + 3, upperArm, foreArm, -1);
-    drawIKArm(ctx, sx - 1, sy + 4, sx + 10, sy + 14 * brace + 5, upperArm, foreArm, 1);
+    const arms = smoothArmsPose(
+      rig,
+      {
+        backHandX: sx + 16.5,
+        backHandY: sy + 12 * brace + 3,
+        frontHandX: sx + 10.5,
+        frontHandY: sy + 15 * brace + 5,
+      },
+      26
+    );
+    drawIKArm(ctx, sx, sy + 2, arms.backHandX, arms.backHandY, upperArm, foreArm, -1);
+    drawIKArm(ctx, sx - 1, sy + 4, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
     return;
   }
 
-  // TOXIC DEAD ATTACK: reach into rotting chest -> draw back -> hurl toxic flesh chunk at ap = 0.44!
+  // TOXIC DEAD ATTACK: reach into rotting chest -> draw high back -> whip-hurl toxic flesh chunk at ap = 0.44!
   if (u.type === 'toxic_dead' && u.state === 'attack') {
+    let tBackX = sx + 11;
+    let tBackY = sy + 6;
+    let tFrontX = sx + 10;
+    let tFrontY = sy + 2;
+    let backBend: 1 | -1 = 1;
+    let showChunk = false;
+    let chunkRot = -0.3;
+    let chunkScale = 0.85;
+
     if (ap < 0.34) {
-      // Phase 1: reach into own chest cavity to tear out rotting flesh chunk
+      // Phase 1: reach deep into own chest cavity to tear out rotting flesh chunk
       const t = smoothstep(ap / 0.34);
-      const cx = sx + 10 - t * 8;
-      const cy = sy + 2 + t * 8;
-      drawIKArm(ctx, sx - 1, sy + 4, sx + 11, sy + 6 + t * 3, upperArm, foreArm, 1);
-      drawIKArm(ctx, sx + 1, sy + 2, cx, cy, upperArm, foreArm, 1);
+      const tugJitter = t > 0.55 ? Math.sin(t * 42) * 1.1 : 0;
+      tBackX = sx + 11;
+      tBackY = sy + 6 + t * 3.5;
+      tFrontX = sx + 10 - t * 8.5 + tugJitter;
+      tFrontY = sy + 2 + t * 8.5;
       if (t > 0.55) {
-        drawToxicFleshChunk(ctx, cx + 1, cy, -0.3, 0.72 + (t - 0.55) * 0.45);
+        showChunk = true;
+        chunkRot = -0.3;
+        chunkScale = 0.72 + (t - 0.55) * 0.48;
       }
     } else if (ap < 0.44) {
-      // Phase 2: wind arm high-back behind shoulder holding toxic flesh chunk
+      // Phase 2: whip arm high-back behind shoulder holding toxic flesh chunk
       const t = smoothstep((ap - 0.34) / 0.10);
-      const hx = sx + 2 - t * 11;
-      const hy = sy + 10 - t * 21;
-      drawIKArm(ctx, sx - 1, sy + 4, sx + 11 + t * 4, sy + 9 - t * 2, upperArm, foreArm, 1);
-      drawIKArm(ctx, sx + 1, sy + 2, hx, hy, upperArm, foreArm, 1);
-      drawToxicFleshChunk(ctx, hx, hy - 2, -0.6 - t * 0.4, 0.96);
+      tBackX = sx + 11 + t * 4.5;
+      tBackY = sy + 9.5 - t * 2.5;
+      tFrontX = sx + 1.5 - t * 11.5;
+      tFrontY = sy + 10.5 - t * 22;
+      showChunk = true;
+      chunkRot = -0.6 - t * 0.45;
+      chunkScale = 0.98;
     } else {
-      // Phase 3 & 4: whip arm forward-down releasing projectile at ap=0.44 -> follow-through -> recover
+      // Phase 3 & 4: explosive whip forward-down releasing projectile at ap=0.44 -> follow-through -> recover
       const releaseT = clamp((ap - 0.44) / 0.56, 0, 1);
       const whip = Math.sin(releaseT * Math.PI);
-      const hx = sx - 9 + Math.min(1, releaseT * 2.5) * 30;
-      const hy = sy - 11 + releaseT * 14 - whip * 3;
-      drawIKArm(ctx, sx - 1, sy + 4, sx + 15 - whip * 22, sy + 7 + whip * 5, upperArm, foreArm, -1);
-      drawIKArm(ctx, sx + 1, sy + 2, hx, hy, upperArm, foreArm, 1);
-      if (ap <= 0.62) {
-        // Brief toxic ooze flick trail from hand (zero giant neon circle!)
-        const tp = (ap - 0.44) / 0.18;
-        ctx.save();
-        ctx.strokeStyle = `rgba(111, 217, 46, ${(0.58 * (1 - tp)).toFixed(3)})`;
-        ctx.lineWidth = 2.0;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(sx + 8, sy + 1, 14 + tp * 4, -1.05, -0.25);
-        ctx.stroke();
-        ctx.restore();
-      }
+      const snap = easeOutCubic(Math.min(1, releaseT * 2.8));
+      tBackX = sx + 15.5 - whip * 23;
+      tBackY = sy + 7 + whip * 5;
+      backBend = -1;
+      tFrontX = lerp(sx - 10, sx + 22, snap);
+      tFrontY = lerp(sy - 11.5, sy + 4.5, releaseT) - whip * 3.2;
+    }
+
+    const arms = smoothArmsPose(
+      rig,
+      { backHandX: tBackX, backHandY: tBackY, frontHandX: tFrontX, frontHandY: tFrontY },
+      38
+    );
+
+    drawIKArm(ctx, sx - 1, sy + 4, arms.backHandX, arms.backHandY, upperArm, foreArm, backBend);
+    drawIKArm(ctx, sx + 1, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
+
+    if (showChunk) {
+      drawToxicFleshChunk(ctx, arms.frontHandX + 1, arms.frontHandY - 1.5, chunkRot, chunkScale);
+    }
+
+    if (ap >= 0.44 && ap <= 0.64) {
+      const tp = (ap - 0.44) / 0.20;
+      ctx.save();
+      ctx.strokeStyle = `rgba(111, 217, 46, ${(0.64 * (1 - tp)).toFixed(3)})`;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(sx + 8, sy + 1, 15 + tp * 5, -1.12, -0.20);
+      ctx.stroke();
+      ctx.restore();
     }
     return;
   }
 
   // STANDARD ZOMBIE CLAW SWIPE (Dead, Riser Dead, Pouncer Dead — peaks right at ap = 0.48!)
   if (u.state === 'attack') {
+    const isPouncer = u.type === 'pouncer_dead';
     const lead: 1 | -1 = u.attackVariant % 2 === 0 ? 1 : -1;
+    // Pouncer Dead gets a ferocious double-paw cross shred!
     const swipeY =
-      ap < 0.28
-        ? -13 * smoothstep(ap / 0.28)
+      ap < 0.26
+        ? (isPouncer ? -15 : -13.5) * smoothstep(ap / 0.26)
         : ap < 0.50
-        ? -13 + 26 * ((ap - 0.28) / 0.22)
-        : 13 * (1 - smoothstep((ap - 0.50) / 0.50));
+        ? lerp(isPouncer ? -15 : -13.5, isPouncer ? 15 : 13.5, easeInQuad((ap - 0.26) / 0.24))
+        : (isPouncer ? 15 : 13.5) * (1 - smoothstep((ap - 0.50) / 0.50));
     const reachX =
-      ap < 0.28
-        ? -3 * (ap / 0.28)
+      ap < 0.26
+        ? -3.5 * smoothstep(ap / 0.26)
         : ap < 0.52
-        ? -3 + 12 * ((ap - 0.28) / 0.24)
-        : 9 * (1 - smoothstep((ap - 0.52) / 0.48));
-    const topY = lead === 1 ? swipeY : -swipeY * 0.42;
-    const botY = lead === 1 ? -swipeY * 0.42 : swipeY;
-    drawIKArm(ctx, sx - 1, sy + 5, sx + 15 + reachX * 0.78, sy + 5 + botY, upperArm, foreArm, 1);
-    drawIKArm(ctx, sx + 1, sy + 2, sx + 18 + reachX, sy - 2 + topY, upperArm, foreArm, 1);
-    if (ap >= 0.30 && ap <= 0.60) {
+        ? lerp(-3.5, isPouncer ? 12.5 : 10, easeInQuad((ap - 0.26) / 0.26))
+        : (isPouncer ? 12.5 : 10) * (1 - smoothstep((ap - 0.52) / 0.48));
+    const topY = lead === 1 ? swipeY : -swipeY * (isPouncer ? 0.68 : 0.42);
+    const botY = lead === 1 ? -swipeY * (isPouncer ? 0.68 : 0.42) : swipeY;
+
+    const arms = smoothArmsPose(
+      rig,
+      {
+        backHandX: sx + 15 + reachX * 0.82 - atkShudder * 1.6,
+        backHandY: sy + 5 + botY,
+        frontHandX: sx + 18 + reachX - atkShudder * 2.2,
+        frontHandY: sy - 2 + topY,
+      },
+      36
+    );
+    drawIKArm(ctx, sx - 1, sy + 5, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+    drawIKArm(ctx, sx + 1, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
+    if (ap >= 0.28 && ap <= 0.60) {
       drawClawScratchSmear(
         ctx,
-        sx + 14,
+        sx + 14.5,
         sy + 2,
-        15,
+        isPouncer ? 16.5 : 15,
         lead,
         scratchCol,
-        (ap - 0.30) / 0.30,
-        1.85
+        (ap - 0.28) / 0.32,
+        isPouncer ? 2.0 : 1.85
       );
     }
     return;
   }
 
-  // IDLE / WALK: synced directly to walkCycle (zero desync during slow/stun/freeze!)
+  // IDLE / WALK / BOUNDING RUN: continuous smooth blend from idle sway <-> shamble / feral pouncer bound!
+  const idle1 = Math.sin(rig.breathPhase + 0.3) * 1.5;
+  const idle2 = Math.sin(rig.breathPhase + 1.8) * 1.5;
+
   if (u.type === 'pouncer_dead') {
-    // Deep frog-like crouched bounding run arms
-    const b = u.state === 'move' ? walkCycle * 6.2 : Math.sin(u.animTime * 4.5 + u.id) * 1.4;
-    const lift = u.state === 'move' ? Math.abs(walkCycle) * 4.0 : 0;
-    drawIKArm(ctx, sx - 1, sy + 4, sx + 15 - b * 0.7, sy + 8 - lift * 0.6, upperArm, foreArm, -1);
-    drawIKArm(ctx, sx + 1, sy + 2, sx + 20 + b, sy + 1 - lift, upperArm, foreArm, 1);
+    const b = walkCycle * lerp(5.2, 7.6, run) * loco + idle1 * (1 - loco);
+    const lift = Math.abs(walkCycle) * lerp(3.4, 5.2, run) * loco;
+    const arms = smoothArmsPose(
+      rig,
+      {
+        backHandX: sx + 15 - b * 0.72,
+        backHandY: sy + 8.5 - lift * 0.65,
+        frontHandX: sx + 20.5 + b,
+        frontHandY: sy + 1 - lift,
+      },
+      18
+    );
+    drawIKArm(ctx, sx - 1, sy + 4, arms.backHandX, arms.backHandY, upperArm, foreArm, -1);
+    drawIKArm(ctx, sx + 1, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
     return;
   }
 
-  const r1 = u.state === 'move' ? walkCycle * 3.6 : Math.sin(u.animTime * 3.4 + u.id) * 1.4;
-  const r2 = u.state === 'move' ? -walkCycle * 3.1 : Math.sin(u.animTime * 3.4 + u.id + 1.4) * 1.4;
-  drawIKArm(ctx, sx - 1, sy + 5, sx + 16 + r2, sy + 6 + r2 * 0.35, upperArm, foreArm, 1);
-  drawIKArm(ctx, sx + 1, sy + 2, sx + 18 + r1, sy - 2 + r1 * 0.4, upperArm, foreArm, 1);
+  // Shambling outstretched zombie reach with eerie asymmetric arm bob
+  const r1 = walkCycle * 4.2 * loco + idle1 * (1 - loco);
+  const r2 = -walkCycle * 3.5 * loco + idle2 * (1 - loco);
+  const arms = smoothArmsPose(
+    rig,
+    {
+      backHandX: sx + 16 + r2,
+      backHandY: sy + 6 + r2 * 0.38,
+      frontHandX: sx + 18.5 + r1,
+      frontHandY: sy - 2 + r1 * 0.44,
+    },
+    15
+  );
+  drawIKArm(ctx, sx - 1, sy + 5, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+  drawIKArm(ctx, sx + 1, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
 }
+

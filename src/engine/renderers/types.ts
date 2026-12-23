@@ -1,4 +1,5 @@
 import { BattleUnit, SkinId } from '../../types/game';
+import { UnitPoseState } from './poseRig';
 
 export interface IKJoint {
   x: number;
@@ -18,6 +19,7 @@ export interface SwordSpriteMeta {
 
 export interface WeaponsAndArmsArgs {
   u: BattleUnit;
+  rig: UnitPoseState;
   visualSkin: SkinId;
   sx: number;
   sy: number;
@@ -38,6 +40,7 @@ export interface WeaponsAndArmsArgs {
   hbP: number;
   spearThrowActive: boolean;
   spearThrowP: number;
+  flingP: number;
   isSummoning: boolean;
   summonP: number;
   ucSaluteP: number;

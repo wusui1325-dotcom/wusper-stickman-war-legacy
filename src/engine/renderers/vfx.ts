@@ -647,7 +647,23 @@ export function drawStuckBodyArrows(
 ): void {
   const isDead = u.state === 'dead';
   const deathKind = u.deathKind;
-  const isFlatCorpse = isDead && deathKind === 'collapse';
+  const isAirborneDead =
+    isDead &&
+    (deathKind === 'ragdoll' || deathKind === 'impale_fling') &&
+    u.jumpZ > 3;
+  const isFlatCorpse =
+    isDead &&
+    !isAirborneDead &&
+    (deathKind === 'collapse' ||
+      deathKind === 'crushed' ||
+      deathKind === 'skewer_pin' ||
+      deathKind === 'impale_fling' ||
+      deathKind === 'decapitate' ||
+      deathKind === 'cleave' ||
+      deathKind === 'headshot_front' ||
+      deathKind === 'headshot_back' ||
+      deathKind === 'burn_shock' ||
+      deathKind === 'ragdoll');
   const isKneelCorpse = isDead && deathKind === 'kneel';
 
   for (const sa of u.stuckArrows) {
@@ -657,15 +673,26 @@ export function drawStuckBodyArrows(
     let localY: number;
     let localX: number;
     if (isFlatCorpse) {
-      // Map standing offsetY [6..64] onto the slumped horizontal corpse spine!
+      // Map standing offsetY [6..64] onto the slumped/flattened corpse spine or severed head!
       const norm = clamp((sa.offsetY / Math.max(0.01, s) - 6) / 58, 0, 1);
-      localY = Math.min(-2.5, headY + 4 * (1 - norm));
-      localX = clamp(-10 + norm * (headX + 10), -18, Math.max(12, headX + 6));
+      if (norm > 0.78 && (deathKind === 'headshot_front' || deathKind === 'headshot_back' || deathKind === 'decapitate')) {
+        // Head-embedded arrows stay snugly pinned to the head (even when head rolls away!)
+        localX = headX + clamp(((sa.offsetX * u.facing) / s) * 0.35, -4, 4);
+        localY = headY + clamp((1 - norm) * 8 - 1, -4, 4);
+      } else {
+        const spineDir = headX >= 0 ? 1 : -1;
+        localY = Math.min(-2.5, headY + 4.5 * (1 - norm));
+        localX = clamp(
+          spineDir * (-6 + norm * (Math.abs(headX) + 6)),
+          Math.min(-18, headX - 6),
+          Math.max(18, headX + 6)
+        );
+      }
     } else if (isKneelCorpse) {
       // Map onto slumped kneeling torso height so arrows never float 30-50px above head!
       const norm = clamp((sa.offsetY / Math.max(0.01, s) - 6) / 58, 0, 1);
       localY = clamp(-5 + (headY + 5) * norm, headY - 4, -5);
-      localX = clamp(headX * (0.4 + 0.6 * norm) + (sa.offsetX * u.facing) / s * 0.25, -14, headX + 10);
+      localX = clamp(headX * (0.4 + 0.6 * norm) + ((sa.offsetX * u.facing) / s) * 0.25, -14, headX + 10);
     } else {
       // Clamp `offsetY` cleanly inside true body/head height `[6*s, 64*s]` (no floating above heads!)
       const clampedWorldY = clamp(sa.offsetY, 6 * s, 64 * s);

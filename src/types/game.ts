@@ -139,7 +139,13 @@ export type DeathKind =
   | 'headshot_front'
   | 'headshot_back'
   | 'ragdoll'
-  | 'smoke';
+  | 'smoke'
+  | 'decapitate'
+  | 'impale_fling'
+  | 'cleave'
+  | 'crushed'
+  | 'skewer_pin'
+  | 'burn_shock';
 
 export interface LocalizedText {
   'zh-TW': string;
@@ -555,6 +561,14 @@ export interface BattleUnit {
   deathDuration?: number; // initial deathTimer duration when unit dies (for accurate elapsed calculation)
   deathKind?: DeathKind;
   deathDir?: 1 | -1; // direction struck from for headshot front/back death
+  deathVariant?: number; // deterministic sub-variation (0..2) for varied realistic deaths
+  deathKillerId?: number; // killer unit ID for synchronized impale-and-fling deaths
+  deathWeaponType?: UnitType; // killer unit type for impale/skewer weapon matching
+  deathFlingDone?: boolean; // tracks moment impaled victim is violently flung off the weapon
+  flingAnimTimer?: number; // killer's brief impale-lift & whip-fling follow-through animation timer
+  lastHitDir?: 1 | -1; // world push direction of last hit taken (for directional recoil flinch)
+  lastHitStrength?: number; // normalized impact strength (0.35..1.6) of last hit taken
+  attackHitImpactTimer?: number; // brief tactile contact-weight shudder on melee hit connection
   riseProgress: number; // Riser dead emergence
   // Leap / Pounce physics
   jumpZ: number;
@@ -579,7 +593,7 @@ export interface BattleUnit {
   roarTimer?: number; // optional intro roar timer for griffon / final_boss
   haltClangTimer?: number; // Spearton spear-against-shield halt clang
   idleTime?: number;
-  idleFlourish?: 'none' | 'pushup' | 'inspect' | 'shield_roll';
+  idleFlourish?: 'none' | 'pushup' | 'inspect' | 'shield_roll' | 'wrist_spin' | 'arm_shake';
   ucSelectTimer?: number; // 0.45..0 arm-raise & gold ring burst on UC select
   spawnFade?: number; // 0..1 smooth walk-out from behind statue
   // Visual flair

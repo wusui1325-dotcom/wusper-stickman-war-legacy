@@ -9,9 +9,76 @@ export function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+export function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
 export function smoothstep(t: number): number {
   const c = clamp(t, 0, 1);
   return c * c * (3 - 2 * c);
+}
+
+export function smootherstep(t: number): number {
+  const c = clamp(t, 0, 1);
+  return c * c * c * (c * (c * 6 - 15) + 10);
+}
+
+export function easeInQuad(t: number): number {
+  const c = clamp(t, 0, 1);
+  return c * c;
+}
+
+export function easeInCubic(t: number): number {
+  const c = clamp(t, 0, 1);
+  return c * c * c;
+}
+
+export function easeOutCubic(t: number): number {
+  const c = clamp(t, 0, 1);
+  const inv = 1 - c;
+  return 1 - inv * inv * inv;
+}
+
+export function easeOutQuart(t: number): number {
+  const c = clamp(t, 0, 1);
+  const inv = 1 - c;
+  return 1 - inv * inv * inv * inv;
+}
+
+export function easeOutBack(t: number, overshoot = 1.70158): number {
+  const c = clamp(t, 0, 1) - 1;
+  return 1 + (overshoot + 1) * c * c * c + overshoot * c * c;
+}
+
+/** Frame-rate independent exponential smoothing toward target. */
+export function damp(current: number, target: number, lambda: number, dt: number): number {
+  if (dt <= 0) return current;
+  return lerp(current, target, 1 - Math.exp(-lambda * dt));
+}
+
+/** Frame-rate independent shortest-arc angle smoothing (radians). */
+export function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  if (dt <= 0) return current;
+  let diff = (target - current + Math.PI) % (Math.PI * 2);
+  if (diff < 0) diff += Math.PI * 2;
+  diff -= Math.PI;
+  return current + diff * (1 - Math.exp(-lambda * dt));
+}
+
+/** Lightweight semi-implicit Euler damped harmonic spring step. */
+export function stepSpring(
+  value: number,
+  velocity: number,
+  target: number,
+  stiffness: number,
+  damping: number,
+  dt: number
+): [number, number] {
+  const cDt = Math.min(dt, 0.033);
+  const force = (target - value) * stiffness - velocity * damping;
+  const nextVel = velocity + force * cDt;
+  const nextVal = value + nextVel * cDt;
+  return [nextVal, nextVel];
 }
 
 

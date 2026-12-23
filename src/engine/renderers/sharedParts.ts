@@ -1,7 +1,17 @@
 import { BattleUnit, DeathKind, SkinId } from '../../types/game';
 import { ASSETS, getLoadedImage } from '../../assets/AssetLoader';
 import { getUnitBloodColor } from '../Combat';
-import { clamp, drawCurvedSpine, drawIKArm, drawIKLeg, smoothstep } from './kinematics';
+import {
+  clamp,
+  drawCurvedSpine,
+  drawIKArm,
+  drawIKLeg,
+  easeInQuad,
+  easeOutCubic,
+  lerp,
+  smoothstep,
+} from './kinematics';
+import { getUnitRig, SkeletonPose } from './poseRig';
 import { drawStuckBodyArrows } from './vfx';
 import {
   drawArchidonQuiver,
@@ -11,6 +21,262 @@ import {
 } from './orderUnits';
 import { drawStoneGiantShield } from './giantBossUnits';
 import { drawDeadkaiMantle, drawSpeartonDeadShield } from './zombieUnits';
+
+// ============================================================================
+// BALLISTIC & REALISTIC DEATH VFX HELPERS
+// ============================================================================
+
+interface BounceArcResult {
+  x: number;
+  y: number;
+  rot: number;
+  bounced: boolean;
+  settled: boolean;
+  firstBounceT: number;
+}
+
+/**
+ * Deterministic multi-bounce ballistic trajectory for severed heads, popped helmets,
+ * cleaved upper torsos, and ejected riders. Canvas coords (+y down, floorY <= 0).
+ */
+function simulateBounceArc(
+  t: number,
+  x0: number,
+  y0: number,
+  vx: number,
+  vyUp: number,
+  g: number,
+  floorY: number,
+  spinSpeed: number,
+  bounce1 = 0.44,
+  bounce2 = 0.48
+): BounceArcResult {
+  const ct = Math.max(0, t);
+  const h0 = Math.max(0, floorY - y0);
+  const disc = Math.max(0, vyUp * vyUp + 2 * g * h0);
+  const t1 = (vyUp + Math.sqrt(disc)) / g;
+
+  if (ct <= t1) {
+    const h = h0 + vyUp * ct - 0.5 * g * ct * ct;
+    return {
+      x: x0 + vx * ct,
+      y: floorY - Math.max(0, h),
+      rot: spinSpeed * ct,
+      bounced: false,
+      settled: false,
+      firstBounceT: t1,
+    };
+  }
+
+  const x1 = x0 + vx * t1;
+  const r1 = spinSpeed * t1;
+  const vImp1 = Math.sqrt(disc);
+  const v1 = vImp1 * bounce1;
+  const vx1 = vx * 0.62;
+  const spin1 = spinSpeed * 0.66;
+  const t2 = (2 * v1) / g;
+  const dt1 = ct - t1;
+
+  if (dt1 <= t2) {
+    const h = v1 * dt1 - 0.5 * g * dt1 * dt1;
+    return {
+      x: x1 + vx1 * dt1,
+      y: floorY - Math.max(0, h),
+      rot: r1 + spin1 * dt1,
+      bounced: true,
+      settled: false,
+      firstBounceT: t1,
+    };
+  }
+
+  const x2 = x1 + vx1 * t2;
+  const r2 = r1 + spin1 * t2;
+  const v2 = v1 * bounce2;
+  const vx2 = vx1 * 0.52;
+  const spin2 = spin1 * 0.55;
+  const t3 = (2 * v2) / g;
+  const dt2 = dt1 - t2;
+
+  if (dt2 <= t3) {
+    const h = v2 * dt2 - 0.5 * g * dt2 * dt2;
+    return {
+      x: x2 + vx2 * dt2,
+      y: floorY - Math.max(0, h),
+      rot: r2 + spin2 * dt2,
+      bounced: true,
+      settled: false,
+      firstBounceT: t1,
+    };
+  }
+
+  // Final roll-out decelerating gently on turf
+  const x3 = x2 + vx2 * t3;
+  const r3 = r2 + spin2 * t3;
+  const rollDur = 0.36;
+  const rollP = easeOutCubic(clamp((dt2 - t3) / rollDur, 0, 1));
+  const rollDist = vx2 * 0.22 * rollP;
+  return {
+    x: x3 + rollDist,
+    y: floorY,
+    rot: r3 + (rollDist / Math.max(4, Math.abs(floorY))) * 0.85,
+    bounced: true,
+    settled: dt2 - t3 >= rollDur,
+    firstBounceT: t1,
+  };
+}
+
+function getDeathStartPose(u: BattleUnit, isGiantClass: boolean): SkeletonPose {
+  const rig = getUnitRig(u);
+  if (rig && rig.deathCaptured) {
+    return rig.deathSnap;
+  }
+  const hipY = isGiantClass ? -30.5 : -28.5;
+  const shY = hipY - (isGiantClass ? 23.5 : 23.0);
+  const headR = isGiantClass ? 10.2 : 7.6;
+  return {
+    hipX: -1.2,
+    hipY,
+    shoulderX: 1.8,
+    shoulderY: shY,
+    headX: 2.8,
+    headY: shY - headR - 3,
+    headRot: 0,
+    spineArch: 2.2,
+    backFootX: -7.5,
+    backFootY: -2.8,
+    backFootAngle: 0,
+    frontFootX: 7.0,
+    frontFootY: -2.8,
+    frontFootAngle: 0,
+  };
+}
+
+/** Bright brief razor-slash line right along a decapitation or cleave cut plane. */
+function drawLethalSlashFlash(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  angle: number,
+  length: number,
+  elapsed: number,
+  tint = '#fff5d4'
+): void {
+  if (elapsed < 0 || elapsed > 0.22) return;
+  const p = elapsed / 0.22;
+  const fade = (1 - p) * (1 - p);
+  const half = length * (0.65 + p * 0.55);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.globalAlpha *= fade * 0.95;
+  ctx.strokeStyle = tint;
+  ctx.lineWidth = 3.2 * (1 - p * 0.65);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-half, 0);
+  ctx.lineTo(half, 0);
+  ctx.stroke();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.4 * (1 - p * 0.65);
+  ctx.beginPath();
+  ctx.moveTo(-half * 0.72, 0);
+  ctx.lineTo(half * 0.72, 0);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Pulsing pressurized arterial blood fountain spraying from a severed neck/waist/exit wound. */
+function drawArterialSpray(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  baseAngle: number,
+  elapsed: number,
+  duration: number,
+  bloodColor: string,
+  intensity = 1.0,
+  seed = 0
+): void {
+  if (elapsed < 0 || elapsed > duration) return;
+  const lifeP = clamp(elapsed / duration, 0, 1);
+  const pressure = (1 - lifeP) * (0.48 + 0.52 * Math.abs(Math.sin(elapsed * 20 + seed)));
+  if (pressure <= 0.04) return;
+
+  ctx.save();
+  ctx.fillStyle = bloodColor;
+  ctx.strokeStyle = bloodColor;
+  ctx.lineCap = 'round';
+
+  // Continuous pulsing jet arc
+  const jetLen = (24 + pressure * 24) * intensity;
+  const jx = Math.cos(baseAngle) * jetLen;
+  const jy = Math.sin(baseAngle) * jetLen;
+  ctx.globalAlpha *= clamp(pressure * 0.85, 0, 0.85);
+  ctx.lineWidth = (2.6 + pressure * 2.0) * intensity;
+  ctx.beginPath();
+  ctx.moveTo(ox, oy);
+  ctx.quadraticCurveTo(ox + jx * 0.55, oy + jy * 0.55 - 4 * intensity, ox + jx, oy + jy + 12 * intensity);
+  ctx.stroke();
+
+  // Streaming airborne crimson droplets along ballistic jet
+  for (let i = 0; i < 6; i++) {
+    const dt = ((elapsed * 2.9 + i * 0.17 + seed * 0.11) % 0.42) / 0.42;
+    const spread = ((i % 3) - 1) * 0.24;
+    const spd = (58 + (i % 4) * 18) * intensity * (0.45 + 0.55 * (1 - lifeP));
+    const a = baseAngle + spread;
+    const px = ox + Math.cos(a) * spd * dt;
+    const py = oy + Math.sin(a) * spd * dt + 190 * dt * dt * 0.5;
+    if (py > -1) continue;
+    const r = (2.2 - dt * 1.1) * intensity * (0.5 + 0.5 * pressure);
+    ctx.globalAlpha = clamp((1 - dt) * (1 - lifeP * 0.7) * 0.9, 0, 0.9);
+    ctx.beginPath();
+    ctx.ellipse(px, py, r * 1.55, r * 0.75, Math.atan2(Math.sin(a) * spd + 190 * dt, Math.cos(a) * spd), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Embedded spear/javelin pinning a skewered corpse firmly into the battlefield turf. */
+function drawEmbeddedPinningSpear(
+  ctx: CanvasRenderingContext2D,
+  chestX: number,
+  chestY: number,
+  dir: 1 | -1,
+  u: BattleUnit,
+  vibration: number
+): void {
+  const spearUrl =
+    u.deathWeaponType === 'native_spearman' ? ASSETS.equip.nativeSpear : ASSETS.equip.speartonSpear;
+  const img = getLoadedImage(spearUrl);
+  // Shaft enters chest from upper-front (-dir) and plunges diagonally down into dirt (+dir, y=0)
+  const angle = (dir === -1 ? 0.58 : -0.58) + vibration;
+  ctx.save();
+  ctx.translate(chestX, chestY);
+  ctx.rotate(angle);
+  if (img) {
+    const sh = 66;
+    const sw = sh * (img.naturalWidth / Math.max(1, img.naturalHeight));
+    // Flip so spearhead points down into the ground
+    ctx.scale(1, -1);
+    ctx.drawImage(img, -sw * 0.5, -sh * 0.52, sw, sh);
+  } else {
+    ctx.strokeStyle = '#6c451d';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -34);
+    ctx.lineTo(0, 20);
+    ctx.stroke();
+    ctx.fillStyle = '#c8d2dc';
+    ctx.beginPath();
+    ctx.moveTo(-3.8, 16);
+    ctx.lineTo(0, 28);
+    ctx.lineTo(3.8, 16);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
 
 function drawDroppedUnitClub(
   ctx: CanvasRenderingContext2D,
@@ -206,7 +472,7 @@ function drawDroppedSpeartonShield(
   ctx.restore();
 }
 
-/** Subtle, realistic dark-crimson / ichor seep tucked beneath a fallen unit (tasteful, never overly gory). */
+/** Realistic dark-crimson / ichor seep tucked beneath a fallen unit. */
 function drawSubtleBloodPool(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -215,12 +481,12 @@ function drawSubtleBloodPool(
   ry: number,
   color: string,
   progress: number,
-  alphaMax = 0.42
+  alphaMax = 0.48
 ): void {
   const p = clamp(progress, 0, 1);
   if (p <= 0.01) return;
-  const curRx = rx * (0.35 + 0.65 * smoothstep(p));
-  const curRy = ry * (0.35 + 0.65 * smoothstep(p));
+  const curRx = rx * (0.32 + 0.68 * smoothstep(p));
+  const curRy = ry * (0.32 + 0.68 * smoothstep(p));
   ctx.save();
   ctx.globalAlpha *= alphaMax * smoothstep(clamp(p * 1.4, 0, 1));
   ctx.fillStyle = color;
@@ -232,7 +498,7 @@ function drawSubtleBloodPool(
   ctx.restore();
 }
 
-/** Soft expanding dust puff when a falling body or knee strikes the turf. */
+/** Soft expanding dust puff when a falling body, severed head, or knee strikes the turf. */
 function drawGroundImpactDust(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -242,14 +508,14 @@ function drawGroundImpactDust(
 ): void {
   const p = clamp(progress, 0, 1);
   if (p <= 0 || p >= 1) return;
-  const fade = (1 - p) * (1 - p) * 0.42;
+  const fade = (1 - p) * (1 - p) * 0.46;
   ctx.save();
   ctx.globalAlpha *= fade;
   ctx.fillStyle = '#9c8c76';
   for (let i = -1; i <= 1; i += 2) {
     const dx = i * (6 + p * 18) * scale;
     const dy = -2 - p * 7 * scale;
-    const rx = (5.5 + p * 9) * scale;
+    const rx = (5.5 + p * 9.5) * scale;
     const ry = (2.8 + p * 3.8) * scale;
     ctx.beginPath();
     ctx.ellipse(x + dx, y + dy, rx, ry, i * 0.12, 0, Math.PI * 2);
@@ -286,6 +552,53 @@ function drawRestingGiantCorpseProp(
   ctx.restore();
 }
 
+/** Draws the canonical SW:L undead bone-pile dissolution overlay in local facing space. */
+function drawZombieBonePileOverlay(
+  ctx: CanvasRenderingContext2D,
+  u: BattleUnit,
+  cx: number,
+  boneP: number,
+  bodyScale: number
+): void {
+  if (boneP <= 0.01) return;
+  const boneDrop = smoothstep(clamp(boneP, 0, 1));
+  const bounce = Math.abs(Math.sin(boneP * Math.PI * 1.6)) * (1 - clamp(boneP, 0, 1)) * 4.5 * bodyScale;
+  const bonesUrl = (ASSETS.equip as Record<string, string | undefined>).deadBones;
+  const bonesImg = bonesUrl ? getLoadedImage(bonesUrl) : null;
+  const dropY = -(1 - boneDrop) * (12 * bodyScale) - bounce;
+  ctx.save();
+  ctx.globalAlpha *= clamp(boneDrop * 1.15, 0, 1);
+  if (bonesImg) {
+    const bw = 44 * bodyScale;
+    const bh = bw * (bonesImg.naturalHeight / Math.max(1, bonesImg.naturalWidth));
+    ctx.drawImage(bonesImg, cx - bw * 0.45, -bh * 0.78 + dropY, bw, bh);
+  } else {
+    ctx.translate(cx, dropY);
+    ctx.scale(bodyScale, bodyScale);
+    ctx.strokeStyle = '#dfd5bc';
+    ctx.fillStyle = '#dfd5bc';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.moveTo(-14, -4);
+    ctx.lineTo(-2, -6.5);
+    ctx.moveTo(2, -3.5);
+    ctx.lineTo(15, -6);
+    ctx.moveTo(-7, -2.5);
+    ctx.lineTo(8, -2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(12, -7.8, 5.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#181410';
+    ctx.beginPath();
+    ctx.arc(14, -8.3, 1.25, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  void u;
+}
+
 function drawZombieLiquefyDeath(
   ctx: CanvasRenderingContext2D,
   u: BattleUnit,
@@ -297,11 +610,13 @@ function drawZombieLiquefyDeath(
   isGiantClass: boolean,
   bloodEnabled: boolean
 ): void {
-  // Phase 1 (0..0.34s): Realistic knee-buckle & slump forward onto turf
-  // Phase 2 (0.28..0.88s): Body settles & dissolves into muted dark ichor + scattered bones
-  const fallP = clamp(elapsed / 0.34, 0, 1);
-  const fallCurve = fallP * fallP; // gravity acceleration
-  const meltP = smoothstep(clamp((elapsed - 0.24) / 0.62, 0, 1));
+  // Phase 1 (0..0.34s): Seamless snap-blended knee-buckle & slump onto turf
+  // Phase 2 (0.28..0.92s): Body dissolves into canonical undead ichor + scattered bones
+  const snap = getDeathStartPose(u, isGiantClass);
+  const entry = smoothstep(clamp(elapsed / 0.09, 0, 1));
+  const fallP = clamp(elapsed / 0.36, 0, 1);
+  const fallCurve = easeInQuad(fallP);
+  const meltP = smoothstep(clamp((elapsed - 0.28) / 0.64, 0, 1));
   const settleP = clamp(elapsed / Math.max(0.7, totalDur * 0.78), 0, 1);
   const startCrawling = Boolean(u.isCrawling);
   const bodyScale = isGiantClass ? 1.28 : 1.0;
@@ -309,7 +624,6 @@ function drawZombieLiquefyDeath(
   ctx.save();
   ctx.scale(u.facing * s, s);
 
-  // Subtle muted dark-ichor pool expanding gently under the fallen zombie
   if (bloodEnabled) {
     drawSubtleBloodPool(
       ctx,
@@ -319,14 +633,12 @@ function drawZombieLiquefyDeath(
       (4.2 + settleP * 3.0) * bodyScale,
       bloodColor,
       clamp((elapsed - 0.14) / 0.75, 0, 1),
-      0.48
+      0.52
     );
   }
 
-  // Ground impact dust when zombie crumples onto turf
-  drawGroundImpactDust(ctx, 6 * bodyScale, -1, (elapsed - 0.28) / 0.45, bodyScale * 0.9);
+  drawGroundImpactDust(ctx, 6 * bodyScale, -1, (elapsed - 0.28) / 0.45, bodyScale * 0.92);
 
-  // Articulated collapsing zombie silhouette melting down naturally
   if (meltP < 0.96) {
     const meltAlpha = clamp(1 - meltP * 1.04, 0, 1);
     ctx.save();
@@ -336,7 +648,6 @@ function drawZombieLiquefyDeath(
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     if (startCrawling) {
-      // Crawling dead collapses flat & dissolves without regrowing legs
       const hy = -10 * (1 - fallCurve * 0.65) * (1 - meltP * 0.7) - 2.4 * meltP;
       ctx.lineWidth = 7.4;
       ctx.beginPath();
@@ -347,16 +658,25 @@ function drawZombieLiquefyDeath(
       ctx.arc(17 + fallCurve * 5, hy - 1.5, 6.8 * (1 - meltP * 0.3), 0, Math.PI * 2);
       ctx.fill();
     } else {
-      const hipY = (isGiantClass ? -29 : -27) * (1 - fallCurve * 0.72) * (1 - meltP * 0.65) - 2.5;
-      const shX = 4 + fallCurve * 14 + meltP * 4;
-      const shY = hipY - (isGiantClass ? 21 : 20) * (1 - fallCurve * 0.78) * (1 - meltP * 0.6);
-      const hdX = shX + 4 + fallCurve * 7;
-      const hdY = Math.min(-5, shY - (isGiantClass ? 9 : 8) * (1 - fallCurve * 0.72));
+      const hipX = lerp(snap.hipX, -2, entry);
+      const hipY = lerp(
+        snap.hipY,
+        (isGiantClass ? -29 : -27) * (1 - fallCurve * 0.72) * (1 - meltP * 0.65) - 2.5,
+        entry
+      );
+      const shX = lerp(snap.shoulderX, 4 + fallCurve * 15 + meltP * 4, entry);
+      const shY = lerp(
+        snap.shoulderY,
+        hipY - (isGiantClass ? 21 : 20) * (1 - fallCurve * 0.78) * (1 - meltP * 0.6),
+        entry
+      );
+      const hdX = lerp(snap.headX, shX + 4 + fallCurve * 7, entry);
+      const hdY = lerp(snap.headY, Math.min(-5, shY - (isGiantClass ? 9 : 8) * (1 - fallCurve * 0.72)), entry);
       ctx.lineWidth = isGiantClass ? 9.5 : 6.0;
-      drawIKLeg(ctx, -2, hipY, -10 - fallCurve * 6, -2.5, isGiantClass ? 15 : 14.5, isGiantClass ? 15 : 14.5, 6, 0.35);
-      drawIKLeg(ctx, -2, hipY, 4 - fallCurve * 4, -2.5, isGiantClass ? 15 : 14.5, isGiantClass ? 15 : 14.5, 6, 0.2);
+      drawIKLeg(ctx, hipX, hipY, -10 - fallCurve * 6, -2.5, isGiantClass ? 15 : 14.5, isGiantClass ? 15 : 14.5, 6, 0.35);
+      drawIKLeg(ctx, hipX, hipY, 4 - fallCurve * 4, -2.5, isGiantClass ? 15 : 14.5, isGiantClass ? 15 : 14.5, 6, 0.2);
       ctx.lineWidth = isGiantClass ? 12.2 : 8.0;
-      drawCurvedSpine(ctx, -2, hipY, shX, shY, 4.5 * (1 - fallCurve * 0.4));
+      drawCurvedSpine(ctx, hipX, hipY, shX, shY, 4.5 * (1 - fallCurve * 0.4));
       ctx.lineWidth = isGiantClass ? 8.6 : 5.2;
       drawIKArm(ctx, shX, shY + 1, shX + 10 + fallCurve * 6, -2.6, 13, 12, 1);
       ctx.beginPath();
@@ -366,47 +686,9 @@ function drawZombieLiquefyDeath(
     ctx.restore();
   }
 
-  // Scattered bones dropping & bouncing onto the turf as the body dissolves
-  const boneP = clamp((elapsed - 0.26) / 0.45, 0, 1);
-  if (boneP > 0) {
-    const boneDrop = smoothstep(boneP);
-    const bounce = Math.abs(Math.sin(boneP * Math.PI * 1.6)) * (1 - boneP) * 5 * bodyScale;
-    const bonesUrl = (ASSETS.equip as Record<string, string | undefined>).deadBones;
-    const bonesImg = bonesUrl ? getLoadedImage(bonesUrl) : null;
-    const dropY = -(1 - boneDrop) * (isGiantClass ? 18 : 13) - bounce;
-    ctx.save();
-    ctx.globalAlpha *= clamp(boneDrop * 1.15, 0, 1);
-    if (bonesImg) {
-      const bw = 44 * bodyScale;
-      const bh = bw * (bonesImg.naturalHeight / Math.max(1, bonesImg.naturalWidth));
-      ctx.drawImage(bonesImg, -bw * 0.45 + 3, -bh * 0.78 + dropY, bw, bh);
-    } else {
-      ctx.translate(2, dropY);
-      ctx.scale(bodyScale, bodyScale);
-      ctx.strokeStyle = '#dfd5bc';
-      ctx.fillStyle = '#dfd5bc';
-      ctx.lineCap = 'round';
-      ctx.lineWidth = 3.0;
-      ctx.beginPath();
-      ctx.moveTo(-14, -4);
-      ctx.lineTo(-2, -6.5);
-      ctx.moveTo(2, -3.5);
-      ctx.lineTo(15, -6);
-      ctx.moveTo(-7, -2.5);
-      ctx.lineTo(8, -2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(12, -7.8, 5.0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#181410';
-      ctx.beginPath();
-      ctx.arc(14, -8.3, 1.25, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
+  const boneP = clamp((elapsed - 0.28) / 0.45, 0, 1);
+  drawZombieBonePileOverlay(ctx, u, 3 * bodyScale, boneP, bodyScale);
 
-  // Keep iconic zombie headgear/weapon resting beside the bone pile with drop bounce
   const gearDrop = smoothstep(clamp(elapsed / 0.48, 0, 1));
   const gearBounce = Math.abs(Math.sin(gearDrop * Math.PI * 1.4)) * (1 - gearDrop) * 6;
   if (u.type === 'spearton_dead' || u.type === 'giant_spearton_dead') {
@@ -422,8 +704,34 @@ function visualSkinFallback(u: BattleUnit): SkinId {
   return u.cosmeticSkin || u.skin;
 }
 
+/** Shared helper for drawing torso robe/mantle/quiver on corpses cleanly. */
+function drawCorpseTorsoAccessories(
+  ctx: CanvasRenderingContext2D,
+  u: BattleUnit,
+  visualSkin: SkinId,
+  hipX: number,
+  hipY: number,
+  shoulderX: number,
+  shoulderY: number,
+  gearColor: string,
+  accentColor: string,
+  isGoldUnit: boolean,
+  time: number,
+  beforeSpine: boolean
+): void {
+  if (beforeSpine) {
+    if (u.type === 'deadkai') {
+      drawDeadkaiMantle(ctx, shoulderX, shoulderY, hipX, hipY, time);
+    } else if (u.type === 'magikill' && visualSkin !== 'classic') {
+      drawMagikillElderRobe(ctx, visualSkin, shoulderX, shoulderY, hipX, hipY, 0, time);
+    }
+  } else if (u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon') {
+    drawArchidonQuiver(ctx, u, visualSkin, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit);
+  }
+}
+
 // ============================================================================
-// REALISTIC ARTICULATED DEATH ANIMATIONS FOR ALL UNIT CLASSES
+// REALISTIC ARTICULATED DEATH ANIMATIONS FOR ALL 27 UNIT CLASSES & 12 KINDS
 // ============================================================================
 
 export function drawDeadStickman(
@@ -448,14 +756,19 @@ export function drawDeadStickman(
     u.deathKind ||
     (u.type === 'meric' ? 'smoke' : isGiantClass ? 'kneel' : 'collapse');
 
-  const totalDur = u.deathDuration ?? (kind === 'smoke' ? 0.95 : isGiantClass ? 3.6 : 2.85);
+  const totalDur = u.deathDuration ?? (kind === 'smoke' ? 1.05 : isGiantClass ? 4.0 : 2.95);
   const elapsed = Math.max(0, totalDur - u.deathTimer);
   const dp = clamp(elapsed / 0.56, 0, 1);
-  // Muted, realistic crimson for living units; canonical dark ichor for undead
+  // Muted realistic crimson for living units; canonical dark/green/purple/yellow ichor for undead!
   const rawBlood = getUnitBloodColor(u.type);
-  const bloodColor = isZombieClass ? rawBlood : '#6e1216';
+  const bloodColor = isZombieClass ? rawBlood : '#7a1217';
+  const snap = getDeathStartPose(u, isGiantClass);
+  const entry = smoothstep(clamp(elapsed / 0.095, 0, 1));
 
-  // 1. MERIC REALISTIC ARCANE DISSOLUTION (Brief stagger/kneel + dropped staff -> swirling mist)
+  // Local knock/cut direction (+1 = forward along unit facing, -1 = backward opposite facing)
+  const localDir: 1 | -1 = (u.deathDir ?? -u.facing) === u.facing ? 1 : -1;
+
+  // 1. MERIC REALISTIC ARCANE DISSOLUTION (Stagger + bouncing staff -> swirling arcane mist)
   if (kind === 'smoke') {
     const staggerP = smoothstep(clamp(elapsed / 0.28, 0, 1));
     const smokeP = clamp((elapsed - 0.12) / Math.max(0.25, totalDur - 0.12), 0, 1);
@@ -468,30 +781,40 @@ export function drawDeadStickman(
     const staffDrop = smoothstep(clamp(elapsed / 0.44, 0, 1));
     const staffBounce = Math.abs(Math.sin(staffDrop * Math.PI * 1.5)) * (1 - staffDrop) * 7;
     ctx.save();
-    ctx.globalAlpha *= clamp(1 - Math.max(0, smokeP - 0.45) * 1.8, 0, 1);
-    drawRestingUnitWeapon(ctx, u, visualSkin, 10 + staffDrop * 12, -20 * (1 - staffDrop) - 3.5 - staffBounce, 0.25 + staffDrop * 1.28);
+    ctx.globalAlpha *= clamp(1 - Math.max(0, smokeP - 0.48) * 1.9, 0, 1);
+    drawRestingUnitWeapon(
+      ctx,
+      u,
+      visualSkin,
+      10 + staffDrop * 12,
+      -20 * (1 - staffDrop) - 3.5 - staffBounce,
+      0.25 + staffDrop * 1.28
+    );
     ctx.restore();
 
-    // Brief stagger & cloak collapse before dissolving
-    if (elapsed < 0.34) {
+    if (elapsed < 0.36) {
       ctx.save();
-      ctx.globalAlpha *= Math.max(0, 1 - clamp((elapsed - 0.14) / 0.2, 0, 1));
-      const hipY = -28 + staggerP * 11;
+      ctx.globalAlpha *= Math.max(0, 1 - clamp((elapsed - 0.14) / 0.22, 0, 1));
+      const hipY = lerp(snap.hipY, -17, staggerP);
       const shY = hipY - 21 + staggerP * 6;
       drawMericClericRobe(ctx, -staggerP * 3, hipY, 2 + staggerP * 5, shY, 0, u.team === 'player', time);
       ctx.restore();
     }
 
-    // Layered billowing arcane smoke + subtle crimson/gold wisps
     if (smokeP > 0) {
-      for (let i = 0; i < 9; i++) {
-        const ang = (i / 9) * Math.PI * 2 + u.id * 0.7;
-        const rad = (5 + smokeP * 26) * (0.75 + (i % 3) * 0.14);
+      for (let i = 0; i < 10; i++) {
+        const ang = (i / 10) * Math.PI * 2 + u.id * 0.7 + smokeP * 0.9;
+        const rad = (5 + smokeP * 28) * (0.75 + (i % 3) * 0.14);
         const px = Math.cos(ang) * rad * 0.9;
-        const py = -(22 + smokeP * 32) + Math.sin(ang) * rad * 0.55;
-        const pr = (7 + smokeP * 14 + (i % 3) * 2.5);
-        ctx.fillStyle = i % 3 === 0 ? 'rgba(232, 238, 246, 0.76)' : 'rgba(54, 60, 74, 0.66)';
-        ctx.globalAlpha = Math.max(0, (1 - smokeP) * 0.82);
+        const py = -(22 + smokeP * 36) + Math.sin(ang) * rad * 0.55;
+        const pr = 7 + smokeP * 14 + (i % 3) * 2.5;
+        ctx.fillStyle =
+          i % 3 === 0
+            ? 'rgba(236, 244, 252, 0.78)'
+            : i % 3 === 1
+            ? 'rgba(182, 240, 212, 0.55)'
+            : 'rgba(54, 60, 74, 0.62)';
+        ctx.globalAlpha = Math.max(0, (1 - smokeP) * 0.84);
         ctx.beginPath();
         ctx.arc(px, py, pr, 0, Math.PI * 2);
         ctx.fill();
@@ -508,18 +831,22 @@ export function drawDeadStickman(
     return;
   }
 
-  // SW:L ZOMBIE REALISTIC CRUMPLE + LIQUEFY DEATH (for Endless Deads zombies except stone_giant/kai_rider mount!)
-  if (
-    isZombieClass &&
-    u.type !== 'stone_giant' &&
-    u.type !== 'kai_rider'
-  ) {
+  // Standard collapse / kneel for Endless Deads zombies uses canonical crumple + liquefy dissolution
+  // (Visceral deaths like decapitate / impale_fling / cleave / crushed / skewer_pin / headshot / ragdoll / burn_shock
+  //  play their FULL choreography in zombie ichor first, then dissolve into bones after landing!)
+  const isDissolvingZombie = isZombieClass && u.type !== 'stone_giant' && u.type !== 'kai_rider';
+  if (isDissolvingZombie && (kind === 'collapse' || kind === 'kneel')) {
     ctx.save();
     ctx.translate(screenX, baseY);
     drawZombieLiquefyDeath(ctx, u, elapsed, totalDur, s, bodyColor, bloodColor, isGiantClass, bloodEnabled);
     ctx.restore();
     return;
   }
+
+  // For visceral zombie deaths, softly transition fallen corpse into bone pile after landing (> 0.98s)!
+  const zombieDissolveP = isDissolvingZombie ? smoothstep(clamp((elapsed - 0.98) / 0.68, 0, 1)) : 0;
+  const corpseVisAlpha = isDissolvingZombie ? clamp(1 - zombieDissolveP * 1.05, 0, 1) : 1;
+  const zombieBoneScale = isGiantClass ? 1.28 : 1.0;
 
   ctx.save();
   ctx.translate(screenX, baseY);
@@ -537,49 +864,942 @@ export function drawDeadStickman(
   ctx.strokeStyle = bodyColor;
   ctx.fillStyle = bodyColor;
 
-  // 2. REALISTIC TWO-STAGE KNEEL & TOPPLE DEATH (All Giants/Bosses + dramatic Swordwrath/Archidon)
+  // ==========================================================================
+  // 2. DECAPITATION (頭被砍下: 斬擊閃光 -> 頭顱噴飛旋轉彈跳滾地 + 頸動脈噴血 + 無頭僵立跪倒!)
+  // ==========================================================================
+  if (kind === 'decapitate') {
+    ctx.scale(u.facing * s, s);
+    const dir = localDir;
+
+    // Headless body stagger (0..0.24s) -> knee buckle (0.24..0.50s) -> heavy gravity fall (0.50..0.76s)
+    const shockTwitch = elapsed < 0.26 ? Math.sin(elapsed * 46 + u.id) * 1.4 : 0;
+    const kneeP = smoothstep(clamp((elapsed - 0.20) / 0.30, 0, 1));
+    const fallP = clamp((elapsed - 0.44) / 0.32, 0, 1);
+    const f2 = easeInQuad(fallP);
+    const landElapsed = Math.max(0, elapsed - 0.76);
+    const bounce =
+      landElapsed > 0 && landElapsed < 0.32
+        ? Math.abs(Math.sin(landElapsed * 20)) * Math.exp(-landElapsed * 9) * 3.2
+        : 0;
+
+    // Severed head ballistic flight + 2 turf bounces + roll to rest!
+    const headArc = simulateBounceArc(
+      elapsed,
+      snap.headX,
+      snap.headY,
+      dir * (54 + (u.id % 4) * 14),
+      138 + (u.id % 3) * 20,
+      540,
+      -headR + 0.8,
+      dir * (10.5 + (u.id % 3) * 2.2),
+      0.44,
+      0.46
+    );
+
+    // Blood pools under headless torso AND beneath severed rolling head!
+    if (bloodEnabled) {
+      drawSubtleBloodPool(ctx, dir * 12, -1.5, 18, 4.4, bloodColor, (elapsed - 0.26) / 0.85, 0.56);
+      if (headArc.bounced) {
+        drawSubtleBloodPool(
+          ctx,
+          headArc.x,
+          -1.4,
+          9.5,
+          2.6,
+          bloodColor,
+          (elapsed - headArc.firstBounceT) / 0.55,
+          0.46
+        );
+      }
+    }
+
+    drawGroundImpactDust(ctx, headArc.x, -1, (elapsed - headArc.firstBounceT) / 0.36, 0.55);
+    drawGroundImpactDust(ctx, dir * 16, -1, (elapsed - 0.72) / 0.46, 0.96);
+
+    // Compute seamless snap-blended headless torso coordinates
+    const hipX = lerp(snap.hipX, dir * (2 + f2 * 5), entry);
+    const hipY = lerp(snap.hipY, -28 + kneeP * 13.5 + f2 * 9.8 - bounce * 0.4, entry);
+    const shoulderX = lerp(snap.shoulderX, hipX + shockTwitch + dir * (3 + kneeP * 6 + f2 * 16), entry);
+    const shoulderY = lerp(snap.shoulderY, hipY - 22 * (1 - f2 * 0.86) + kneeP * 5 - bounce * 0.75, entry);
+    const neckAngle = Math.atan2(shoulderY - hipY, shoulderX - hipX);
+    const neckX = shoulderX + Math.cos(neckAngle) * 3.8;
+    const neckY = shoulderY + Math.sin(neckAngle) * 3.8;
+
+    if (corpseVisAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha *= corpseVisAlpha;
+
+      if (u.type === 'miner') {
+        drawMinerGroundSack(ctx, u, visualSkin, 0, gearColor, accentColor, true, 0);
+      }
+
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW;
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * (9 + f2 * 10), -2.8, femurLen, tibiaLen, footLen, 0.35 * kneeP);
+        drawIKLeg(ctx, hipX, hipY, hipX + dir * (5 - f2 * 7), -2.8, femurLen, tibiaLen, footLen, 0.25 * kneeP);
+      }
+
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, true);
+
+      ctx.lineWidth = torsoW;
+      drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, dir * (3.5 * (1 - f2 * 0.55)));
+
+      // Clean dark red/ichor severed neck stump ring
+      if (bloodEnabled) {
+        ctx.fillStyle = bloodColor;
+        ctx.beginPath();
+        ctx.arc(neckX, neckY, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, false);
+
+      // Arms: front arm weakly reaches up toward severed neck in shock, then collapses slack onto turf!
+      const reachP = smoothstep(clamp(elapsed / 0.18, 0, 1)) * (1 - smoothstep(clamp((elapsed - 0.36) / 0.34, 0, 1)));
+      const arm1X = lerp(shoulderX + dir * 11, neckX - dir * 2, reachP);
+      const arm1Y = lerp(-2.6 - (1 - f2) * 14, neckY + 2, reachP);
+      const arm2X = shoulderX - dir * (5 + f2 * 5);
+      const arm2Y = -2.5 - (1 - f2) * 10;
+      ctx.strokeStyle = bodyColor;
+      ctx.lineWidth = armW;
+      drawIKArm(ctx, shoulderX, shoulderY + 1, arm1X, arm1Y, 13, 12, dir);
+      drawIKArm(ctx, shoulderX - dir * 1.5, shoulderY + 2, arm2X, arm2Y, 13, 12, -dir as 1 | -1);
+
+      // Pulsing arterial blood spray erupting from the open neck stump!
+      if (bloodEnabled) {
+        drawArterialSpray(ctx, neckX, neckY, neckAngle - dir * 0.25, elapsed, 0.88, bloodColor, 1.15, u.id);
+      }
+
+      // Severed Head flying, spinning, bouncing & rolling!
+      ctx.save();
+      ctx.translate(headArc.x, headArc.y);
+      ctx.rotate(headArc.rot);
+      ctx.fillStyle = bodyColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, headR, 0, Math.PI * 2);
+      ctx.fill();
+      if (bloodEnabled) {
+        ctx.fillStyle = bloodColor;
+        ctx.beginPath();
+        ctx.arc(0, headR * 0.82, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Keep headgear attached to the severed head (or pop slightly on bounce!)
+      const popHelmOff =
+        (isSpeartonClass || u.type === 'magikill' || u.type === 'swordwrath' || u.type === 'elite_swordwrath') &&
+        headArc.bounced;
+      if (!popHelmOff) {
+        drawHeadgear(ctx, u, visualSkin, 0, 0, headR, gearColor, accentColor, isGoldUnit);
+      }
+      ctx.restore();
+
+      if (
+        (isSpeartonClass || u.type === 'magikill' || u.type === 'swordwrath' || u.type === 'elite_swordwrath') &&
+        headArc.bounced
+      ) {
+        const helmArc = simulateBounceArc(
+          elapsed - headArc.firstBounceT,
+          headArc.x,
+          headArc.y - 4,
+          dir * 38,
+          75,
+          520,
+          -headR * 0.75,
+          dir * 8.2,
+          0.42,
+          0.4
+        );
+        ctx.save();
+        ctx.translate(helmArc.x, helmArc.y);
+        ctx.rotate(helmArc.rot);
+        drawHeadgear(ctx, u, visualSkin, 0, 0, headR, gearColor, accentColor, isGoldUnit);
+        ctx.restore();
+      }
+
+      // Dropped weapon & shield clattering with bounce
+      const wDrop = smoothstep(clamp(elapsed / 0.50, 0, 1));
+      const wBounce = Math.abs(Math.sin(wDrop * Math.PI * 1.5)) * (1 - wDrop) * 7;
+      drawRestingUnitWeapon(ctx, u, visualSkin, -dir * (10 + wDrop * 12), -4.2 - wBounce, 0.5 + wDrop * 1.15);
+      if (isSpeartonClass) {
+        drawDroppedSpeartonShield(ctx, u, visualSkin, -dir * (5 + wDrop * 10), -4.2 - wBounce * 0.6, 0.3 + wDrop * 0.4);
+      }
+
+      // Razor slash flash right across neck at instant of decapitation!
+      drawLethalSlashFlash(ctx, snap.shoulderX, snap.shoulderY - 4, -0.22 * dir, 30, elapsed);
+      drawStuckBodyArrows(ctx, u, s, headArc.x, headArc.y, isSpeartonClass);
+      ctx.restore();
+    }
+
+    if (isDissolvingZombie && zombieDissolveP > 0.02) {
+      drawZombieBonePileOverlay(ctx, u, dir * 10, zombieDissolveP, zombieBoneScale);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // ==========================================================================
+  // 3. IMPALE & VIOLENT FLING (被捅穿挑起 -> 用力甩飛旋轉拖血 -> 重摔滑地揚塵!)
+  // ==========================================================================
+  if (kind === 'impale_fling') {
+    const dir = localDir; // +1 = flung forward in local space, -1 = flung backward (typical frontal stab!)
+    const skeweredPhase = elapsed < 0.27 && !u.deathFlingDone;
+    const airborne = !skeweredPhase && u.jumpZ > 3;
+
+    if (skeweredPhase) {
+      // PHASE 1 (0..0.27s): Skewered straight through torso on killer's spear tip, feet dangling off ground!
+      ctx.scale(u.facing * s, s);
+      const liftP = clamp(elapsed / 0.27, 0, 1);
+      const agonyTwitch = Math.sin(elapsed * 42 + u.id) * 1.8;
+      const footKick = Math.sin(elapsed * 30 + u.id) * 5.2;
+
+      // Arched-back agonized suspended skeleton pivoted around chest impale wound!
+      const chestX = lerp(snap.shoulderX, 2, entry);
+      const chestY = lerp((snap.hipY + snap.shoulderY) * 0.5, -36 - liftP * 4, entry);
+      const hipX = chestX - dir * (6 + liftP * 4);
+      const hipY = chestY + 13.5;
+      const shoulderX = chestX + dir * (4 + liftP * 4.5);
+      const shoulderY = chestY - 11.5;
+      const headX = shoulderX + dir * (5.5 + liftP * 3.5);
+      const headY = shoulderY - 7.5 + agonyTwitch * 0.35;
+
+      // Dangling helpless kicking legs hanging off the turf!
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW;
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * 8 + footKick, hipY + 22, femurLen, tibiaLen, footLen, 0.55);
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * 2 - footKick * 0.85, hipY + 24, femurLen, tibiaLen, footLen, 0.45);
+      }
+
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, true);
+
+      // Spine arched violently backward around impaled chest!
+      ctx.lineWidth = torsoW;
+      drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, -dir * (6.5 + liftP * 2.5));
+
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, false);
+
+      // Head snapped back in agony
+      ctx.save();
+      ctx.translate(headX, headY);
+      ctx.rotate(dir * (0.48 + liftP * 0.25));
+      ctx.beginPath();
+      ctx.arc(0, 0, headR, 0, Math.PI * 2);
+      ctx.fill();
+      drawHeadgear(ctx, u, visualSkin, 0, 0, headR, gearColor, accentColor, isGoldUnit);
+      ctx.restore();
+
+      // Visible spear tip poking cleanly OUT the exit side of the torso!
+      ctx.save();
+      ctx.strokeStyle = '#6c451d';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(chestX - dir * 4, chestY + 2);
+      ctx.lineTo(chestX + dir * 13, chestY - 5);
+      ctx.stroke();
+      ctx.fillStyle = '#dce4ee';
+      ctx.beginPath();
+      ctx.moveTo(chestX + dir * 10, chestY - 7);
+      ctx.lineTo(chestX + dir * 21, chestY - 8.5);
+      ctx.lineTo(chestX + dir * 12, chestY - 1.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Hands desperately clutching the chest wound where spear pierces through!
+      ctx.strokeStyle = bodyColor;
+      ctx.lineWidth = armW;
+      drawIKArm(ctx, shoulderX, shoulderY + 1, chestX - dir * 5 + agonyTwitch * 0.5, chestY + 1, 13, 12, -dir as 1 | -1);
+      drawIKArm(ctx, shoulderX - dir * 2, shoulderY + 2, chestX - dir * 2 - agonyTwitch * 0.4, chestY + 4, 13, 12, -dir as 1 | -1);
+
+      // Exit-wound blood spray shooting out the back of the pierced chest!
+      if (bloodEnabled) {
+        drawArterialSpray(ctx, chestX + dir * 7, chestY - 2, dir > 0 ? -0.35 : Math.PI + 0.35, elapsed, 0.32, bloodColor, 1.05, u.id);
+      }
+
+      // Weapon immediately slips out of dying hands toward ground
+      const wDrop = easeInQuad(liftP);
+      drawRestingUnitWeapon(ctx, u, visualSkin, -dir * (10 + wDrop * 8), hipY + 6 + wDrop * 12, 0.6 + wDrop * 1.1);
+      ctx.restore();
+      return;
+    }
+
+    if (airborne) {
+      // PHASE 2 (elapsed >= 0.27s, airborne): Violently whipped & spinning through the air!
+      const airT = Math.max(0, elapsed - 0.27);
+      const spinRot = airT * 10.8 * (dir === -1 ? -1 : 1);
+
+      ctx.save();
+      ctx.translate(0, -28 * s);
+      ctx.rotate(spinRot);
+      ctx.translate(0, 28 * s);
+      ctx.scale(u.facing * s, s);
+
+      // Whip-trailing articulated limbs lagging behind angular momentum (alive ragdoll feel!)
+      const whip = Math.sin(airT * 24 + u.id) * 6.5;
+      const lag = dir * 7.5;
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW;
+        drawIKLeg(ctx, 0, -27, -11 - lag + whip * 0.6, -6, femurLen, tibiaLen, footLen, 0.55);
+        drawIKLeg(ctx, 0, -27, 9 - lag * 0.6 - whip * 0.5, -8, femurLen, tibiaLen, footLen, 0.25);
+      }
+      ctx.lineWidth = torsoW;
+      drawCurvedSpine(ctx, 0, -27, 2 + lag * 0.25, -49, -dir * 4.5);
+      ctx.beginPath();
+      ctx.arc(3 + lag * 0.35, -59, headR, 0, Math.PI * 2);
+      ctx.fill();
+      drawHeadgear(ctx, u, visualSkin, 3 + lag * 0.35, -59, headR, gearColor, accentColor, isGoldUnit);
+
+      ctx.lineWidth = armW;
+      ctx.strokeStyle = bodyColor;
+      drawIKArm(ctx, 2, -47, -16 - lag * 0.4, -55 + whip, 13, 12, -1);
+      drawIKArm(ctx, 2, -47, 16 - lag * 0.4, -52 - whip, 13, 12, 1);
+
+      // Centrifugal trailing blood arc whipping off chest wound mid-fling!
+      if (bloodEnabled && airT < 0.42) {
+        const wFade = 1 - airT / 0.42;
+        ctx.save();
+        ctx.strokeStyle = bloodColor;
+        ctx.globalAlpha *= wFade * 0.72;
+        ctx.lineWidth = 3.2 * wFade;
+        ctx.beginPath();
+        ctx.arc(1, -38, 18 + airT * 14, -1.6, 0.9);
+        ctx.stroke();
+        ctx.restore();
+      }
+      drawStuckBodyArrows(ctx, u, s, 3, -59, isSpeartonClass);
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // PHASE 3: Heavy turf crash, skid smear & sprawled impact settle!
+    ctx.scale(u.facing * s, s);
+    const oppDir: 1 | -1 = dir === 1 ? -1 : 1;
+    const skidSpeed = Math.abs(u.vx || 0);
+    const isSkidding = skidSpeed > 20;
+    const landAgo = Math.max(0, elapsed - 0.68);
+    const settleTwitch =
+      !isSkidding && landAgo > 0.05 && landAgo < 0.35
+        ? Math.sin(landAgo * 28 + u.id) * (1 - landAgo / 0.35) * 2.0
+        : 0;
+
+    // Elongated blood skid trail + dark chest pool on turf!
+    if (bloodEnabled) {
+      drawSubtleBloodPool(ctx, -dir * 4, -1.5, 22, 4.2, bloodColor, clamp((elapsed - 0.45) / 0.65, 0, 1), 0.54);
+      ctx.save();
+      ctx.fillStyle = bloodColor;
+      ctx.globalAlpha *= 0.34;
+      ctx.beginPath();
+      ctx.ellipse(-dir * 20, -1.5, 16, 2.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Skid turf dust kicked up while sliding across the ground
+    if (isSkidding) {
+      drawGroundImpactDust(ctx, -dir * 10, -1, (time * 3.4 + u.id * 0.2) % 1, 0.95);
+    } else {
+      drawGroundImpactDust(ctx, dir * 6, -1, (elapsed - 0.62) / 0.45, 1.15);
+    }
+
+    if (corpseVisAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha *= corpseVisAlpha;
+      const hipX = -dir * 7;
+      const hipY = -5.2;
+      const shoulderX = hipX + dir * 22;
+      const shoulderY = -5.8;
+      const headX = shoulderX + dir * 9.5;
+      const headY = -headR + 1.2;
+
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW;
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * 16, -2.6, femurLen, tibiaLen, footLen, 0.42);
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * 9, -2.8, femurLen, tibiaLen, footLen, 0.18);
+      }
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, true);
+      ctx.lineWidth = torsoW;
+      drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, dir * 2.2);
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, false);
+
+      // Visible dark puncture mark on chest
+      if (bloodEnabled) {
+        ctx.fillStyle = bloodColor;
+        ctx.beginPath();
+        ctx.arc((hipX + shoulderX) * 0.5, -6.2, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = bodyColor;
+      ctx.beginPath();
+      ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+      ctx.fill();
+      drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);
+
+      ctx.strokeStyle = bodyColor;
+      ctx.lineWidth = armW;
+      drawIKArm(ctx, shoulderX, shoulderY + 1, shoulderX + dir * 12 + settleTwitch, -2.5, 13, 12, dir);
+      drawIKArm(ctx, shoulderX - dir * 2, shoulderY + 2, (hipX + shoulderX) * 0.5 - settleTwitch, -3.5, 13, 12, oppDir);
+
+      drawRestingUnitWeapon(ctx, u, visualSkin, headX + dir * 14, -4.2, 1.52);
+      if (isSpeartonClass) {
+        drawDroppedSpeartonShield(ctx, u, visualSkin, hipX - dir * 15, -4.2, 0.4);
+      }
+      drawStuckBodyArrows(ctx, u, s, headX, headY, isSpeartonClass);
+      ctx.restore();
+    }
+
+    if (isDissolvingZombie && zombieDissolveP > 0.02) {
+      drawZombieBonePileOverlay(ctx, u, dir * 4, zombieDissolveP, zombieBoneScale);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // ==========================================================================
+  // 4. CLEAVE (重劈／腰斬: 斜斬刀光 -> 上半身沿切面錯位飛出翻滾，下半身原地跪倒!)
+  // ==========================================================================
+  if (kind === 'cleave') {
+    ctx.scale(u.facing * s, s);
+    const dir = localDir;
+
+    if (!bloodEnabled) {
+      // Non-gore clean heavy folded stagger collapse when blood is disabled
+      const fP = easeInQuad(clamp((elapsed - 0.06) / 0.46, 0, 1));
+      const hipX = lerp(snap.hipX, dir * 5 * fP, entry);
+      const hipY = lerp(snap.hipY, -28 + fP * 23, entry);
+      const shX = lerp(snap.shoulderX, hipX + dir * (4 + fP * 18), entry);
+      const shY = lerp(snap.shoulderY, hipY - 22 * (1 - fP * 0.88), entry);
+      const hdX = lerp(snap.headX, shX + dir * (3 + fP * 9), entry);
+      const hdY = lerp(snap.headY, Math.min(-headR + 1.2, shY - 9 * (1 - fP * 0.9)), entry);
+
+      drawGroundImpactDust(ctx, dir * 16, -1, (elapsed - 0.48) / 0.45, 0.95);
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW;
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * (10 + fP * 9), -2.8, femurLen, tibiaLen, footLen, 0.35);
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * (2 + fP * 6), -2.8, femurLen, tibiaLen, footLen, 0.2);
+      }
+      ctx.lineWidth = torsoW;
+      drawCurvedSpine(ctx, hipX, hipY, shX, shY, dir * 3);
+      ctx.beginPath();
+      ctx.arc(hdX, hdY, headR, 0, Math.PI * 2);
+      ctx.fill();
+      drawHeadgear(ctx, u, visualSkin, hdX, hdY, headR, gearColor, accentColor, isGoldUnit);
+      ctx.strokeStyle = bodyColor;
+      ctx.lineWidth = armW;
+      drawIKArm(ctx, shX, shY + 1, shX + dir * 10, -2.6, 13, 12, dir);
+      drawIKArm(ctx, shX - dir * 2, shY + 2, shX - dir * 7, -2.5, 13, 12, -dir as 1 | -1);
+      drawLethalSlashFlash(ctx, snap.hipX + 1, snap.hipY - 5, -0.35 * dir, 36, elapsed);
+      drawRestingUnitWeapon(ctx, u, visualSkin, hdX + dir * 8, -4.2, 1.35);
+      ctx.restore();
+      return;
+    }
+
+    // GORE-ON TRUE BISECTION:
+    // Beat 1 (0..0.14s): dramatic samurai-cut slide offset along diagonal waist plane
+    // Beat 2 (0.14..0.68s): upper torso tumbles away on ballistic bounce arc while lower legs drop to knees!
+    const slipP = smoothstep(clamp(elapsed / 0.14, 0, 1));
+    const lowerDrop = easeInQuad(clamp((elapsed - 0.12) / 0.38, 0, 1));
+    const upperT = Math.max(0, elapsed - 0.11);
+    const upperArc = simulateBounceArc(
+      upperT,
+      snap.hipX + dir * 3 * slipP,
+      snap.hipY - 6,
+      dir * (68 + (u.id % 3) * 14),
+      84,
+      540,
+      -headR + 1.2,
+      dir * 6.8,
+      0.34,
+      0.32
+    );
+
+    drawSubtleBloodPool(ctx, snap.hipX, -1.5, 15, 3.8, bloodColor, (elapsed - 0.14) / 0.72, 0.56);
+    if (upperArc.bounced) {
+      drawSubtleBloodPool(ctx, upperArc.x, -1.5, 16, 4.0, bloodColor, (upperT - upperArc.firstBounceT) / 0.65, 0.52);
+    }
+    drawGroundImpactDust(ctx, upperArc.x, -1, (upperT - upperArc.firstBounceT) / 0.42, 0.92);
+    drawGroundImpactDust(ctx, snap.hipX - dir * 6, -1, (elapsed - 0.44) / 0.4, 0.72);
+
+    if (corpseVisAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha *= corpseVisAlpha;
+
+      // LOWER HALF: waist stump + legs buckling straight onto knees!
+      const lHipX = snap.hipX - dir * lowerDrop * 5;
+      const lHipY = lerp(snap.hipY, -6.5, lowerDrop);
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW;
+        drawIKLeg(ctx, lHipX, lHipY, lHipX - dir * 10, -2.8, femurLen, tibiaLen, footLen, 0.42 * lowerDrop);
+        drawIKLeg(ctx, lHipX, lHipY, lHipX + dir * 4, -2.8, femurLen, tibiaLen, footLen, 0.28 * lowerDrop);
+      }
+      ctx.lineWidth = torsoW;
+      ctx.beginPath();
+      ctx.moveTo(lHipX, lHipY);
+      ctx.lineTo(lHipX + dir * 2, lHipY - 6.5 * (1 - lowerDrop * 0.45));
+      ctx.stroke();
+      ctx.fillStyle = bloodColor;
+      ctx.beginPath();
+      ctx.arc(lHipX + dir * 2, lHipY - 6.5 * (1 - lowerDrop * 0.45), 4.0, 0, Math.PI * 2);
+      ctx.fill();
+      drawArterialSpray(ctx, lHipX + dir * 2, lHipY - 6.5, -Math.PI * 0.5 + dir * 0.2, elapsed, 0.72, bloodColor, 0.95, u.id + 3);
+
+      // UPPER HALF: torso, head & flailing arms tumbling off the cut!
+      ctx.save();
+      ctx.translate(upperArc.x, upperArc.y);
+      ctx.rotate(clamp(upperArc.rot, -Math.PI * 0.58, Math.PI * 0.58) * (dir > 0 ? 1 : 1));
+      ctx.strokeStyle = bodyColor;
+      ctx.fillStyle = bodyColor;
+      ctx.lineWidth = torsoW;
+      drawCurvedSpine(ctx, 0, 0, dir * 2.5, -17.5, dir * 2.5);
+      // Red/ichor severed waist base
+      ctx.fillStyle = bloodColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.0, 0, Math.PI * 2);
+      ctx.fill();
+      // Head
+      ctx.fillStyle = bodyColor;
+      ctx.beginPath();
+      ctx.arc(dir * 3.2, -26.5, headR, 0, Math.PI * 2);
+      ctx.fill();
+      drawHeadgear(ctx, u, visualSkin, dir * 3.2, -26.5, headR, gearColor, accentColor, isGoldUnit);
+      // Flailing arms
+      const fl = upperArc.bounced ? 0 : Math.sin(upperT * 26) * 5;
+      ctx.strokeStyle = bodyColor;
+      ctx.lineWidth = armW;
+      drawIKArm(ctx, dir * 2.5, -16, dir * 14, -10 + fl, 12, 11, dir);
+      drawIKArm(ctx, dir * 1.5, -15, -dir * 10, -8 - fl, 12, 11, -dir as 1 | -1);
+      ctx.restore();
+
+      const wDrop = smoothstep(clamp(elapsed / 0.52, 0, 1));
+      const wBounce = Math.abs(Math.sin(wDrop * Math.PI * 1.5)) * (1 - wDrop) * 7;
+      drawRestingUnitWeapon(ctx, u, visualSkin, upperArc.x + dir * 12, -4.2 - wBounce, 0.6 + wDrop * 1.1);
+      if (isSpeartonClass) {
+        drawDroppedSpeartonShield(ctx, u, visualSkin, lHipX - dir * 10, -4.2 - wBounce * 0.6, 0.3);
+      }
+
+      drawLethalSlashFlash(ctx, snap.hipX + 1, snap.hipY - 5, -0.35 * dir, 38, elapsed);
+      drawStuckBodyArrows(ctx, u, s, upperArc.x, upperArc.y - 6, isSpeartonClass);
+      ctx.restore();
+    }
+
+    if (isDissolvingZombie && zombieDissolveP > 0.02) {
+      drawZombieBonePileOverlay(ctx, u, (snap.hipX + upperArc.x) * 0.5, zombieDissolveP, zombieBoneScale);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // ==========================================================================
+  // 5. CRUSHED (巨人重砸拍扁: 瞬間垂直壓扁 + 地面裂紋揚塵 + 頭盔彈飛!)
+  // ==========================================================================
+  if (kind === 'crushed') {
+    ctx.scale(u.facing * s, s);
+    const squashP = easeOutCubic(clamp(elapsed / 0.11, 0, 1));
+    const rebound =
+      elapsed > 0.11 && elapsed < 0.32
+        ? Math.sin(((elapsed - 0.11) / 0.21) * Math.PI) * 2.6
+        : 0;
+
+    // Wide radial blood splat & turf cracks under flattened body
+    if (bloodEnabled) {
+      drawSubtleBloodPool(ctx, 2, -1.4, 24, 5.2, bloodColor, elapsed / 0.35, 0.60);
+    }
+    // Turf compression cracks radiating out from smash point
+    if (elapsed < 1.8) {
+      const cFade = clamp(1 - elapsed / 1.8, 0, 1);
+      ctx.save();
+      ctx.strokeStyle = `rgba(42, 34, 26, ${(0.55 * cFade).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-22, -1.5);
+      ctx.lineTo(-9, -3.2);
+      ctx.lineTo(4, -1.2);
+      ctx.lineTo(19, -3.0);
+      ctx.lineTo(28, -1.2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawGroundImpactDust(ctx, 2, -1, elapsed / 0.48, 1.38);
+
+    if (corpseVisAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha *= corpseVisAlpha;
+
+      const hipX = lerp(snap.hipX, -6, squashP);
+      const hipY = lerp(snap.hipY, -4.0 - rebound * 0.4, squashP);
+      const shoulderX = lerp(snap.shoulderX, 11, squashP);
+      const shoulderY = lerp(snap.shoulderY, -4.4 - rebound * 0.6, squashP);
+      const headX = lerp(snap.headX, 20, squashP);
+      const headY = lerp(snap.headY, -4.6 - rebound * 0.8, squashP);
+
+      // Splayed flattened limbs
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW * (1 + squashP * 0.16);
+        drawIKLeg(ctx, hipX, hipY, hipX - 20, -2.5, femurLen, tibiaLen, footLen, 0.1);
+        drawIKLeg(ctx, hipX, hipY, hipX - 11, -2.8, femurLen, tibiaLen, footLen, 0.45);
+      }
+      ctx.lineWidth = torsoW * (1 + squashP * 0.22);
+      drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, 0.8);
+
+      // Flattened oval skull
+      ctx.save();
+      ctx.translate(headX, headY);
+      ctx.scale(1 + squashP * 0.24, 1 - squashP * 0.34);
+      ctx.beginPath();
+      ctx.arc(0, 0, headR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = bodyColor;
+      ctx.lineWidth = armW;
+      drawIKArm(ctx, shoulderX, shoulderY, shoulderX + 16, -2.2, 13, 12, 1);
+      drawIKArm(ctx, shoulderX - 2, shoulderY, shoulderX - 15, -2.2, 13, 12, -1);
+
+      // Helmet pops straight UP and tumbles off the crushed skull!
+      const helmArc = simulateBounceArc(elapsed, snap.headX, snap.headY, localDir * 32, 145, 540, -headR * 0.78, localDir * 9.5, 0.48, 0.42);
+      ctx.save();
+      ctx.translate(helmArc.x, helmArc.y);
+      ctx.rotate(helmArc.rot);
+      drawHeadgear(ctx, u, visualSkin, 0, 0, headR, gearColor, accentColor, isGoldUnit);
+      ctx.restore();
+
+      drawRestingUnitWeapon(ctx, u, visualSkin, -18, -3.5, 1.54);
+      if (isSpeartonClass) {
+        drawDroppedSpeartonShield(ctx, u, visualSkin, 24, -3.5, 0.15);
+      }
+      drawStuckBodyArrows(ctx, u, s, headX, headY, isSpeartonClass);
+      ctx.restore();
+    }
+
+    if (isDissolvingZombie && zombieDissolveP > 0.02) {
+      drawZombieBonePileOverlay(ctx, u, 4, zombieDissolveP, zombieBoneScale);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // ==========================================================================
+  // 6. SKEWER PIN (投矛貫穿釘地: 被長矛擊飛仰躺 -> 矛身貫穿胸口釘入大地震顫 -> 雙手徒勞抓住矛桿後滑落!)
+  // ==========================================================================
+  if (kind === 'skewer_pin') {
+    ctx.scale(u.facing * s, s);
+    const dir = localDir; // direction knocked toward
+    const slamP = easeInQuad(clamp(elapsed / 0.30, 0, 1));
+    const landAgo = Math.max(0, elapsed - 0.30);
+    const shaftVib = landAgo > 0 && landAgo < 0.45 ? Math.sin(landAgo * 58) * Math.exp(-landAgo * 8.5) * 0.08 : 0;
+
+    if (bloodEnabled) {
+      drawSubtleBloodPool(ctx, dir * 10, -1.5, 17, 4.2, bloodColor, (elapsed - 0.24) / 0.78, 0.54);
+    }
+    drawGroundImpactDust(ctx, dir * 12, -1, (elapsed - 0.26) / 0.45, 1.0);
+
+    if (corpseVisAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha *= corpseVisAlpha;
+
+      const hipX = lerp(snap.hipX, dir * 3, slamP);
+      const hipY = lerp(snap.hipY, -5.0, slamP);
+      const shoulderX = lerp(snap.shoulderX, hipX + dir * 20, slamP);
+      const shoulderY = lerp(snap.shoulderY, -7.8, slamP);
+      const headX = lerp(snap.headX, shoulderX + dir * 9.0, slamP);
+      const headY = lerp(snap.headY, -headR + 1.0, slamP);
+      const chestX = (hipX + shoulderX) * 0.5 + dir * 2;
+      const chestY = (hipY + shoulderY) * 0.5 - 1;
+
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW;
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * 14, -2.6, femurLen, tibiaLen, footLen, 0.22);
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * 7, -2.6, femurLen, tibiaLen, footLen, 0.48);
+      }
+
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, true);
+      ctx.lineWidth = torsoW;
+      drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, -dir * 3.0);
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, false);
+
+      ctx.beginPath();
+      ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+      ctx.fill();
+      drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);
+
+      // Visible pinning spear skewering straight through the chest into the dirt!
+      drawEmbeddedPinningSpear(ctx, chestX, chestY, dir, u, shaftVib);
+
+      // Hands desperately grasp & twitch around the spear shaft (0.18..0.85s), then slide limp onto turf!
+      const graspP =
+        smoothstep(clamp((elapsed - 0.14) / 0.16, 0, 1)) *
+        (1 - smoothstep(clamp((elapsed - 0.88) / 0.46, 0, 1)));
+      const twitch = graspP > 0.2 ? Math.sin(elapsed * 26 + u.id) * 1.4 * graspP : 0;
+      const shaftGripX = chestX - dir * 3 + twitch;
+      const shaftGripY = chestY - 7;
+      ctx.strokeStyle = bodyColor;
+      ctx.lineWidth = armW;
+      drawIKArm(ctx, shoulderX, shoulderY + 1, lerp(shoulderX + dir * 11, shaftGripX, graspP), lerp(-2.5, shaftGripY, graspP), 13, 12, dir);
+      drawIKArm(
+        ctx,
+        shoulderX - dir * 2,
+        shoulderY + 2,
+        lerp(shoulderX - dir * 8, shaftGripX + dir * 2, graspP),
+        lerp(-2.4, shaftGripY + 3.5, graspP),
+        13,
+        12,
+        -dir as 1 | -1
+      );
+
+      if (bloodEnabled && elapsed < 0.65) {
+        drawArterialSpray(ctx, chestX, chestY - 2, -Math.PI * 0.5 - dir * 0.35, elapsed, 0.62, bloodColor, 0.78, u.id + 7);
+      }
+
+      const wDrop = smoothstep(clamp(elapsed / 0.5, 0, 1));
+      const wBounce = Math.abs(Math.sin(wDrop * Math.PI * 1.5)) * (1 - wDrop) * 6;
+      drawRestingUnitWeapon(ctx, u, visualSkin, -dir * (12 + wDrop * 10), -4.2 - wBounce, 0.65 + wDrop * 0.9);
+      if (isSpeartonClass) {
+        drawDroppedSpeartonShield(ctx, u, visualSkin, -dir * (6 + wDrop * 8), -4.2 - wBounce * 0.5, 0.25);
+      }
+      drawStuckBodyArrows(ctx, u, s, headX, headY, isSpeartonClass);
+      ctx.restore();
+    }
+
+    if (isDissolvingZombie && zombieDissolveP > 0.02) {
+      drawZombieBonePileOverlay(ctx, u, dir * 10, zombieDissolveP, zombieBoneScale);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // ==========================================================================
+  // 7. BURN / SHOCK / POISON (電擊抽搐僵直倒地 / 烈焰掙扎焦枯 / 劇毒摀喉蜷縮!)
+  // ==========================================================================
+  if (kind === 'burn_shock') {
+    ctx.scale(u.facing * s, s);
+    const variant = u.deathVariant ?? 0; // 0=electro shock, 1=burn flames, 2=poison clutch
+    const dir = localDir;
+    const convulseDur = variant === 0 ? 0.36 : 0.38;
+    const isConvulsing = elapsed < convulseDur;
+    const fallP = easeInQuad(clamp((elapsed - convulseDur) / 0.42, 0, 1));
+    const charP = smoothstep(clamp(elapsed / 0.55, 0, 1));
+    const jitter = isConvulsing ? Math.sin(elapsed * 78 + u.id) * (variant === 0 ? 2.6 : 1.5) : 0;
+
+    // Charred/darkened silhouette for electrocution & fire
+    const effColor =
+      variant === 0 && isConvulsing && Math.sin(elapsed * 55) > 0.35
+        ? '#e8fbff'
+        : variant <= 1 && charP > 0.3
+        ? '#141212'
+        : bodyColor;
+
+    drawGroundImpactDust(ctx, dir * 14, -1, (elapsed - (convulseDur + 0.38)) / 0.45, 0.9);
+
+    if (corpseVisAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha *= corpseVisAlpha;
+      ctx.strokeStyle = effColor;
+      ctx.fillStyle = effColor;
+
+      let hipX: number;
+      let hipY: number;
+      let shX: number;
+      let shY: number;
+      let hdX: number;
+      let hdY: number;
+
+      if (variant === 0) {
+        // Stiff board-like electrocution convulsion -> rigid timber topple!
+        const tilt = fallP * (Math.PI * 0.47) * dir;
+        ctx.save();
+        ctx.translate(jitter, 0);
+        ctx.rotate(tilt);
+        hipX = -1;
+        hipY = -28;
+        shX = 1 - dir * (isConvulsing ? 3.5 : 0);
+        shY = -51;
+        hdX = shX - dir * (isConvulsing ? 3 : 0);
+        hdY = -61.5;
+
+        if (!u.isCrawling) {
+          ctx.lineWidth = legW;
+          drawIKLeg(ctx, hipX, hipY, -6, -2.8, femurLen, tibiaLen, footLen, 0);
+          drawIKLeg(ctx, hipX, hipY, 6, -2.8, femurLen, tibiaLen, footLen, 0);
+        }
+        ctx.lineWidth = torsoW;
+        drawCurvedSpine(ctx, hipX, hipY, shX, shY, isConvulsing ? -4.2 : 0.8);
+        ctx.beginPath();
+        ctx.arc(hdX, hdY, headR, 0, Math.PI * 2);
+        ctx.fill();
+        drawHeadgear(ctx, u, visualSkin, hdX, hdY, headR, gearColor, accentColor, isGoldUnit);
+        ctx.strokeStyle = effColor;
+        ctx.lineWidth = armW;
+        const spasm = isConvulsing ? Math.sin(elapsed * 64) * 5 : 0;
+        drawIKArm(ctx, shX, shY + 2, shX + 14, shY - 6 + spasm, 13, 12, 1);
+        drawIKArm(ctx, shX - 2, shY + 2, shX - 13, shY - 4 - spasm, 13, 12, -1);
+
+        // Crackling electric cyan arcs around spasming skeleton!
+        if (elapsed < 0.72) {
+          const arcFade = clamp(1 - elapsed / 0.72, 0, 1);
+          ctx.strokeStyle = `rgba(124, 244, 255, ${(0.92 * arcFade).toFixed(3)})`;
+          ctx.lineWidth = 2.0;
+          for (let a = 0; a < 3; a++) {
+            const ph = Math.floor(elapsed * 32) + a * 17 + u.id;
+            const ox = ((ph * 13) % 18) - 9;
+            const oy = -14 - ((ph * 19) % 44);
+            ctx.beginPath();
+            ctx.moveTo(ox - 8, oy - 4);
+            ctx.lineTo(ox + 2, oy + 3);
+            ctx.lineTo(ox - 3, oy + 10);
+            ctx.lineTo(ox + 9, oy + 15);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      } else {
+        // Variant 1 (Fire) or Variant 2 (Poison): flail/clutch -> curl onto knees -> charred/curled collapse!
+        const cP = smoothstep(clamp(elapsed / convulseDur, 0, 1));
+        hipX = lerp(snap.hipX, dir * 3 * fallP, entry);
+        hipY = lerp(snap.hipY, -28 + cP * 9 + fallP * 14.5, entry);
+        shX = lerp(snap.shoulderX, hipX + jitter + dir * (4 + fallP * 14), entry);
+        shY = lerp(snap.shoulderY, hipY - 21 * (1 - fallP * 0.82), entry);
+        hdX = lerp(snap.headX, shX + dir * (3 + fallP * 8), entry);
+        hdY = lerp(snap.headY, Math.min(-headR + 1.2, shY - 8.5 * (1 - fallP * 0.86)), entry);
+
+        if (!u.isCrawling) {
+          ctx.lineWidth = legW;
+          drawIKLeg(ctx, hipX, hipY, hipX - dir * (9 + fallP * 6), -2.8, femurLen, tibiaLen, footLen, 0.42);
+          drawIKLeg(ctx, hipX, hipY, hipX - dir * (2 + fallP * 3), -2.8, femurLen, tibiaLen, footLen, 0.3);
+        }
+        ctx.lineWidth = torsoW;
+        drawCurvedSpine(ctx, hipX, hipY, shX, shY, dir * (5.5 + cP * 2));
+        ctx.beginPath();
+        ctx.arc(hdX, hdY, headR, 0, Math.PI * 2);
+        ctx.fill();
+        drawHeadgear(ctx, u, visualSkin, hdX, hdY, headR, gearColor, accentColor, isGoldUnit);
+
+        ctx.strokeStyle = effColor;
+        ctx.lineWidth = armW;
+        if (variant === 1 && isConvulsing) {
+          // Swatting frantically at flames!
+          const fl = Math.sin(elapsed * 28 + u.id) * 11;
+          drawIKArm(ctx, shX, shY + 1, shX + 12, shY - 12 + fl, 13, 12, 1);
+          drawIKArm(ctx, shX - 2, shY + 2, shX - 8, shY - 10 - fl, 13, 12, -1);
+        } else if (variant === 2 && isConvulsing) {
+          // Clutching throat / stomach in poison agony!
+          drawIKArm(ctx, shX, shY + 1, hdX - 2, hdY + 6, 13, 12, 1);
+          drawIKArm(ctx, shX - 2, shY + 2, (hipX + shX) * 0.5 + 3, (hipY + shY) * 0.5, 13, 12, 1);
+        } else {
+          drawIKArm(ctx, shX, shY + 1, shX + dir * 9, -2.6, 13, 12, dir);
+          drawIKArm(ctx, shX - dir * 2, shY + 2, shX + dir * 2, -2.5, 13, 12, dir);
+        }
+
+        // Licking flames (variant 1) or toxic fumes (variant 2)
+        if (elapsed < 1.3) {
+          const fxFade = clamp(1 - elapsed / 1.3, 0, 1);
+          for (let f = 0; f < 4; f++) {
+            const fp = (time * 2.4 + f * 0.25 + u.id * 0.13) % 1;
+            const fx = lerp(hipX, shX, f / 3) + Math.sin(time * 8 + f * 2) * 4;
+            const fy = lerp(hipY, shY, f / 3) - fp * 22;
+            ctx.save();
+            ctx.globalAlpha *= (1 - fp) * fxFade * 0.78;
+            ctx.fillStyle =
+              variant === 1
+                ? fp < 0.4 ? '#ffe052' : fp < 0.72 ? '#ff6e14' : '#3a3432'
+                : '#72e342';
+            ctx.beginPath();
+            ctx.arc(fx, fy, (variant === 1 ? 4.2 : 3.6) * (0.6 + fp * 0.8), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+      }
+
+      // Lingering dark smoke curling upward off electrocuted/charred body
+      if (variant <= 1 && elapsed > 0.25 && elapsed < 2.2) {
+        const sFade = clamp(1 - (elapsed - 0.25) / 1.95, 0, 1);
+        for (let k = 0; k < 3; k++) {
+          const sp = (time * 1.1 + k * 0.33 + u.id * 0.17) % 1;
+          ctx.save();
+          ctx.globalAlpha *= (1 - sp) * sFade * 0.42;
+          ctx.fillStyle = '#38383c';
+          ctx.beginPath();
+          ctx.arc(dir * (8 + k * 4) + Math.sin(time * 4 + k) * 4, -8 - sp * 32, 3.5 + sp * 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      drawRestingUnitWeapon(ctx, u, visualSkin, -dir * 14, -4.0, 1.48);
+      ctx.restore();
+    }
+
+    if (isDissolvingZombie && zombieDissolveP > 0.02) {
+      drawZombieBonePileOverlay(ctx, u, dir * 8, zombieDissolveP, zombieBoneScale);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // ==========================================================================
+  // 8. REALISTIC MULTI-STAGE KNEEL & COLOSSAL TOPPLE (Giants/Bosses + dramatic soldiers)
+  // ==========================================================================
   if (kind === 'kneel') {
     ctx.scale(u.facing * s, s);
-    // Stage 1: Heavy drop to knees; Stage 2: Gravity-accelerated topple face-first onto turf with bounce!
-    const kneelDur = isGiantClass ? 0.62 : 0.44;
-    const toppleStart = isGiantClass ? 0.66 : 0.48;
+    const kneelDur = isGiantClass ? 0.64 : 0.44;
+    const toppleStart = isGiantClass ? 0.68 : 0.48;
     const toppleDur = isGiantClass ? 0.68 : 0.46;
 
     const k1 = smoothstep(clamp(elapsed / kneelDur, 0, 1));
     const rawT2 = clamp((elapsed - toppleStart) / toppleDur, 0, 1);
-    const t2 = rawT2 * rawT2; // accelerating gravity fall
+    const t2 = easeInQuad(rawT2);
     const landElapsed = Math.max(0, elapsed - (toppleStart + toppleDur));
-    const bounce = landElapsed > 0 && landElapsed < 0.34
-      ? Math.abs(Math.sin(landElapsed * 19)) * Math.exp(-landElapsed * 8.5) * (isGiantClass ? 4.2 : 3.0)
-      : 0;
+    const bounce =
+      landElapsed > 0 && landElapsed < 0.36
+        ? Math.abs(Math.sin(landElapsed * 18)) * Math.exp(-landElapsed * 8.2) * (isGiantClass ? 4.8 : 3.0)
+        : 0;
 
-    // Subtle blood seep appearing once the body hits the ground
     if (bloodEnabled) {
       drawSubtleBloodPool(
         ctx,
         16,
         -1.5,
-        isGiantClass ? 26 : 16,
-        isGiantClass ? 6.5 : 4.0,
+        isGiantClass ? 28 : 16,
+        isGiantClass ? 6.8 : 4.0,
         bloodColor,
-        (elapsed - (toppleStart + toppleDur * 0.5)) / 1.0,
-        isGiantClass ? 0.42 : 0.38
+        (elapsed - (toppleStart + toppleDur * 0.45)) / 1.0,
+        isGiantClass ? 0.46 : 0.42
       );
     }
 
-    // Knee touchdown dust + full-body crash dust!
-    drawGroundImpactDust(ctx, 0, -1, (elapsed - kneelDur * 0.85) / 0.42, isGiantClass ? 1.15 : 0.72);
-    drawGroundImpactDust(ctx, 22, -1, (elapsed - (toppleStart + toppleDur * 0.92)) / 0.55, isGiantClass ? 1.85 : 0.95);
+    // Weapon clatter dust + knee drop dust + colossal faceplant dust!
+    drawGroundImpactDust(ctx, 26, -1, (elapsed - (isGiantClass ? 0.48 : 0.36)) / 0.42, isGiantClass ? 1.15 : 0.62);
+    drawGroundImpactDust(ctx, 0, -1, (elapsed - kneelDur * 0.85) / 0.42, isGiantClass ? 1.25 : 0.72);
+    drawGroundImpactDust(ctx, 24, -1, (elapsed - (toppleStart + toppleDur * 0.92)) / 0.58, isGiantClass ? 2.05 : 0.98);
 
-    const hipX = -2 + t2 * 5;
-    const hipY = -28 + k1 * 13.5 + t2 * 9.5 - bounce * 0.45;
-    const shoulderX = hipX + 5 + k1 * 9 + t2 * 15;
-    const shoulderY = hipY - 22 * (1 - t2 * 0.86) + k1 * 6 - bounce * 0.8;
-    const headX = shoulderX + 4 + k1 * 4 + t2 * 8;
-    const headY = Math.min(-headR + 1.5, shoulderY - 9 * (1 - t2 * 0.9) + k1 * 4 - bounce);
+    const hipX = lerp(snap.hipX, -2 + t2 * 5, entry);
+    const hipY = lerp(snap.hipY, -28 + k1 * 13.5 + t2 * 9.5 - bounce * 0.45, entry);
+    const shoulderX = lerp(snap.shoulderX, hipX + 5 + k1 * 9 + t2 * 16, entry);
+    const shoulderY = lerp(snap.shoulderY, hipY - 22 * (1 - t2 * 0.86) + k1 * 6 - bounce * 0.8, entry);
+    const headX = lerp(snap.headX, shoulderX + 4 + k1 * 4 + t2 * 8, entry);
+    const headY = lerp(snap.headY, Math.min(-headR + 1.5, shoulderY - 9 * (1 - t2 * 0.9) + k1 * 4 - bounce), entry);
 
     if (u.type === 'giant' || u.type === 'griffon' || u.type === 'final_boss') {
       drawRestingGiantCorpseProp(ctx, u.type === 'giant' ? '#121212' : bodyColor, -34, -2);
+    }
+
+    // KAI RIDER SPECIAL: Ejected Deadkai rider flies off the collapsing Giant's shoulders and tumbles onto the turf!
+    if (u.type === 'kai_rider') {
+      const ejectT = Math.max(0, elapsed - 0.16);
+      const riderArc = simulateBounceArc(ejectT, snap.shoulderX - 10, snap.shoulderY - 10, 62, 118, 520, -12, 6.2, 0.42, 0.38);
+      const riderImg =
+        getLoadedImage((ASSETS.equip as Record<string, string | undefined>).kaiRiderBody || '') ||
+        getLoadedImage(ASSETS.equip.kaiRiderTop);
+      if (riderImg) {
+        const rh = 36;
+        const rw = rh * (riderImg.naturalWidth / Math.max(1, riderImg.naturalHeight));
+        ctx.save();
+        ctx.translate(riderArc.x, riderArc.y);
+        ctx.rotate(clamp(riderArc.rot, -2.4, 2.4));
+        ctx.drawImage(riderImg, -rw * 0.5, -rh * 0.5, rw, rh);
+        ctx.restore();
+      }
+      drawGroundImpactDust(ctx, riderArc.x, -1, (ejectT - riderArc.firstBounceT) / 0.38, 0.8);
     }
 
     // Legs fold to knees then trail behind the toppled torso
@@ -587,18 +1807,12 @@ export function drawDeadStickman(
     drawIKLeg(ctx, hipX, hipY, hipX - 10 * k1 - 5 * (1 - k1) - t2 * 10, -2.8, femurLen, tibiaLen, footLen, 0.4 * k1);
     drawIKLeg(ctx, hipX, hipY, hipX + 3 - t2 * 8, -2.8, femurLen, tibiaLen, footLen, 0.25 * k1);
 
-    if (u.type === 'deadkai') {
-      drawDeadkaiMantle(ctx, shoulderX, shoulderY, hipX, hipY, time);
-    } else if (u.type === 'magikill' && visualSkin !== 'classic') {
-      drawMagikillElderRobe(ctx, visualSkin, shoulderX, shoulderY, hipX, hipY, 0, time);
-    }
+    drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, true);
 
     ctx.lineWidth = torsoW;
     drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, (5 + k1 * 4) * (1 - t2 * 0.55));
 
-    if (u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon') {
-      drawArchidonQuiver(ctx, u, visualSkin, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit);
-    }
+    drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, false);
 
     ctx.beginPath();
     ctx.arc(headX, headY, headR, 0, Math.PI * 2);
@@ -618,34 +1832,33 @@ export function drawDeadStickman(
     }
     drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);
 
-    // Arms clutch chest while kneeling, then splay forward onto the turf upon toppling
+    // Arms: one hand clutches chest while other tries weakly to catch the fall before collapsing flat!
     ctx.strokeStyle = bodyColor;
     ctx.lineWidth = armW;
-    const arm1X = (hipX + 8) * (1 - t2) + (shoulderX + 12) * t2;
-    const arm1Y = (hipY - 4) * (1 - t2) + (-2.8 - bounce * 0.3) * t2;
-    const arm2X = (hipX + 4) * (1 - t2) + (shoulderX + 5) * t2;
-    const arm2Y = (hipY - 1) * (1 - t2) + (-2.4 - bounce * 0.2) * t2;
-    drawIKArm(ctx, shoulderX, shoulderY + 2, arm1X, arm1Y, 13, 12, 1);
-    drawIKArm(ctx, shoulderX - 2, shoulderY + 3, arm2X, arm2Y, 13, 12, 1);
+    const arm1X = lerp(hipX + 12, shoulderX + 13, t2);
+    const arm1Y = lerp(-3.5, -2.8 - bounce * 0.3, t2);
+    const arm2X = lerp(hipX + 5, shoulderX + 5, t2);
+    const arm2Y = lerp(hipY - 3, -2.4 - bounce * 0.2, t2);
+    drawIKArm(ctx, shoulderX, shoulderY + 2, arm1X, arm1Y, isGiantClass ? 15.5 : 13, isGiantClass ? 15 : 12, 1);
+    drawIKArm(ctx, shoulderX - 2, shoulderY + 3, arm2X, arm2Y, isGiantClass ? 15.5 : 13, isGiantClass ? 15 : 12, 1);
 
-    // Dropped club / shield / weapon clattering forward with natural bounce
-    const wDrop = smoothstep(clamp(elapsed / (isGiantClass ? 0.72 : 0.52), 0, 1));
-    const wBounce = Math.abs(Math.sin(wDrop * Math.PI * 1.5)) * (1 - wDrop) * (isGiantClass ? 8 : 6);
+    // Weapon / club / stone shield slips early and clatters heavily with bounce
+    const wDrop = smoothstep(clamp(elapsed / (isGiantClass ? 0.58 : 0.48), 0, 1));
+    const wBounce = Math.abs(Math.sin(wDrop * Math.PI * 1.5)) * (1 - wDrop) * (isGiantClass ? 9 : 6);
     if (u.type === 'stone_giant') {
-      drawStoneGiantShield(ctx, 20 + wDrop * 12, -10 - wBounce, false);
-      // Small stone rubble chips shedding from fallen Stone Giant
-      if (wDrop > 0.35) {
+      drawStoneGiantShield(ctx, 20 + wDrop * 13, -10 - wBounce, false);
+      if (wDrop > 0.30) {
         ctx.fillStyle = '#6c6f73';
-        for (let r = 0; r < 4; r++) {
-          const rx = -14 + r * 14 + wDrop * (r - 1.5) * 6;
-          const ry = -2.5 - Math.max(0, (1 - wDrop) * 9);
+        for (let r = 0; r < 5; r++) {
+          const rx = -14 + r * 12 + wDrop * (r - 2) * 7;
+          const ry = -2.5 - Math.max(0, (1 - wDrop) * 11);
           ctx.beginPath();
           ctx.arc(rx, ry, 2.2 + (r % 2), 0, Math.PI * 2);
           ctx.fill();
         }
       }
     } else if (isGiantClass) {
-      drawDroppedUnitClub(ctx, u, visualSkin, 22 + wDrop * 12, -8 - wBounce, 0.75 + wDrop * 0.75);
+      drawDroppedUnitClub(ctx, u, visualSkin, 22 + wDrop * 14, -8 - wBounce, 0.75 + wDrop * 0.78);
     } else {
       drawRestingUnitWeapon(ctx, u, visualSkin, 15 + wDrop * 11, -4.5 - wBounce, 0.65 + wDrop * 0.88);
     }
@@ -655,35 +1868,39 @@ export function drawDeadStickman(
     return;
   }
 
-  // 3. STANDARD COLLAPSE (Directional! Struck from front -> stagger back supine; else -> knee-drop & face-first slump)
+  // ==========================================================================
+  // 9. STANDARD COLLAPSE (3 Natural Choreographed Variants: Supine Stagger / Gut-Clutch / Side-Crumple!)
+  // ==========================================================================
   if (kind === 'collapse') {
     ctx.scale(u.facing * s, s);
-    const fallBack = (u.deathDir ?? -u.facing) === -u.facing;
+    const variant = u.deathVariant ?? (u.id % 3);
+    const fallBack = variant === 0 || (u.deathDir ?? -u.facing) === -u.facing;
     const recoilP = smoothstep(clamp(elapsed / 0.14, 0, 1));
     const fallP = clamp((elapsed - 0.08) / 0.48, 0, 1);
-    const fallEase = fallP * fallP; // gravity acceleration
+    const fallEase = easeInQuad(fallP);
     const landElapsed = Math.max(0, elapsed - 0.56);
-    const bounce = landElapsed > 0 && landElapsed < 0.3
-      ? Math.abs(Math.sin(landElapsed * 21)) * Math.exp(-landElapsed * 9.5) * 3.2
-      : 0;
-    // Tiny involuntary settle twitch right after landing
-    const twitch = landElapsed > 0.05 && landElapsed < 0.28
-      ? Math.sin(landElapsed * 28 + u.id) * (1 - landElapsed / 0.28) * 1.6
-      : 0;
+    const bounce =
+      landElapsed > 0 && landElapsed < 0.30
+        ? Math.abs(Math.sin(landElapsed * 21)) * Math.exp(-landElapsed * 9.5) * 3.2
+        : 0;
+    const twitch =
+      landElapsed > 0.05 && landElapsed < 0.28
+        ? Math.sin(landElapsed * 28 + u.id) * (1 - landElapsed / 0.28) * 1.6
+        : 0;
 
-    if (fallBack) {
-      // BACKWARD SUPINE COLLAPSE (hit from front: chest jerks back, knees buckle, falls onto back)
+    if (fallBack && variant !== 2) {
+      // VARIANT 0: BACKWARD SUPINE STAGGER COLLAPSE
       if (bloodEnabled) {
-        drawSubtleBloodPool(ctx, -14, -1.5, 16, 4.1, bloodColor, (elapsed - 0.38) / 0.95, 0.40);
+        drawSubtleBloodPool(ctx, -14, -1.5, 16, 4.1, bloodColor, (elapsed - 0.36) / 0.92, 0.44);
       }
-      drawGroundImpactDust(ctx, -18, -1, (elapsed - 0.50) / 0.45, 0.92);
+      drawGroundImpactDust(ctx, -18, -1, (elapsed - 0.50) / 0.45, 0.94);
 
-      const hipX = -recoilP * 3 - fallEase * 5;
-      const hipY = -28 + fallEase * 23.2 - bounce * 0.45;
-      const shoulderX = hipX - 2 - recoilP * 4 - fallEase * 17;
-      const shoulderY = hipY - 22 * (1 - fallEase * 0.88) - bounce * 0.8;
-      const headX = shoulderX - 1 - recoilP * 2 - fallEase * 9;
-      const headY = Math.min(-headR + 1.2, shoulderY - 9 * (1 - fallEase * 0.92) - bounce);
+      const hipX = lerp(snap.hipX, -recoilP * 3 - fallEase * 5, entry);
+      const hipY = lerp(snap.hipY, -28 + fallEase * 23.2 - bounce * 0.45, entry);
+      const shoulderX = lerp(snap.shoulderX, hipX - 2 - recoilP * 4 - fallEase * 17, entry);
+      const shoulderY = lerp(snap.shoulderY, hipY - 22 * (1 - fallEase * 0.88) - bounce * 0.8, entry);
+      const headX = lerp(snap.headX, shoulderX - 1 - recoilP * 2 - fallEase * 9, entry);
+      const headY = lerp(snap.headY, Math.min(-headR + 1.2, shoulderY - 9 * (1 - fallEase * 0.92) - bounce), entry);
 
       if (u.type === 'miner') {
         drawMinerGroundSack(ctx, u, visualSkin, 0, gearColor, accentColor, true, 0);
@@ -691,33 +1908,27 @@ export function drawDeadStickman(
 
       if (!u.isCrawling) {
         ctx.lineWidth = legW;
-        // One knee slightly bent, one leg extended naturally
         drawIKLeg(ctx, hipX, hipY, hipX + 12 + fallEase * 10, -2.6, femurLen, tibiaLen, footLen, 0.18 + fallEase * 0.22);
         drawIKLeg(ctx, hipX, hipY, hipX + 4 + fallEase * 7, -2.6, femurLen, tibiaLen, footLen, 0.35);
       }
 
-      if (u.type === 'magikill' && visualSkin !== 'classic') {
-        drawMagikillElderRobe(ctx, visualSkin, shoulderX, shoulderY, hipX, hipY, 0, time);
-      }
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, true);
 
       ctx.lineWidth = torsoW;
       drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, -3 * (1 - fallEase * 0.6));
 
-      if (u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon') {
-        drawArchidonQuiver(ctx, u, visualSkin, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit);
-      }
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, false);
 
       ctx.beginPath();
       ctx.arc(headX, headY, headR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Arms flail slightly then splay out loosely on the turf
       ctx.lineWidth = armW;
       drawIKArm(ctx, shoulderX, shoulderY + 1, shoulderX - 6 - fallEase * 8 + twitch, -2.6 - (1 - fallEase) * 14, 13, 12, -1);
       drawIKArm(ctx, shoulderX + 2, shoulderY + 2, shoulderX + 9 + fallEase * 5 - twitch, -2.4 - (1 - fallEase) * 10, 13, 12, 1);
 
-      // Helmet pops backward with small bounce on impact
-      const hasPopHelm = isSpeartonClass || u.type === 'magikill' || u.type === 'swordwrath' || u.type === 'elite_swordwrath' || u.type === 'minion';
+      const hasPopHelm =
+        isSpeartonClass || u.type === 'magikill' || u.type === 'swordwrath' || u.type === 'elite_swordwrath' || u.type === 'minion';
       if (hasPopHelm && fallEase > 0.25) {
         const hpP = clamp((fallEase - 0.25) / 0.75, 0, 1);
         const popX = headX - 7 - hpP * 11;
@@ -731,7 +1942,6 @@ export function drawDeadStickman(
         drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);
       }
 
-      // Dropped weapon & Spearton shield clattering beside the fallen warrior
       const wDrop = smoothstep(clamp(elapsed / 0.54, 0, 1));
       const wBounce = Math.abs(Math.sin(wDrop * Math.PI * 1.6)) * (1 - wDrop) * 7;
       drawRestingUnitWeapon(ctx, u, visualSkin, 10 + wDrop * 12, -4.2 - wBounce, 0.5 + wDrop * 1.05);
@@ -744,22 +1954,22 @@ export function drawDeadStickman(
       return;
     }
 
-    // FORWARD COLLAPSE (Drop to knees 0..0.40 -> Gravity slump face-first 0.40..1.0 + bounce + dust + subtle blood)
+    // VARIANT 1 (Gut-Clutch Knee-Drop -> Faceplant) & VARIANT 2 (Twisted Side-Crumple)
+    const isSideCrumple = variant === 2;
     const phase1 = smoothstep(clamp(dp / 0.40, 0, 1));
-    const rawP2 = clamp((dp - 0.40) / 0.60, 0, 1);
-    const phase2 = rawP2 * rawP2;
+    const phase2 = easeInQuad(clamp((dp - 0.40) / 0.60, 0, 1));
 
     if (bloodEnabled) {
-      drawSubtleBloodPool(ctx, 14, -1.5, 16, 4.0, bloodColor, (elapsed - 0.40) / 0.95, 0.40);
+      drawSubtleBloodPool(ctx, isSideCrumple ? 8 : 14, -1.5, 16, 4.0, bloodColor, (elapsed - 0.38) / 0.92, 0.44);
     }
-    drawGroundImpactDust(ctx, 18, -1, (elapsed - 0.52) / 0.45, 0.90);
+    drawGroundImpactDust(ctx, isSideCrumple ? 11 : 18, -1, (elapsed - 0.52) / 0.45, 0.92);
 
-    const hipX = -3 + phase2 * 4;
-    const hipY = -28 + phase1 * 14 + phase2 * 9.5 - bounce * 0.4;
-    const shoulderX = hipX + 4 + phase1 * 8 + phase2 * 13;
-    const shoulderY = hipY - 22 * (1 - phase2 * 0.85) + phase1 * 6 - bounce * 0.75;
-    const headX = shoulderX + 2 + phase2 * 9.5;
-    const headY = Math.min(-headR + 1, shoulderY - 9 * (1 - phase2 * 0.88) - bounce);
+    const hipX = lerp(snap.hipX, (isSideCrumple ? -5 : -3) + phase2 * 4, entry);
+    const hipY = lerp(snap.hipY, -28 + phase1 * 14 + phase2 * 9.5 - bounce * 0.4, entry);
+    const shoulderX = lerp(snap.shoulderX, hipX + 4 + phase1 * (isSideCrumple ? 5 : 8) + phase2 * (isSideCrumple ? 10 : 13), entry);
+    const shoulderY = lerp(snap.shoulderY, hipY - 22 * (1 - phase2 * 0.85) + phase1 * 6 - bounce * 0.75, entry);
+    const headX = lerp(snap.headX, shoulderX + 2 + phase2 * (isSideCrumple ? 7.5 : 9.5), entry);
+    const headY = lerp(snap.headY, Math.min(-headR + 1, shoulderY - 9 * (1 - phase2 * 0.88) - bounce), entry);
 
     if (u.type === 'miner') {
       drawMinerGroundSack(ctx, u, visualSkin, 0, gearColor, accentColor, true, 0);
@@ -767,36 +1977,52 @@ export function drawDeadStickman(
 
     if (!u.isCrawling) {
       ctx.lineWidth = legW;
-      drawIKLeg(ctx, hipX, hipY, hipX - 11 - phase2 * 10, -2.8, femurLen, tibiaLen, footLen, 0.45 * phase1);
-      drawIKLeg(ctx, hipX, hipY, hipX - 3 - phase2 * 7, -2.8, femurLen, tibiaLen, footLen, 0.3 * phase1);
+      if (isSideCrumple) {
+        drawIKLeg(ctx, hipX, hipY, hipX - 10 - phase2 * 6, -2.8, femurLen, tibiaLen, footLen, 0.52 * phase1);
+        drawIKLeg(ctx, hipX, hipY, hipX + 6 - phase2 * 4, -2.6, femurLen, tibiaLen, footLen, 0.22 * phase1);
+      } else {
+        drawIKLeg(ctx, hipX, hipY, hipX - 11 - phase2 * 10, -2.8, femurLen, tibiaLen, footLen, 0.45 * phase1);
+        drawIKLeg(ctx, hipX, hipY, hipX - 3 - phase2 * 7, -2.8, femurLen, tibiaLen, footLen, 0.3 * phase1);
+      }
     }
 
-    if (u.type === 'magikill' && visualSkin !== 'classic') {
-      drawMagikillElderRobe(ctx, visualSkin, shoulderX, shoulderY, hipX, hipY, 0, time);
-    }
+    drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, true);
 
     ctx.lineWidth = torsoW;
-    drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, 4 * (1 - phase2 * 0.5));
+    drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, (isSideCrumple ? 5.8 : 4.2) * (1 - phase2 * 0.45));
 
-    if (u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon') {
-      drawArchidonQuiver(ctx, u, visualSkin, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit);
-    }
+    drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, false);
 
     ctx.beginPath();
     ctx.arc(headX, headY, headR, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.lineWidth = armW;
-    drawIKArm(ctx, shoulderX, shoulderY + 1, shoulderX + 10 + phase2 * 8 + twitch, -2.6, 13, 12, 1);
-    drawIKArm(ctx, shoulderX - 2, shoulderY + 2, shoulderX + 4 + phase2 * 6 - twitch, -2.4, 13, 12, 1);
+    if (isSideCrumple) {
+      drawIKArm(ctx, shoulderX, shoulderY + 1, (hipX + shoulderX) * 0.5 + 4, -3.2, 13, 12, 1);
+      drawIKArm(ctx, shoulderX - 2, shoulderY + 2, shoulderX + 9 + phase2 * 4 + twitch, -2.5, 13, 12, -1);
+    } else {
+      const clutch = (1 - phase2) * phase1;
+      drawIKArm(
+        ctx,
+        shoulderX,
+        shoulderY + 1,
+        lerp(shoulderX + 10 + phase2 * 8 + twitch, hipX + 4, clutch),
+        lerp(-2.6, hipY - 5, clutch),
+        13,
+        12,
+        1
+      );
+      drawIKArm(ctx, shoulderX - 2, shoulderY + 2, shoulderX + 4 + phase2 * 6 - twitch, -2.4, 13, 12, 1);
+    }
 
-    const hasPopHelm = isSpeartonClass || u.type === 'magikill' || u.type === 'swordwrath' || u.type === 'elite_swordwrath' || u.type === 'minion';
+    const hasPopHelm =
+      isSpeartonClass || u.type === 'magikill' || u.type === 'swordwrath' || u.type === 'elite_swordwrath' || u.type === 'minion';
     if (hasPopHelm && phase2 > 0.15) {
       const popX = headX + 8 + phase2 * 11;
       const popBounce = Math.abs(Math.sin(phase2 * Math.PI * 1.5)) * (1 - phase2) * 9;
-      const popY = -headR * 0.85 - popBounce;
       ctx.save();
-      ctx.translate(popX, popY);
+      ctx.translate(popX, -headR * 0.85 - popBounce);
       ctx.rotate(phase2 * 0.95);
       drawHeadgear(ctx, u, visualSkin, 0, 0, headR, gearColor, accentColor, isGoldUnit);
       ctx.restore();
@@ -816,177 +2042,201 @@ export function drawDeadStickman(
     return;
   }
 
-  // 4. REALISTIC ARTICULATED HEADSHOT DEATH (Head whips back/forward, knees buckle, crumples with bounce!)
+  // ==========================================================================
+  // 10. REALISTIC ARTICULATED HEADSHOT DEATH (Skull whip + popping helm + arterial exit mist!)
+  // ==========================================================================
   if (kind === 'headshot_front' || kind === 'headshot_back') {
     const backFall = kind === 'headshot_front';
-    const dir = backFall ? -1 : 1;
+    const dir: 1 | -1 = backFall ? -1 : 1;
     ctx.scale(u.facing * s, s);
 
-    const snapP = smoothstep(clamp(elapsed / 0.12, 0, 1));
-    const fallP = clamp((elapsed - 0.06) / 0.48, 0, 1);
-    const f2 = fallP * fallP; // accelerating gravity fall
-    const landElapsed = Math.max(0, elapsed - 0.54);
-    const bounce = landElapsed > 0 && landElapsed < 0.32
-      ? Math.abs(Math.sin(landElapsed * 20)) * Math.exp(-landElapsed * 9) * 3.5
-      : 0;
+    const snapP = smoothstep(clamp(elapsed / 0.11, 0, 1));
+    const fallP = clamp((elapsed - 0.08) / 0.48, 0, 1);
+    const f2 = easeInQuad(fallP);
+    const landElapsed = Math.max(0, elapsed - 0.56);
+    const bounce =
+      landElapsed > 0 && landElapsed < 0.32
+        ? Math.abs(Math.sin(landElapsed * 20)) * Math.exp(-landElapsed * 9) * 3.5
+        : 0;
 
     if (bloodEnabled) {
-      drawSubtleBloodPool(ctx, dir * 18, -1.5, 16, 4.2, bloodColor, (elapsed - 0.32) / 0.9, 0.44);
+      drawSubtleBloodPool(ctx, dir * 18, -1.5, 17, 4.3, bloodColor, (elapsed - 0.30) / 0.88, 0.48);
     }
-    drawGroundImpactDust(ctx, dir * 18, -1, (elapsed - 0.48) / 0.45, 0.95);
+    drawGroundImpactDust(ctx, dir * 18, -1, (elapsed - 0.50) / 0.45, 0.95);
 
-    const hipX = dir * (2 + f2 * 6);
-    const hipY = -28 + f2 * 23.4 - bounce * 0.45;
-    const shoulderX = hipX + dir * (3 * snapP + f2 * 17);
-    const shoulderY = hipY - 22 * (1 - f2 * 0.87) - bounce * 0.8;
-    const headX = shoulderX + dir * (4 * snapP + f2 * 9.5);
-    const headY = Math.min(-headR + 1.2, shoulderY - 9.5 * (1 - f2 * 0.9) - bounce);
-
-    if (!u.isCrawling) {
-      ctx.lineWidth = legW;
-      drawIKLeg(ctx, hipX, hipY, hipX - dir * (9 + f2 * 11), -2.8, femurLen, tibiaLen, footLen, 0.35);
-      drawIKLeg(ctx, hipX, hipY, hipX - dir * (2 + f2 * 6), -2.8, femurLen, tibiaLen, footLen, 0.2);
-    }
-
-    if (u.type === 'magikill' && visualSkin !== 'classic') {
-      drawMagikillElderRobe(ctx, visualSkin, shoulderX, shoulderY, hipX, hipY, 0, time);
-    }
-
-    ctx.lineWidth = torsoW;
-    drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, dir * (3.5 * (1 - f2 * 0.6)));
-
-    if (u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon') {
-      drawArchidonQuiver(ctx, u, visualSkin, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit);
-    }
-
-    ctx.beginPath();
-    ctx.arc(headX, headY, headR, 0, Math.PI * 2);
-    ctx.fill();
-    drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);
-
-    // Hands jerk briefly toward fatal wound while falling, then relax limp onto the turf
-    const relaxP = smoothstep(clamp((elapsed - 0.42) / 0.34, 0, 1));
-    const clutchX = headX - dir * 5;
-    const clutchY = headY + 1;
-    const limp1X = shoulderX + dir * 8;
-    const limp1Y = -2.5;
-    const limp2X = shoulderX - dir * 6;
-    const limp2Y = -2.4;
-    ctx.strokeStyle = bodyColor;
-    ctx.lineWidth = armW;
-    drawIKArm(
-      ctx,
-      shoulderX,
-      shoulderY + 2,
-      clutchX * (1 - relaxP) + limp1X * relaxP,
-      clutchY * (1 - relaxP) + limp1Y * relaxP,
-      13,
-      12,
-      backFall ? 1 : -1
-    );
-    drawIKArm(
-      ctx,
-      shoulderX - 1,
-      shoulderY + 3,
-      (clutchX - dir * 2) * (1 - relaxP) + limp2X * relaxP,
-      (clutchY + 3) * (1 - relaxP) + limp2Y * relaxP,
-      13,
-      12,
-      backFall ? 1 : -1
-    );
-
-    const wDrop = smoothstep(clamp(elapsed / 0.5, 0, 1));
-    const wBounce = Math.abs(Math.sin(wDrop * Math.PI * 1.5)) * (1 - wDrop) * 7;
-    drawRestingUnitWeapon(ctx, u, visualSkin, -dir * (10 + wDrop * 12), -4.2 - wBounce, 0.5 + wDrop * 1.1);
-    if (isSpeartonClass) {
-      drawDroppedSpeartonShield(ctx, u, visualSkin, -dir * (6 + wDrop * 10), -4.2 - wBounce * 0.6, 0.25);
-    }
-
-    drawStuckBodyArrows(ctx, u, s, headX, headY, isSpeartonClass);
-    // Restrained crimson mist puff right at headshot impact (subtle & brief)
-    if (bloodEnabled && elapsed < 0.36) {
-      const mp = elapsed / 0.36;
+    if (corpseVisAlpha > 0.02) {
       ctx.save();
-      ctx.fillStyle = bloodColor;
-      ctx.globalAlpha *= (1 - mp) * 0.58;
+      ctx.globalAlpha *= corpseVisAlpha;
+
+      const hipX = lerp(snap.hipX, dir * (2 + f2 * 6), entry);
+      const hipY = lerp(snap.hipY, -28 + f2 * 23.4 - bounce * 0.45, entry);
+      const shoulderX = lerp(snap.shoulderX, hipX + dir * (3.5 * snapP + f2 * 17), entry);
+      const shoulderY = lerp(snap.shoulderY, hipY - 22 * (1 - f2 * 0.87) - bounce * 0.8, entry);
+      const headX = lerp(snap.headX, shoulderX + dir * (5 * snapP + f2 * 9.5), entry);
+      const headY = lerp(snap.headY, Math.min(-headR + 1.2, shoulderY - 9.5 * (1 - f2 * 0.9) - bounce), entry);
+
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW;
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * (9 + f2 * 11), -2.8, femurLen, tibiaLen, footLen, 0.35);
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * (2 + f2 * 6), -2.8, femurLen, tibiaLen, footLen, 0.2);
+      }
+
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, true);
+
+      ctx.lineWidth = torsoW;
+      drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, dir * (4.0 * (1 - f2 * 0.6)));
+
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, false);
+
       ctx.beginPath();
-      ctx.arc(headX - dir * (3 + mp * 5), headY - 2, 2.4 + mp * 3.2, 0, Math.PI * 2);
+      ctx.arc(headX, headY, headR, 0, Math.PI * 2);
       ctx.fill();
+
+      // Helmet pops violently off skull on headshot impact!
+      const hasHelm =
+        isSpeartonClass || u.type === 'magikill' || u.type === 'swordwrath' || u.type === 'elite_swordwrath' || u.type === 'minion' || u.type === 'golden_archidon';
+      if (hasHelm) {
+        const helmArc = simulateBounceArc(elapsed, snap.headX, snap.headY, dir * 56, 118, 520, -headR * 0.8, dir * 10.5, 0.45, 0.42);
+        ctx.save();
+        ctx.translate(helmArc.x, helmArc.y);
+        ctx.rotate(helmArc.rot);
+        drawHeadgear(ctx, u, visualSkin, 0, 0, headR, gearColor, accentColor, isGoldUnit);
+        ctx.restore();
+      } else {
+        drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);
+      }
+
+      // Hands jerk briefly toward fatal skull wound then slide slack onto turf
+      const relaxP = smoothstep(clamp((elapsed - 0.42) / 0.34, 0, 1));
+      const clutchX = headX - dir * 5;
+      const clutchY = headY + 1;
+      ctx.strokeStyle = bodyColor;
+      ctx.lineWidth = armW;
+      drawIKArm(
+        ctx,
+        shoulderX,
+        shoulderY + 2,
+        lerp(clutchX, shoulderX + dir * 8, relaxP),
+        lerp(clutchY, -2.5, relaxP),
+        13,
+        12,
+        backFall ? 1 : -1
+      );
+      drawIKArm(
+        ctx,
+        shoulderX - 1,
+        shoulderY + 3,
+        lerp(clutchX - dir * 2, shoulderX - dir * 6, relaxP),
+        lerp(clutchY + 3, -2.4, relaxP),
+        13,
+        12,
+        backFall ? 1 : -1
+      );
+
+      const wDrop = smoothstep(clamp(elapsed / 0.5, 0, 1));
+      const wBounce = Math.abs(Math.sin(wDrop * Math.PI * 1.5)) * (1 - wDrop) * 7;
+      drawRestingUnitWeapon(ctx, u, visualSkin, -dir * (10 + wDrop * 12), -4.2 - wBounce, 0.5 + wDrop * 1.1);
+      if (isSpeartonClass) {
+        drawDroppedSpeartonShield(ctx, u, visualSkin, -dir * (6 + wDrop * 10), -4.2 - wBounce * 0.6, 0.25);
+      }
+
+      drawStuckBodyArrows(ctx, u, s, headX, headY, isSpeartonClass);
+
+      // Directional headshot exit spray mist!
+      if (bloodEnabled && elapsed < 0.48) {
+        drawArterialSpray(ctx, headX + dir * 4, headY - 1, dir > 0 ? -0.18 : Math.PI + 0.18, elapsed, 0.46, bloodColor, 0.92, u.id + 5);
+      }
       ctx.restore();
+    }
+
+    if (isDissolvingZombie && zombieDissolveP > 0.02) {
+      drawZombieBonePileOverlay(ctx, u, dir * 16, zombieDissolveP, zombieBoneScale);
     }
     ctx.restore();
     return;
   }
 
-  // 5. EXPLOSION / HEAVY KNOCKBACK RAGDOLL TUMBLE (Airborne flail -> Realistic crumpled ground landing + skid dust)
+  // ==========================================================================
+  // 11. EXPLOSION / HEAVY KNOCKBACK ARTICULATED RAGDOLL TUMBLE
+  // ==========================================================================
   const ragDir = -(u.deathDir ?? u.facing);
   const airborne = u.jumpZ > 3;
 
   if (airborne) {
-    const ragRot = elapsed * 8.2 * ragDir;
+    const ragRot = elapsed * 8.6 * ragDir;
     ctx.translate(0, -28 * s);
     ctx.rotate(ragRot);
     ctx.translate(0, 28 * s);
     ctx.scale(u.facing * s, s);
 
+    // Articulated rotational-lag limbs (bend dynamically with tumble instead of rigid T-pose!)
     const flail = Math.sin(elapsed * 22 + u.id) * 9;
+    const lagX = ragDir * u.facing * 6;
     if (!u.isCrawling) {
       ctx.lineWidth = legW;
-      drawIKLeg(ctx, 0, -26, -12 + flail * 0.5, -5, femurLen, tibiaLen, footLen, 0.4);
-      drawIKLeg(ctx, 0, -26, 11 - flail * 0.5, -6, femurLen, tibiaLen, footLen, -0.2);
+      drawIKLeg(ctx, 0, -26, -12 + lagX + flail * 0.55, -5, femurLen, tibiaLen, footLen, 0.45);
+      drawIKLeg(ctx, 0, -26, 11 + lagX * 0.6 - flail * 0.55, -7, femurLen, tibiaLen, footLen, -0.22);
     }
     ctx.lineWidth = torsoW;
-    drawCurvedSpine(ctx, 0, -26, 2, -49, -2.5);
+    drawCurvedSpine(ctx, 0, -26, 2 - lagX * 0.25, -49, -3.2);
     ctx.beginPath();
-    ctx.arc(2, -59, headR, 0, Math.PI * 2);
+    ctx.arc(2 - lagX * 0.3, -59, headR, 0, Math.PI * 2);
     ctx.fill();
-    drawHeadgear(ctx, u, visualSkin, 2, -59, headR, gearColor, accentColor, isGoldUnit);
+    drawHeadgear(ctx, u, visualSkin, 2 - lagX * 0.3, -59, headR, gearColor, accentColor, isGoldUnit);
     ctx.lineWidth = armW;
     ctx.strokeStyle = bodyColor;
-    drawIKArm(ctx, 2, -47, -14, -56 + flail, 13, 12, -1);
-    drawIKArm(ctx, 2, -47, 15, -54 - flail, 13, 12, 1);
+    drawIKArm(ctx, 2, -47, -15 + lagX * 0.4, -56 + flail, 13, 12, -1);
+    drawIKArm(ctx, 2, -47, 15 + lagX * 0.4, -54 - flail, 13, 12, 1);
     drawStuckBodyArrows(ctx, u, s, 2, -59, isSpeartonClass);
   } else {
-    // Landed crumpled pose with bent limbs, subtle blood seep, dust, and dropped gear
+    // Landed crumpled ragdoll with skid dust, subtle blood seep, sprawled limbs & dropped gear
     ctx.scale(u.facing * s, s);
-    const dir: 1 | -1 = (u.deathDir ?? -u.facing) === -u.facing ? -1 : 1;
+    const dir = localDir;
     const oppDir: 1 | -1 = dir === 1 ? -1 : 1;
     if (bloodEnabled) {
-      drawSubtleBloodPool(ctx, dir * 10, -1.5, 16, 4.0, bloodColor, clamp((elapsed - 0.25) / 0.85, 0, 1), 0.38);
+      drawSubtleBloodPool(ctx, dir * 10, -1.5, 16, 4.0, bloodColor, clamp((elapsed - 0.25) / 0.85, 0, 1), 0.42);
     }
-    drawGroundImpactDust(ctx, dir * 8, -1, (elapsed - 0.35) / 0.45, 0.95);
+    drawGroundImpactDust(ctx, dir * 8, -1, (elapsed - 0.35) / 0.45, 1.0);
 
-    const hipX = -dir * 4;
-    const hipY = -5.2;
-    const shoulderX = hipX + dir * 21;
-    const shoulderY = -6.2;
-    const headX = shoulderX + dir * 9.5;
-    const headY = -headR + 1.2;
+    if (corpseVisAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha *= corpseVisAlpha;
+      const hipX = -dir * 4;
+      const hipY = -5.2;
+      const shoulderX = hipX + dir * 21;
+      const shoulderY = -6.2;
+      const headX = shoulderX + dir * 9.5;
+      const headY = -headR + 1.2;
 
-    if (!u.isCrawling) {
-      ctx.lineWidth = legW;
-      drawIKLeg(ctx, hipX, hipY, hipX - dir * 15, -2.6, femurLen, tibiaLen, footLen, 0.38);
-      drawIKLeg(ctx, hipX, hipY, hipX - dir * 8, -2.8, femurLen, tibiaLen, footLen, 0.22);
-    }
-    if (u.type === 'magikill' && visualSkin !== 'classic') {
-      drawMagikillElderRobe(ctx, visualSkin, shoulderX, shoulderY, hipX, hipY, 0, time);
-    }
-    ctx.lineWidth = torsoW;
-    drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, dir * 2.5);
-    ctx.beginPath();
-    ctx.arc(headX, headY, headR, 0, Math.PI * 2);
-    ctx.fill();
-    drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);
+      if (!u.isCrawling) {
+        ctx.lineWidth = legW;
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * 15, -2.6, femurLen, tibiaLen, footLen, 0.38);
+        drawIKLeg(ctx, hipX, hipY, hipX - dir * 8, -2.8, femurLen, tibiaLen, footLen, 0.22);
+      }
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, true);
+      ctx.lineWidth = torsoW;
+      drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, dir * 2.5);
+      drawCorpseTorsoAccessories(ctx, u, visualSkin, hipX, hipY, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit, time, false);
+      ctx.beginPath();
+      ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+      ctx.fill();
+      drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);
 
-    ctx.lineWidth = armW;
-    ctx.strokeStyle = bodyColor;
-    drawIKArm(ctx, shoulderX, shoulderY + 1, shoulderX + dir * 10, -2.5, 13, 12, dir);
-    drawIKArm(ctx, shoulderX - dir * 2, shoulderY + 2, shoulderX - dir * 7, -2.4, 13, 12, oppDir);
-    drawRestingUnitWeapon(ctx, u, visualSkin, headX + dir * 9, -4.2, 1.48);
-    if (isSpeartonClass) {
-      drawDroppedSpeartonShield(ctx, u, visualSkin, hipX - dir * 12, -4.2, 0.35);
+      ctx.lineWidth = armW;
+      ctx.strokeStyle = bodyColor;
+      drawIKArm(ctx, shoulderX, shoulderY + 1, shoulderX + dir * 10, -2.5, 13, 12, dir);
+      drawIKArm(ctx, shoulderX - dir * 2, shoulderY + 2, shoulderX - dir * 7, -2.4, 13, 12, oppDir);
+      drawRestingUnitWeapon(ctx, u, visualSkin, headX + dir * 9, -4.2, 1.48);
+      if (isSpeartonClass) {
+        drawDroppedSpeartonShield(ctx, u, visualSkin, hipX - dir * 12, -4.2, 0.35);
+      }
+      drawStuckBodyArrows(ctx, u, s, headX, headY, isSpeartonClass);
+      ctx.restore();
     }
-    drawStuckBodyArrows(ctx, u, s, headX, headY, isSpeartonClass);
+
+    if (isDissolvingZombie && zombieDissolveP > 0.02) {
+      drawZombieBonePileOverlay(ctx, u, dir * 8, zombieDissolveP, zombieBoneScale);
+    }
   }
   void isMageClass;
   ctx.restore();
@@ -994,6 +2244,7 @@ export function drawDeadStickman(
 
 // ============================================================================
 // IDLE FLOURISH: SWORDWRATH / SPEARTON / GOLDEN SPEARTON ATHLETIC PUSH-UPS!
+// Smoothly blends standing <-> crouch-down <-> full plank push-up reps (`blend` 0..1)!
 // ============================================================================
 
 export function drawPushupFlourish(
@@ -1004,22 +2255,35 @@ export function drawPushupFlourish(
   gearColor: string,
   accentColor: string,
   isGoldUnit: boolean,
-  time: number
+  time: number,
+  blend = 1
 ): void {
+  const b = smoothstep(clamp(blend, 0, 1));
   const isOneArm = (u.type === 'swordwrath' || u.type === 'elite_swordwrath') && u.id % 4 === 0;
   const rep = Math.sin(time * (isOneArm ? 3.8 : 4.4) + u.id) * 0.5 + 0.5;
   const chestLift = 7 + rep * 11;
-  const hipY = -5 - rep * 4.5;
-  const hipX = -10;
-  const shoulderX = 14;
-  const shoulderY = -chestLift;
-  const headX = 24;
-  const headY = shoulderY - 3;
+
+  // Standing idle baseline (b = 0) -> Athletic plank push-up pose (b = 1)
+  const plankHipX = -10;
+  const plankHipY = -5 - rep * 4.5;
+  const plankShX = 14;
+  const plankShY = -chestLift;
+  const plankHeadX = 24;
+  const plankHeadY = plankShY - 3;
+
+  const hipX = lerp(-1.2, plankHipX, b);
+  const hipY = lerp(-28.5, plankHipY, b);
+  const shoulderX = lerp(2.0, plankShX, b);
+  const shoulderY = lerp(-51.5, plankShY, b);
+  const headX = lerp(3.0, plankHeadX, b);
+  const headY = lerp(-62.1, plankHeadY, b);
 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Weapon / shield resting neatly on turf beside the training soldier
+  // Weapon / shield smoothly set down on turf beside the training soldier
+  ctx.save();
+  ctx.globalAlpha *= clamp(b * 1.4, 0, 1);
   if (u.type === 'spearton' || u.type === 'elite_spearton' || u.type === 'golden_spearton') {
     const shTier = u.shieldTier ?? u.armorTier;
     const shieldUrl =
@@ -1032,8 +2296,8 @@ export function drawPushupFlourish(
         : undefined;
     const sImg = shieldUrl ? getLoadedImage(shieldUrl) : null;
     ctx.save();
-    ctx.translate(-32, -8);
-    ctx.rotate(-0.25);
+    ctx.translate(lerp(-6, -32, b), lerp(-22, -8, b));
+    ctx.rotate(-0.25 * b);
     if (sImg) {
       ctx.drawImage(sImg, -12, -14, 24, 28);
     } else {
@@ -1059,8 +2323,8 @@ export function drawPushupFlourish(
       const sh = 30;
       const sw = sh * (swImg.naturalWidth / Math.max(1, swImg.naturalHeight));
       ctx.save();
-      ctx.translate(-17, -4);
-      ctx.rotate(Math.PI * 0.48);
+      ctx.translate(lerp(4, -17, b), lerp(-20, -4, b));
+      ctx.rotate(lerp(0.2, Math.PI * 0.48, b));
       ctx.drawImage(swImg, -sw * 0.5, -sh * 0.5, sw, sh);
       ctx.restore();
     } else {
@@ -1072,15 +2336,19 @@ export function drawPushupFlourish(
       ctx.stroke();
     }
   }
+  ctx.restore();
 
   ctx.strokeStyle = bodyColor;
   ctx.fillStyle = bodyColor;
-  // Straight plank legs with toes resting naturally on turf (ball-of-foot pitch 0.22 rad)
+  // Legs smoothly extend back from standing stance -> plank ball-of-foot support
   ctx.lineWidth = 6.2;
-  drawIKLeg(ctx, hipX, hipY, -34, -2.8, 15.6, 15.6, 5.5, 0.22, 1);
+  drawIKLeg(ctx, hipX, hipY, lerp(-7.5, -34, b), -2.8, 15.6, 15.6, 5.5, 0.22 * b, b > 0.5 ? 1 : -1);
+  if (b < 0.85) {
+    drawIKLeg(ctx, hipX, hipY, lerp(6.8, -32, b), -2.8, 15.6, 15.6, 5.5, 0.22 * b, b > 0.5 ? 1 : -1);
+  }
   // Rigid torso plank
   ctx.lineWidth = 8.4;
-  drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, 1.0);
+  drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, lerp(2.0, 1.0, b));
   // Head
   ctx.beginPath();
   ctx.arc(headX, headY, 7.6, 0, Math.PI * 2);
@@ -1089,11 +2357,29 @@ export function drawPushupFlourish(
   // Pumping 2-bone IK push-up arm(s) (1-arm showoff pose for select Swordwrath!)
   ctx.strokeStyle = bodyColor;
   ctx.lineWidth = 5.5;
-  drawIKArm(ctx, shoulderX, shoulderY + 1, shoulderX + 2, -2.6, 11.5, 11.5, -1);
-  if (isOneArm) {
+  drawIKArm(
+    ctx,
+    shoulderX,
+    shoulderY + 1,
+    lerp(shoulderX + 8, shoulderX + 2, b),
+    lerp(shoulderY + 12, -2.6, b),
+    11.5,
+    11.5,
+    b > 0.45 ? -1 : 1
+  );
+  if (isOneArm && b > 0.65) {
     drawIKArm(ctx, shoulderX - 2, shoulderY + 2, hipX + 2, hipY - 5, 11.5, 11.5, 1);
   } else {
-    drawIKArm(ctx, shoulderX - 2, shoulderY + 2, shoulderX - 1, -2.6, 11.5, 11.5, -1);
+    drawIKArm(
+      ctx,
+      shoulderX - 2,
+      shoulderY + 2,
+      lerp(shoulderX - 5, shoulderX - 1, b),
+      lerp(shoulderY + 14, -2.6, b),
+      11.5,
+      11.5,
+      b > 0.45 ? -1 : 1
+    );
   }
 }
 

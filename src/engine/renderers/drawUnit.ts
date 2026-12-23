@@ -7,8 +7,20 @@ import {
   clamp,
   drawCurvedSpine,
   drawIKLeg,
+  easeInQuad,
+  easeOutCubic,
+  lerp,
   smoothstep,
 } from './kinematics';
+import {
+  GaitConfig,
+  SkeletonPose,
+  UnitPoseState,
+  commitSmoothedSkeleton,
+  drawRigFootDust,
+  sampleBipedalGait,
+  updateUnitRig,
+} from './poseRig';
 import {
   drawArcaneGroundPortal,
   drawRiserDirtMound,
@@ -52,7 +64,7 @@ import {
 } from './zombieUnits';
 
 // ============================================================================
-// MAIN UNIT ENTRY POINT
+// MAIN UNIT ENTRY POINT (WITH PERSISTENT POSE RIG & BIOMECHANICAL GAIT!)
 // ============================================================================
 
 export function drawStickmanUnit(
@@ -90,8 +102,13 @@ export function drawStickmanUnit(
     u.type === 'giant_spearton_dead' ||
     u.type === 'stone_giant';
 
+  const isOrderSpearton =
+    u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton';
+
   const isSwordClass =
     u.type === 'swordwrath' || u.type === 'elite_swordwrath' || u.type === 'clubman' || u.type === 'minion';
+
+  const isPureSwordwrath = u.type === 'swordwrath' || u.type === 'elite_swordwrath';
 
   const isArchidonClass =
     u.type === 'archidon' || u.type === 'golden_archidon' || u.type === 'elite_archidon';
@@ -107,6 +124,26 @@ export function drawStickmanUnit(
     u.type === 'giant_dead' ||
     u.type === 'giant_spearton_dead' ||
     u.type === 'deadkai';
+
+  const walking = u.state === 'move' || u.state === 'return_gold';
+  const isMinerRetreating =
+    u.type === 'miner' &&
+    u.state === 'move' &&
+    u.goldCarried === 0 &&
+    ((u.team === 'player' && u.facing === -1) || (u.team === 'enemy' && u.facing === 1));
+  const isMinion = u.type === 'minion';
+
+  // Step persistent procedural pose rig BEFORE dead check so exact death-frame posture is captured!
+  const rig = updateUnitRig(u, time, {
+    walking,
+    isGiantClass,
+    isZombieClass,
+    isSwordClass,
+    isSpeartonClass,
+    isArchidonClass,
+    isMageClass,
+    isMinerRetreating,
+  });
 
   // Authentic SW:L team body colors (ally = pure jet black, opponent = crimson red)
   const isAlly = flipColors ? u.team === 'enemy' : u.team === 'player';
@@ -175,7 +212,7 @@ export function drawStickmanUnit(
   // Smooth spawn walk-out & death fade alpha
   let alpha = u.spawnFade !== undefined ? u.spawnFade : 1;
   if (u.state === 'dead') {
-    if (u.deathTimer < 0.8) alpha = Math.max(0, u.deathTimer / 0.8);
+    if (u.deathTimer < 0.85) alpha = Math.max(0, u.deathTimer / 0.85);
   }
 
   ctx.save();
@@ -186,8 +223,9 @@ export function drawStickmanUnit(
 
   // Ground shadow ellipse (scales cleanly with jump altitude & unit class)
   if (u.state !== 'dead' || u.deathKind !== 'smoke') {
-    const shadowScale = Math.max(0.42, 1 - u.jumpZ / 260);
-    const shadowRx = (isGiantClass ? 28 : 20) * s * shadowScale;
+    const shadowScale = Math.max(0.36, 1 - u.jumpZ / 250);
+    const deadWide = u.state === 'dead' ? 1.24 : 1.0;
+    const shadowRx = (isGiantClass ? 28 : 20) * s * shadowScale * deadWide;
     const shadowRy = (isGiantClass ? 7.8 : 5.8) * s * shadowScale;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
     ctx.beginPath();
@@ -247,7 +285,7 @@ export function drawStickmanUnit(
 
   ctx.globalAlpha = alpha;
 
-  // ---- ALL 6 AUTHENTIC SW:L DEATH ANIMATIONS ----
+  // ---- REALISTIC ARTICULATED DEATH ANIMATIONS (WITH SEAMLESS START-POSE TRANSITION!) ----
   if (u.state === 'dead') {
     drawDeadStickman(
       ctx,
@@ -274,9 +312,9 @@ export function drawStickmanUnit(
   // ---- WORLD-SPACE PRE-BODY AURAS (Rage afterimages & Crimson Madness Halo) ----
   drawWorldSpacePreBodyFX(ctx, u, screenX, baseY, s, time, visualSkin, isGiantClass);
 
-  const landingDur = u.type === 'swordwrath' || u.type === 'elite_swordwrath' ? 0.16 : 0.22;
+  const landingDur = isPureSwordwrath ? 0.16 : 0.22;
   const landingP = (u.landingTimer || 0) > 0 ? clamp(1 - (u.landingTimer || 0) / landingDur, 0, 1) : 0;
-  const crawlDropP = (u.crawlDropTimer || 0) > 0 ? clamp(1 - (u.crawlDropTimer || 0) / 0.32, 0, 1) : 1;
+  const crawlDropP = (u.crawlDropTimer || 0) > 0 ? clamp(1 - (u.crawlDropTimer || 0) / 0.34, 0, 1) : 1;
   const roarP = (u.roarTimer || 0) > 0 ? clamp(1 - (u.roarTimer || 0) / 0.9, 0, 1) : 0;
 
   // ---- CRAWLING DEAD (Persistent `u.isCrawling` or `state === 'crawling'`!) ----
@@ -293,20 +331,17 @@ export function drawStickmanUnit(
     return;
   }
 
-  // ---- ICONIC IDLE FLOURISHES (Swordwrath / Spearton / Golden Spearton Push-ups!) ----
+  // ---- SMOOTHLY BLENDED ATHLETIC PUSH-UP FLOURISH (Drop down <-> Reps <-> Stand back up!) ----
   if (
+    rig.pushupBlend > 0.12 &&
+    (isPureSwordwrath || isOrderSpearton) &&
     u.state === 'idle' &&
-    u.idleFlourish === 'pushup' &&
-    (u.type === 'swordwrath' ||
-      u.type === 'elite_swordwrath' ||
-      u.type === 'spearton' ||
-      u.type === 'elite_spearton' ||
-      u.type === 'golden_spearton')
+    !u.isBlocking
   ) {
     ctx.save();
     ctx.translate(screenX, baseY);
     ctx.scale(u.facing * s, s);
-    drawPushupFlourish(ctx, u, visualSkin, bodyColor, gearColor, accentColor, isGoldUnit, time);
+    drawPushupFlourish(ctx, u, visualSkin, bodyColor, gearColor, accentColor, isGoldUnit, time, rig.pushupBlend);
     ctx.restore();
     drawWorldSpacePostBodyFX(ctx, u, screenX, baseY, s, time, visualSkin, isGiantClass);
     ctx.restore();
@@ -314,31 +349,31 @@ export function drawStickmanUnit(
     return;
   }
 
-  // ---- AUTHENTIC STICK WAR: LEGACY 70px PROPORTIONS & KINEMATICS ----
+  // ---- AUTHENTIC STICK WAR: LEGACY 70px PROPORTIONS & FLUID KINEMATICS ----
   ctx.save();
   ctx.translate(screenX, baseY);
 
-  // Dynamic aerial body pitch on Pouncer Dead leap & Swordwrath Leap Slash!
   const isLeaping = u.state === 'leap';
   const isPouncing = u.state === 'pouncing';
   const leapP = isLeaping ? u.attackAnimProgress : 0;
 
+  // Dynamic aerial body pitch on Pouncer/Riser leap & Swordwrath Leap Slash!
   if (isPouncing && u.jumpZ > 3) {
-    const pitch = clamp(Math.atan2(-u.jumpVz, Math.max(55, Math.abs(u.vx))), -0.78, 0.78);
+    const pitch = clamp(Math.atan2(-u.jumpVz, Math.max(55, Math.abs(u.vx))), -0.82, 0.82);
     ctx.translate(0, -28 * s);
     ctx.rotate(pitch * u.facing);
     ctx.translate(0, 28 * s);
   } else if (isLeaping) {
-    // Smooth ease-out back to upright over leapP 0.85..1.0 instead of hard-snapping at jumpZ <= 3!
+    // Athletic jump arc: lean back on takeoff -> tuck forward at apex -> plunge strike -> smooth upright absorb!
     const rawPitch =
-      leapP < 0.25
-        ? -0.22 * (leapP / 0.25)
-        : leapP < 0.62
-        ? -0.22 + 0.56 * ((leapP - 0.25) / 0.37)
-        : leapP < 0.85
-        ? 0.34 + 0.14 * ((leapP - 0.62) / 0.23)
-        : 0.48 * (1 - smoothstep((leapP - 0.85) / 0.15));
-    const leapPitch = u.jumpZ > 3 || leapP >= 0.85 ? rawPitch : 0;
+      leapP < 0.22
+        ? -0.26 * easeOutCubic(leapP / 0.22)
+        : leapP < 0.56
+        ? lerp(-0.26, 0.34, smoothstep((leapP - 0.22) / 0.34))
+        : leapP < 0.84
+        ? lerp(0.34, 0.52, easeInQuad((leapP - 0.56) / 0.28))
+        : 0.52 * (1 - smoothstep((leapP - 0.84) / 0.16));
+    const leapPitch = u.jumpZ > 3 || leapP >= 0.84 ? rawPitch : 0;
     if (Math.abs(leapPitch) > 0.001) {
       ctx.translate(0, -30 * s);
       ctx.rotate(leapPitch * u.facing);
@@ -348,39 +383,8 @@ export function drawStickmanUnit(
 
   ctx.scale(u.facing * s, s);
 
-  const walking = u.state === 'move' || u.state === 'return_gold';
-  const isMinerRetreating =
-    u.type === 'miner' &&
-    u.state === 'move' &&
-    u.goldCarried === 0 &&
-    ((u.team === 'player' && u.facing === -1) || (u.team === 'enemy' && u.facing === 1));
-  const isMinion = u.type === 'minion';
-
-  const strideFreq = isGiantClass
-    ? 0.064
-    : isMinion
-    ? 0.135
-    : u.type === 'pouncer_dead'
-    ? 0.118
-    : isZombieClass
-    ? 0.078
-    : isMinerRetreating
-    ? 0.125
-    : isSwordClass
-    ? 0.105
-    : 0.088;
   const isStunned = u.state === 'stunned';
   const isFrozen = u.freezeTimer > 0;
-  const effSpeed =
-    !walking || isFrozen || isStunned
-      ? 0
-      : u.effectiveMoveSpeed !== undefined
-      ? u.effectiveMoveSpeed
-      : u.moveSpeed;
-  const walkPhase = u.animTime * (effSpeed * strideFreq);
-  const walkCycle = walking && effSpeed > 0.1 ? Math.sin(walkPhase) : 0;
-  const breathe = isFrozen ? 0 : Math.sin(u.animTime * 3.1 + u.id) * 1.05;
-
   const atkP = u.state === 'attack' || isLeaping ? u.attackAnimProgress : 0;
   const isGiantStomp = isGiantClass && (u.earthquakeAnimTimer || 0) > 0;
   const giantStompP = isGiantStomp ? clamp(1 - (u.earthquakeAnimTimer || 0) / 0.72, 0, 1) : 0;
@@ -394,11 +398,15 @@ export function drawStickmanUnit(
     ? clamp((4.0 - u.headbuttCooldown) / 0.45, 0, 1)
     : 0;
 
-  // Spearton Spear Throw windup & hurl — GameEngine increments UP 0.001 -> 1.0!
+  // Spearton Spear Throw windup & hurl (0..1)
   const spearThrowActive = isSpeartonClass && (u.spearThrowAnim || 0) > 0;
   const spearThrowP = spearThrowActive ? clamp(u.spearThrowAnim || 0, 0, 1) : 0;
 
-  // Summon ritual timer — GameEngine increments UP 0.001 -> 1.0!
+  // Killer impale-lift & violent whip-fling follow-through (0..1 over 0.46s!)
+  const flingActive = (u.flingAnimTimer || 0) > 0 && (isOrderSpearton || u.type === 'native_spearman') && u.hasSpear;
+  const flingP = flingActive ? clamp(1 - (u.flingAnimTimer || 0) / 0.46, 0, 1) : 0;
+
+  // Summon ritual timer (0..1)
   const isSummoning =
     (u.type === 'magikill' || u.type === 'deadkai' || u.type === 'kai_rider') && (u.summonAnim || 0) > 0;
   const summonP = isSummoning ? clamp(u.summonAnim || 0, 0, 1) : 0;
@@ -407,18 +415,25 @@ export function drawStickmanUnit(
   const isDepositing = u.type === 'miner' && (u.depositAnimTimer || 0) > 0;
   const depositP = isDepositing ? clamp(1 - (u.depositAnimTimer || 0) / 0.35, 0, 1) : 0;
 
-  // UC Selection Salute (subtle chest lift & arm raise during ucSelectTimer > 0)
+  // UC Selection Salute
   const ucSaluteP =
     u.ucSelectTimer && u.ucSelectTimer > 0 && (u.state === 'idle' || walking) && !u.isBlocking
       ? Math.sin(clamp(u.ucSelectTimer / 0.48, 0, 1) * Math.PI)
       : 0;
 
-  const stunWobble = isStunned ? Math.sin(time * 15 + u.id) * 3.4 : 0;
-  // Crisp directional recoil stagger on hit instead of flat solid whiteout!
-  const flinchIntensity = u.hitFlashTimer > 0 ? clamp(u.hitFlashTimer / 0.14, 0, 1) : 0;
-  const flinchX = -4.2 * flinchIntensity;
+  // Organic breathing & low-HP fatigue heave
+  const hpRatio = clamp(u.hp / Math.max(1, u.maxHp), 0, 1);
+  const breathAmp = (isGiantClass ? 1.55 : 1.05) * (1 + (1 - hpRatio) * 0.45);
+  const breathe = isFrozen ? 0 : Math.sin(rig.breathPhase) * breathAmp;
+  const idleSwayX = isFrozen || walking ? 0 : Math.sin(rig.breathPhase * 0.5) * (isGiantClass ? 1.1 : 0.65);
 
-  // Miner pickaxe chop cycle synced directly to `mineSwingDur` (UC) or normalized `mineProgress` 0..1 (AI)!
+  // Stun dizzy sway + spring-damped directional hit flinch!
+  const stunWobble = isStunned ? Math.sin(time * 13.5 + u.id) * 4.2 : 0;
+  const flinchSpringX = clamp(rig.hitSpring, -1.8, 1.8) * 5.2;
+  const flinchKneeDrop = Math.min(4.2, Math.abs(rig.hitSpring) * 2.4);
+  const shieldKickX = clamp(rig.shieldSpring, -1.4, 0.4) * 3.8;
+
+  // Miner pickaxe chop cycle
   const isMinerActivelyMining =
     u.type === 'miner' && (u.state === 'mine' || (u.mineAnimTimer || 0) > 0);
   let mineCycle = 0;
@@ -431,188 +446,300 @@ export function drawStickmanUnit(
     }
   }
 
+  // ---- BIOMECHANICAL GAIT CONFIGURATION PER UNIT CLASS ----
+  const loco = rig.locoBlend;
+  const run = rig.runBlend;
+  const blk = rig.blockBlend;
+  const backpedal = rig.backpedalBlend;
+
+  const gaitCfg: GaitConfig = isGiantClass
+    ? {
+        strideFwd: 14.5,
+        strideBack: 13.0,
+        liftAmp: 7.4,
+        hipBobWalk: 2.5,
+        hipBobRun: 3.4,
+        asymmetry: isZombieClass ? 0.34 : 0,
+        heavyWeight: 1.0,
+        stanceWidth: 9.0,
+      }
+    : isPureSwordwrath
+    ? {
+        strideFwd: lerp(12.2, 16.2, run),
+        strideBack: lerp(11.4, 15.2, run),
+        liftAmp: lerp(5.4, 8.6, run),
+        hipBobWalk: 1.7,
+        hipBobRun: 3.5,
+        asymmetry: 0,
+        heavyWeight: 0.15,
+        stanceWidth: lerp(7.6, 9.8, blk),
+      }
+    : isMinion
+    ? {
+        strideFwd: 12.0,
+        strideBack: 11.2,
+        liftAmp: 7.4,
+        hipBobWalk: 2.2,
+        hipBobRun: 3.6,
+        asymmetry: 0.12,
+        heavyWeight: 0,
+        stanceWidth: 6.8,
+      }
+    : u.type === 'pouncer_dead'
+    ? {
+        strideFwd: 14.6,
+        strideBack: 13.8,
+        liftAmp: 9.2,
+        hipBobWalk: 2.8,
+        hipBobRun: 4.5,
+        asymmetry: 0,
+        heavyWeight: 0.1,
+        stanceWidth: 8.6,
+      }
+    : isOrderSpearton
+    ? {
+        strideFwd: lerp(lerp(11.0, 14.8, run), 7.6, blk),
+        strideBack: lerp(lerp(10.2, 14.0, run), 6.8, blk),
+        liftAmp: lerp(lerp(4.8, 7.6, run), 2.8, blk),
+        hipBobWalk: lerp(1.6, 0.85, blk),
+        hipBobRun: 3.1,
+        asymmetry: 0,
+        heavyWeight: lerp(0.45, 0.65, blk),
+        stanceWidth: lerp(7.2, 11.6, blk),
+      }
+    : isMageClass
+    ? {
+        strideFwd: 8.6,
+        strideBack: 8.0,
+        liftAmp: 2.8,
+        hipBobWalk: 1.1,
+        hipBobRun: 1.6,
+        asymmetry: 0,
+        heavyWeight: 0.1,
+        stanceWidth: 6.0,
+      }
+    : isZombieClass
+    ? {
+        strideFwd: u.type === 'riser_dead' ? 11.2 : 9.8,
+        strideBack: u.type === 'riser_dead' ? 10.2 : 8.8,
+        liftAmp: u.type === 'riser_dead' ? 4.8 : 3.6,
+        hipBobWalk: 1.9,
+        hipBobRun: 2.6,
+        asymmetry: u.type === 'riser_dead' ? 0.28 : 0.48,
+        heavyWeight: u.type === 'spearton_dead' ? 0.5 : 0.2,
+        stanceWidth: 6.6,
+      }
+    : u.type === 'miner'
+    ? {
+        strideFwd: isMinerRetreating ? 14.4 : u.state === 'return_gold' ? 10.6 : 11.6,
+        strideBack: isMinerRetreating ? 13.4 : u.state === 'return_gold' ? 9.8 : 10.6,
+        liftAmp: isMinerRetreating ? 7.6 : u.state === 'return_gold' ? 3.8 : 4.8,
+        hipBobWalk: 1.7,
+        hipBobRun: 3.0,
+        asymmetry: 0,
+        heavyWeight: u.goldCarried > 0 ? 0.35 : 0.1,
+        stanceWidth: 6.8,
+      }
+    : {
+        strideFwd: 12.6,
+        strideBack: 11.6,
+        liftAmp: 5.5,
+        hipBobWalk: 1.7,
+        hipBobRun: 2.9,
+        asymmetry: 0,
+        heavyWeight: 0.12,
+        stanceWidth: isArchidonClass ? 7.4 : 6.8,
+      };
+
+  // Sample realistic gait cycle!
+  const baseHipX = -1.2 + flinchSpringX * 0.42 + shieldKickX * 0.35 + idleSwayX;
+  const gait = sampleBipedalGait(rig, baseHipX, gaitCfg);
+  const walkCycle = gait.armSwing; // -1..+1 smooth locomotion arm/prop cycle (0 when idle!)
+
+  // ---- EXPRESSIVE PER-CLASS TORSO LEAN, HEAD PITCH & CROUCH ----
+  // 1. Miner lean (heavy overhead hoist -> crisp chop -> deposit heave -> hauling/fleeing)
   const minerTorsoLean =
     isMinerActivelyMining
-      ? mineCycle < 0.38
-        ? -4.0 * (mineCycle / 0.38)
+      ? mineCycle < 0.36
+        ? -4.8 * smoothstep(mineCycle / 0.36)
         : mineCycle < 0.52
-        ? -4.0 + 12.5 * ((mineCycle - 0.38) / 0.14)
+        ? lerp(-4.8, 9.6, easeInQuad((mineCycle - 0.36) / 0.16))
         : mineCycle < 0.66
-        ? 8.5
-        : 8.5 * (1 - (mineCycle - 0.66) / 0.34)
+        ? 9.6 - Math.sin((mineCycle - 0.52) * 45) * 0.8
+        : 9.6 * (1 - smoothstep((mineCycle - 0.66) / 0.34))
       : isDepositing
-      ? Math.sin(depositP * Math.PI) * 9.5
-      : isMinerRetreating
-      ? 9.0
-      : u.type === 'miner' && u.state === 'return_gold'
-      ? 6.2
+      ? Math.sin(depositP * Math.PI) * 10.2
+      : u.type === 'miner'
+      ? lerp(u.state === 'return_gold' ? 6.6 : 0, 9.6, isMinerRetreating ? loco : 0) +
+        (u.state === 'return_gold' ? gait.torsoTwistBob * 0.7 : 0)
       : 0;
 
-  // Giant / Boss Club Smash & Corpse Slam (synced to ground strike at ap = 0.62!) & Stomp (touchdown p = 0.56!)
+  // 2. Giant / Boss Smash, Corpse Slam, Stomp & Roar torso arc
   const giantAtkLean =
     isGiantClass && u.state === 'attack'
       ? atkP < 0.38
-        ? -8.5 * smoothstep(atkP / 0.38)
+        ? -9.8 * smoothstep(atkP / 0.38)
         : atkP < 0.62
-        ? -8.5 + 20.0 * ((atkP - 0.38) / 0.24)
-        : atkP < 0.72
-        ? 11.5
-        : 11.5 * (1 - (atkP - 0.72) / 0.28)
+        ? lerp(-9.8, 12.8, easeInQuad((atkP - 0.38) / 0.24))
+        : atkP < 0.74
+        ? 12.8 + Math.sin((atkP - 0.62) * 80) * 1.1
+        : 12.8 * (1 - smoothstep((atkP - 0.74) / 0.26))
       : isGiantStomp
       ? giantStompP < 0.42
-        ? -7.5 * smoothstep(giantStompP / 0.42)
+        ? -8.4 * smoothstep(giantStompP / 0.42)
         : giantStompP < 0.56
-        ? -7.5 + 14.0 * ((giantStompP - 0.42) / 0.14)
-        : 6.5 * (1 - (giantStompP - 0.56) / 0.44)
+        ? lerp(-8.4, 7.6, easeInQuad((giantStompP - 0.42) / 0.14))
+        : 7.6 * (1 - smoothstep((giantStompP - 0.56) / 0.44))
+      : isGiantClass && roarP > 0
+      ? -8.5 * Math.sin(roarP * Math.PI)
       : u.type === 'kai_rider' && isSummoning
-      ? 9.0 * Math.sin(summonP * Math.PI)
+      ? 9.6 * Math.sin(summonP * Math.PI)
       : 0;
 
-  // Order Spearton Running vs Walking vs Shield-Wall vs Block-Attack vs Headbutt vs Spear Throw!
-  const isOrderSpearton =
-    u.type === 'spearton' || u.type === 'golden_spearton' || u.type === 'elite_spearton';
-  const speartonRunning =
-    isOrderSpearton && walking && !u.isBlocking && !isHeadbutt && !spearThrowActive && (u.effectiveMoveSpeed ?? u.moveSpeed) > 96;
-  const speartonBlockWalking = isOrderSpearton && walking && u.isBlocking && !isHeadbutt && !spearThrowActive;
+  // 3. Spearton / Native Spearman lean across ALL actions (including Impale-Fling!)
   const speartonBlockAttacking = isOrderSpearton && u.isBlocking && u.state === 'attack' && !isHeadbutt && !spearThrowActive;
-
-  // 1:1 SW:L Spearton torso lean across all 9 actions
-  const speartonLean = isHeadbutt
-    ? hbP < 0.26
-      ? -7.8 * smoothstep(hbP / 0.26)
-      : hbP < 0.50
-      ? -7.8 + 25.0 * smoothstep((hbP - 0.26) / 0.24)
-      : 17.2 * (1 - smoothstep((hbP - 0.50) / 0.50))
-    : spearThrowActive
-    ? spearThrowP < 0.44
-      ? -9.5 * smoothstep(spearThrowP / 0.44)
-      : spearThrowP < 0.58
-      ? -9.5 + 22.0 * ((spearThrowP - 0.44) / 0.14)
-      : 12.5 * (1 - smoothstep((spearThrowP - 0.58) / 0.42))
-    : speartonBlockAttacking
-    ? atkP < 0.28
-      ? 2.2 - 1.8 * smoothstep(atkP / 0.28)
-      : atkP < 0.52
-      ? 0.4 + 6.4 * ((atkP - 0.28) / 0.24)
-      : 6.8 - 4.6 * smoothstep((atkP - 0.52) / 0.48)
-    : isSpeartonClass && u.state === 'attack'
-    ? atkP < 0.28
-      ? -4.6 * smoothstep(atkP / 0.28)
-      : atkP < 0.50
-      ? -4.6 + (u.attackVariant === 1 ? 15.2 : 12.4) * ((atkP - 0.28) / 0.22)
-      : (u.attackVariant === 1 ? 10.6 : 7.8) * (1 - smoothstep((atkP - 0.50) / 0.50))
-    : speartonRunning
-    ? 6.8 + Math.sin(walkPhase * 2) * 1.1
-    : speartonBlockWalking
-    ? 3.8 + Math.sin(walkPhase * 2) * 0.7
-    : isOrderSpearton && u.isBlocking
-    ? 3.2
+  const speartonFlingLean = flingActive
+    ? flingP < 0.52
+      ? lerp(6.8, 9.2, smoothstep(flingP / 0.52)) // leaning into lifted impaled enemy
+      : flingP < 0.76
+      ? lerp(9.2, -5.8, easeOutCubic((flingP - 0.52) / 0.24)) // violent heave-back whip fling!
+      : lerp(-5.8, 0, smoothstep((flingP - 0.76) / 0.24))
     : 0;
 
-  // Swordwrath / Clubman / Minion 1:1 SW:L crouched sprint, block brace, leap dive & 3-hit combo lunge
-  const isPureSwordwrath = u.type === 'swordwrath' || u.type === 'elite_swordwrath';
-  const swordBlockRecoil =
-    isPureSwordwrath && (u.shieldRecoilTimer || 0) > 0 ? clamp((u.shieldRecoilTimer || 0) / 0.16, 0, 1) : 0;
+  const speartonLean = isHeadbutt
+    ? hbP < 0.26
+      ? -8.6 * smoothstep(hbP / 0.26)
+      : hbP < 0.50
+      ? lerp(-8.6, 18.2, easeInQuad((hbP - 0.26) / 0.24))
+      : 18.2 * (1 - smoothstep((hbP - 0.50) / 0.50))
+    : spearThrowActive
+    ? spearThrowP < 0.44
+      ? -10.5 * smoothstep(spearThrowP / 0.44)
+      : spearThrowP < 0.58
+      ? lerp(-10.5, 13.6, easeInQuad((spearThrowP - 0.44) / 0.14))
+      : 13.6 * (1 - smoothstep((spearThrowP - 0.58) / 0.42))
+    : flingActive
+    ? speartonFlingLean
+    : speartonBlockAttacking
+    ? atkP < 0.28
+      ? lerp(3.4, 0.4, smoothstep(atkP / 0.28))
+      : atkP < 0.52
+      ? lerp(0.4, 8.0, easeInQuad((atkP - 0.28) / 0.24))
+      : lerp(8.0, 3.4, smoothstep((atkP - 0.52) / 0.48))
+    : (isSpeartonClass || u.type === 'native_spearman') && u.state === 'attack'
+    ? atkP < 0.28
+      ? -5.4 * smoothstep(atkP / 0.28)
+      : atkP < 0.50
+      ? lerp(-5.4, u.attackVariant === 1 ? 12.0 : 9.2, easeInQuad((atkP - 0.28) / 0.22))
+      : (u.attackVariant === 1 ? 12.0 : 9.2) * (1 - smoothstep((atkP - 0.50) / 0.50))
+    : isOrderSpearton
+    ? lerp(0, lerp(2.2, 8.2, run), loco * (1 - blk)) + blk * (3.4 + loco * 1.4) + gait.torsoTwistBob * 0.55
+    : 0;
+
+  // 4. Swordwrath / Clubman / Minion smooth walk <-> sprint <-> block <-> 3-hit combo <-> leap lean
+  const swordMoveLean = isMinion
+    ? lerp(3.0, 7.6, loco) + gait.torsoTwistBob * 0.7
+    : isPureSwordwrath
+    ? lerp(3.2, lerp(7.4, 12.4, run), loco) + gait.torsoTwistBob * 0.65
+    : lerp(2.4, lerp(6.8, 10.4, run), loco) + gait.torsoTwistBob * 0.6;
+
   const swordLean =
-    isPureSwordwrath && u.state === 'leap'
-      ? atkP < 0.48
-        ? 5.5 + 4.0 * smoothstep(atkP / 0.48)
+    isPureSwordwrath && isLeaping
+      ? atkP < 0.46
+        ? lerp(5.0, 10.2, smoothstep(atkP / 0.46))
         : atkP < 0.80
-        ? 9.5 + 3.2 * ((atkP - 0.48) / 0.32)
-        : 12.7 * (1 - smoothstep((atkP - 0.80) / 0.20)) + 3.2 * smoothstep((atkP - 0.80) / 0.20)
-      : isPureSwordwrath && u.isBlocking
-      ? -1.6 - swordBlockRecoil * 4.0
+        ? lerp(10.2, 14.2, easeInQuad((atkP - 0.46) / 0.34))
+        : lerp(14.2, 3.4, smoothstep((atkP - 0.80) / 0.20))
       : isSwordClass && u.state === 'attack'
       ? u.attackVariant === 1
         ? atkP < 0.28
-          ? 3.8 * smoothstep(atkP / 0.28)
-          : atkP < 0.56
-          ? 3.8 + 4.4 * ((atkP - 0.28) / 0.28)
-          : 8.2 * (1 - smoothstep((atkP - 0.56) / 0.44)) + 2.8 * smoothstep((atkP - 0.56) / 0.44)
+          ? 4.6 * smoothstep(atkP / 0.28)
+          : atkP < 0.54
+          ? lerp(4.6, 9.8, easeInQuad((atkP - 0.28) / 0.26))
+          : lerp(9.8, 3.0, smoothstep((atkP - 0.54) / 0.46))
         : u.attackVariant === 2
         ? atkP < 0.30
-          ? -5.0 * smoothstep(atkP / 0.30)
-          : atkP < 0.58
-          ? -5.0 + 17.6 * ((atkP - 0.30) / 0.28)
-          : 12.6 * (1 - smoothstep((atkP - 0.58) / 0.42)) + 2.8 * smoothstep((atkP - 0.58) / 0.42)
+          ? -6.2 * smoothstep(atkP / 0.30)
+          : atkP < 0.56
+          ? lerp(-6.2, 14.4, easeInQuad((atkP - 0.30) / 0.26))
+          : lerp(14.4, 3.0, smoothstep((atkP - 0.56) / 0.44))
         : atkP < 0.28
-        ? -4.2 * smoothstep(atkP / 0.28)
-        : atkP < 0.56
-        ? -4.2 + 14.8 * ((atkP - 0.28) / 0.28)
-        : 10.6 * (1 - smoothstep((atkP - 0.56) / 0.44)) + 2.8 * smoothstep((atkP - 0.56) / 0.44)
-      : isSwordClass && walking
-      ? isMinion
-        ? 5.5 + Math.sin(walkPhase * 2) * 1.4
-        : isPureSwordwrath && (u.rageTimer > 0 || (u.effectiveMoveSpeed ?? u.moveSpeed) >= 95)
-        ? 11.4 + Math.sin(walkPhase * 2) * 1.4
-        : 8.4 + Math.sin(walkPhase * 2) * 0.9
+        ? -5.0 * smoothstep(atkP / 0.28)
+        : atkP < 0.54
+        ? lerp(-5.0, 11.8, easeInQuad((atkP - 0.28) / 0.26))
+        : lerp(11.8, 3.0, smoothstep((atkP - 0.54) / 0.46))
       : isSwordClass
-      ? 3.2
+      ? lerp(swordMoveLean, -1.8 + shieldKickX * 0.8, blk)
       : 0;
 
-  // Magikill / Meric / Deadkai elder cast lean (raise high -> firm ground slam!)
+  // 5. Magikill / Meric / Deadkai elder cast lean
   const mageLean =
     isMageClass && u.state === 'attack'
       ? atkP < 0.38
-        ? -5.5 * smoothstep(atkP / 0.38)
+        ? -6.2 * smoothstep(atkP / 0.38)
         : atkP < 0.54
-        ? -5.5 + 12.5 * ((atkP - 0.38) / 0.16)
-        : 7.0 * (1 - (atkP - 0.54) / 0.46)
+        ? lerp(-6.2, 8.2, easeInQuad((atkP - 0.38) / 0.16))
+        : 8.2 * (1 - smoothstep((atkP - 0.54) / 0.46))
       : isMageClass && isSummoning
-      ? -3.5 * Math.sin(summonP * Math.PI)
+      ? -4.2 * Math.sin(summonP * Math.PI)
+      : isMageClass
+      ? loco * 2.4 + gait.torsoTwistBob * 0.4
       : 0;
 
-  // Zombie shamble & Toxic Dead spit lean
+  // 6. Zombie shamble & Toxic Dead chest-rip + spit whip lean
   const zombieLean =
     u.type === 'toxic_dead' && u.state === 'attack'
-      ? atkP < 0.4
-        ? -9.5 * (atkP / 0.4)
-        : atkP < 0.62
-        ? -9.5 + 20.0 * ((atkP - 0.4) / 0.22)
-        : 10.5 * (1 - (atkP - 0.62) / 0.38)
+      ? atkP < 0.34
+        ? 4.5 * smoothstep(atkP / 0.34) // hunch inward ripping chest
+        : atkP < 0.44
+        ? lerp(4.5, -10.5, smoothstep((atkP - 0.34) / 0.10)) // rear back to hurl!
+        : atkP < 0.64
+        ? lerp(-10.5, 11.8, easeInQuad((atkP - 0.44) / 0.20)) // violent whip forward
+        : 11.8 * (1 - smoothstep((atkP - 0.64) / 0.36))
       : isZombieClass && u.state === 'attack'
-      ? atkP < 0.3
-        ? -2.8 * (atkP / 0.3)
-        : atkP < 0.58
-        ? -2.8 + 9.8 * ((atkP - 0.3) / 0.28)
-        : 7.0 * (1 - (atkP - 0.58) / 0.42)
-      : isZombieClass && walking
-      ? 4.4 + Math.sin(walkPhase) * 2.4
+      ? atkP < 0.30
+        ? -3.8 * smoothstep(atkP / 0.30)
+        : atkP < 0.56
+        ? lerp(-3.8, 8.6, easeInQuad((atkP - 0.30) / 0.26))
+        : 8.6 * (1 - smoothstep((atkP - 0.56) / 0.44))
+      : isZombieClass
+      ? loco * (u.type === 'pouncer_dead' ? 6.5 : 4.2) + gait.torsoTwistBob * 0.95
       : 0;
 
-  // Archidon draw brace & slight release recoil
-  const archidonAiming = isArchidonClass && (u.state === 'attack' || u.isUserControlled);
+  // 7. Archidon smooth aim brace, draw lean, shot recoil & cautious backpedal lean
   const archAimAngle = isArchidonClass ? u.aimAngle ?? 0.12 : 0;
   const archidonLean =
     isArchidonClass && u.state === 'attack'
       ? atkP < 0.44
-        ? -2.2 * Math.min(1, atkP / 0.32)
+        ? -2.8 * smoothstep(atkP / 0.34)
         : atkP < 0.58
-        ? -2.2 + 3.4 * ((atkP - 0.44) / 0.14)
-        : 1.2 * (1 - (atkP - 0.58) / 0.42)
+        ? lerp(-2.8, 1.8, easeOutCubic((atkP - 0.44) / 0.14))
+        : 1.8 * (1 - smoothstep((atkP - 0.58) / 0.42))
+      : isArchidonClass
+      ? lerp(loco * (3.2 + run * 2.8), -3.2, backpedal) - (u.bowDraw || 0) * 2.2
       : 0;
 
   const baseHunch =
     u.type === 'magikill'
       ? 8.5
       : u.type === 'deadkai'
-      ? 7.0
+      ? 7.2
       : u.type === 'meric'
       ? 2.2
       : isGiantClass
-      ? 9.0
+      ? 9.2
       : isMinion
       ? 11.5
       : u.type === 'pouncer_dead'
       ? isPouncing
-        ? 16.0
-        : 12.5
+        ? 16.5
+        : 12.6
       : isZombieClass
-      ? 6.5
+      ? 6.6
       : isLeaping
-      ? leapP < 0.52
+      ? leapP < 0.50
         ? 8.5
-        : 14.5
+        : 15.0
       : 2.5;
 
   const hunch =
@@ -625,138 +752,307 @@ export function drawStickmanUnit(
     zombieLean +
     archidonLean +
     stunWobble +
-    flinchX -
-    ucSaluteP * 2.0;
+    flinchSpringX +
+    shieldKickX * 0.6 -
+    ucSaluteP * 2.2;
 
   const isKneelingSummon = (u.type === 'deadkai' || u.type === 'kai_rider') && isSummoning;
-  const kneelDrop = isKneelingSummon ? Math.sin(summonP * Math.PI) * 12.5 : 0;
+  const kneelDrop = isKneelingSummon ? Math.sin(summonP * Math.PI) * 12.8 : 0;
+  const landingCrouch = landingP > 0 ? Math.sin(landingP * Math.PI) * 10.2 : 0;
 
-  const landingCrouch = landingP > 0 ? Math.sin(landingP * Math.PI) * 9.5 : 0;
   const speartonActionCrouch = isHeadbutt
     ? hbP < 0.26
-      ? 4.2 * smoothstep(hbP / 0.26)
+      ? 4.6 * smoothstep(hbP / 0.26)
       : hbP < 0.52
-      ? 4.2 + 5.8 * smoothstep((hbP - 0.26) / 0.26)
-      : 10.0 * (1 - smoothstep((hbP - 0.52) / 0.48))
+      ? lerp(4.6, 10.6, smoothstep((hbP - 0.26) / 0.26))
+      : 10.6 * (1 - smoothstep((hbP - 0.52) / 0.48))
     : spearThrowActive
-    ? 4.8 * Math.sin(spearThrowP * Math.PI)
-    : speartonRunning
-    ? 3.4
+    ? 5.2 * Math.sin(spearThrowP * Math.PI)
+    : flingActive
+    ? flingP < 0.52
+      ? 3.8 * smoothstep(flingP / 0.52)
+      : 3.8 * (1 - smoothstep((flingP - 0.52) / 0.48))
     : isOrderSpearton && u.state === 'attack' && !u.isBlocking
-    ? (u.attackVariant === 1 ? 5.2 : 2.6) * Math.sin(atkP * Math.PI)
+    ? (u.attackVariant === 1 ? 5.8 : 2.8) * Math.sin(atkP * Math.PI)
+    : isOrderSpearton
+    ? run * (1 - blk) * 3.8
     : 0;
+
+  const swordAttackCrouch =
+    isSwordClass && u.state === 'attack'
+      ? u.attackVariant === 1
+        ? atkP < 0.34
+          ? 6.4 * smoothstep(atkP / 0.34) // crouch low before rising uppercut!
+          : 6.4 * (1 - smoothstep((atkP - 0.34) / 0.30))
+        : (u.attackVariant === 2 ? 4.8 : 2.8) * Math.sin(atkP * Math.PI)
+      : 0;
+
   const crouch =
-    (u.type === 'pouncer_dead' ? (isPouncing ? 9 : walking ? 8.5 + Math.abs(walkCycle) * 2.5 : 7.5) : 0) +
-    (u.isBlocking && !isMinion ? (isSpeartonClass ? (speartonBlockWalking ? 9.0 : 9.6) : 5.0) : 0) +
+    (u.type === 'pouncer_dead' ? (isPouncing ? 9.5 : 7.4 + loco * 2.6) : 0) +
+    blk * (isSpeartonClass ? lerp(9.8, 8.8, loco) : 5.4) +
     speartonActionCrouch +
-    (isSwordClass && !isMinion && walking ? 4.8 : isSwordClass && u.state === 'idle' ? 2.0 : 0) +
-    (isMinion ? 4.0 : 0) +
-    (isMinerActivelyMining && mineCycle >= 0.44 && mineCycle <= 0.66 ? 3.5 : 0) +
-    (isMinerRetreating ? 3.2 : 0) +
-    (isLeaping && leapP > 0.78 ? 6.0 : 0) +
-    (isGiantClass && u.state === 'attack' && atkP >= 0.46 && atkP <= 0.74 ? 3.2 : 0) +
-    (isGiantStomp && giantStompP >= 0.46 && giantStompP <= 0.7 ? (u.type === 'stone_giant' ? 6.8 : 4.2) : 0) +
-    (isStunned ? 4.5 : 0) +
+    swordAttackCrouch +
+    (isSwordClass && !isMinion ? lerp(2.0, lerp(3.4, 5.8, run), loco) : 0) +
+    (isMinion ? 4.2 : 0) +
+    (isMinerActivelyMining && mineCycle >= 0.42 && mineCycle <= 0.68 ? 4.2 * Math.sin(((mineCycle - 0.42) / 0.26) * Math.PI) : 0) +
+    (isMinerRetreating ? loco * 3.6 : 0) +
+    (u.type === 'miner' && u.state === 'return_gold' ? 2.4 * loco : 0) +
+    (isLeaping && leapP > 0.76 ? 6.8 * smoothstep((leapP - 0.76) / 0.24) : 0) +
+    (isGiantClass && u.state === 'attack' && atkP >= 0.44 && atkP <= 0.78 ? 4.2 * Math.sin(((atkP - 0.44) / 0.34) * Math.PI) : 0) +
+    (isGiantStomp && giantStompP >= 0.46 && giantStompP <= 0.74 ? (u.type === 'stone_giant' ? 7.4 : 4.8) * Math.sin(((giantStompP - 0.46) / 0.28) * Math.PI) : 0) +
+    (isStunned ? 4.8 : 0) +
+    flinchKneeDrop +
     landingCrouch +
     kneelDrop;
 
   // Authentic SW:L 70–72px skeletal coordinates
-  const hipX = -1.2 + flinchX * 0.45;
-  const walkBounceAmp = isGiantClass
-    ? 2.6
-    : u.type === 'pouncer_dead'
-    ? 4.8
-    : isSwordClass
-    ? 3.2
-    : isMageClass
-    ? 1.4
-    : 2.3;
-  // Giants stand taller (-30.5) and rise during leg heave -> thud down on each foot plant!
   const baseHipY = isGiantClass ? -30.5 : -28.5;
-  const walkHipDelta = walking
-    ? isGiantClass
-      ? (1 - Math.abs(walkCycle)) * walkBounceAmp
-      : Math.abs(walkCycle) * walkBounceAmp
-    : 0;
-  const hipY = baseHipY + crouch + walkHipDelta;
+  const targetHipX = baseHipX + gait.hipShiftX;
+  const targetHipY = baseHipY + crouch + gait.hipBobY;
 
-  // Archidon upper torso tilts smoothly along `u.aimAngle` (0.35 * aimRot) + head (0.65 * aimRot)!
   const torsoLen = isGiantClass ? 23.5 : 23.0;
-  let shoulderX = hipX + hunch;
-  let shoulderY = hipY - torsoLen + breathe;
-  if (archidonAiming) {
-    const torsoAimTilt = -archAimAngle * 0.35;
-    const baseDx = shoulderX - hipX;
-    const baseDy = shoulderY - hipY;
+  let targetShX = targetHipX + hunch;
+  let targetShY = targetHipY - torsoLen + breathe;
+
+  // Smooth Archidon upper-torso elevation tracking blended by `rig.aimBlend`!
+  if (isArchidonClass && rig.aimBlend > 0.01) {
+    const torsoAimTilt = -archAimAngle * 0.35 * rig.aimBlend;
+    const baseDx = targetShX - targetHipX;
+    const baseDy = targetShY - targetHipY;
     const c = Math.cos(torsoAimTilt);
     const sn = Math.sin(torsoAimTilt);
-    shoulderX = hipX + baseDx * c - baseDy * sn;
-    shoulderY = hipY + baseDx * sn + baseDy * c;
+    targetShX = targetHipX + baseDx * c - baseDy * sn;
+    targetShY = targetHipY + baseDx * sn + baseDy * c;
   }
 
   const headR = isGiantClass ? 10.2 : 7.6;
-  const neckDist = headR + 3.0; // crisp 2–3px neck clearance!
-  let headX =
-    shoulderX +
+  const neckDist = headR + 3.0;
+  const flinchHeadLagX = flinchSpringX * 0.45;
+  let targetHeadX =
+    targetShX +
+    flinchHeadLagX +
     (u.type === 'magikill'
       ? 4.2
       : isGiantClass
       ? 4.4
       : isHeadbutt && hbP >= 0.28 && hbP <= 0.62
-      ? 7.2
+      ? 7.8
       : isMinion
       ? 3.2
       : 1.0);
-  let headY = shoulderY - neckDist + (isHeadbutt && hbP >= 0.28 && hbP <= 0.62 ? 3.2 : 0);
+  let targetHeadY = targetShY - neckDist + (isHeadbutt && hbP >= 0.28 && hbP <= 0.62 ? 3.5 : 0);
 
-  if (archidonAiming) {
-    const headAimTilt = -archAimAngle * 0.65;
-    headX = shoulderX + Math.sin(-headAimTilt) * neckDist * 0.55 + 1.0;
-    headY = shoulderY - Math.cos(headAimTilt) * neckDist;
+  let targetHeadRot =
+    clamp(flinchSpringX * -0.055, -0.35, 0.35) +
+    (isStunned ? Math.sin(time * 13.5 + u.id + 0.8) * 0.22 : 0) +
+    (isGiantClass && roarP > 0 ? -0.34 * Math.sin(roarP * Math.PI) : 0) +
+    (run * loco * 0.12) -
+    (backpedal * loco * 0.1);
+
+  if (isArchidonClass && rig.aimBlend > 0.01) {
+    const headAimTilt = -archAimAngle * 0.65 * rig.aimBlend;
+    targetHeadX = targetShX + Math.sin(-headAimTilt) * neckDist * 0.55 + 1.0 + flinchHeadLagX;
+    targetHeadY = targetShY - Math.cos(headAimTilt) * neckDist;
+    targetHeadRot += headAimTilt;
+  } else if (isOrderSpearton && isHeadbutt) {
+    targetHeadRot +=
+      hbP < 0.26
+        ? -0.28 * smoothstep(hbP / 0.26)
+        : hbP < 0.52
+        ? lerp(-0.28, 0.58, easeInQuad((hbP - 0.26) / 0.26))
+        : 0.58 * (1 - smoothstep((hbP - 0.52) / 0.48));
   }
 
-  // Shared melee swing angle curve (for Miner, Swordwrath, Kopis, Clubman, Minion)
+  const targetSpineArch =
+    u.type === 'magikill'
+      ? 5.6
+      : isGiantClass
+      ? 5.2 + (roarP > 0 ? -3.2 * Math.sin(roarP * Math.PI) : 0)
+      : u.type === 'deadkai' || isZombieClass || isMinion
+      ? 4.5
+      : isPureSwordwrath
+      ? lerp(2.2, 4.4, run * loco)
+      : isOrderSpearton
+      ? lerp(1.8, 3.2, blk + run * loco * 0.6)
+      : 2.0;
+
+  // ---- COMPUTE TARGET FOOT POSITIONS FOR ALL SPECIAL STANCES + GAIT ----
+  let targetBackFootX = gait.backFootX;
+  let targetBackFootY = gait.backFootY;
+  let targetBackFootAngle = gait.backFootAngle;
+  let targetFrontFootX = gait.frontFootX;
+  let targetFrontFootY = gait.frontFootY;
+  let targetFrontFootAngle = gait.frontFootAngle;
+
+  if (u.state === 'rising' && u.type === 'riser_dead') {
+    targetBackFootX = targetHipX - 8;
+    targetBackFootY = -2;
+    targetBackFootAngle = 0.1;
+    targetFrontFootX = targetHipX + 9;
+    targetFrontFootY = -6 - u.riseProgress * 3;
+    targetFrontFootAngle = 0.2;
+  } else if (isPouncing && u.jumpZ > 4) {
+    targetBackFootX = targetHipX - 20;
+    targetBackFootY = targetHipY + 11;
+    targetBackFootAngle = 0.58;
+    targetFrontFootX = targetHipX - 12;
+    targetFrontFootY = targetHipY + 17;
+    targetFrontFootAngle = 0.46;
+  } else if (isLeaping && u.jumpZ > 4) {
+    targetBackFootX = targetHipX - 15;
+    targetBackFootY = targetHipY + 18;
+    targetBackFootAngle = 0.45;
+    targetFrontFootX = targetHipX + 8;
+    targetFrontFootY = targetHipY + 14;
+    targetFrontFootAngle = 0.18;
+  } else if (isKneelingSummon) {
+    const kt = Math.sin(summonP * Math.PI);
+    targetBackFootX = targetHipX - 11 * kt - 6 * (1 - kt);
+    targetBackFootY = -2.8;
+    targetBackFootAngle = 0.38 * kt;
+    targetFrontFootX = targetHipX + 10.5;
+    targetFrontFootY = -2.8;
+    targetFrontFootAngle = 0;
+  } else if (isGiantStomp && u.type === 'stone_giant') {
+    targetBackFootX = targetHipX - 11.0;
+    targetBackFootY = -2.8;
+    targetBackFootAngle = 0;
+    targetFrontFootX = targetHipX + 13.0;
+    targetFrontFootY = -2.8;
+    targetFrontFootAngle = 0;
+  } else if (isGiantStomp) {
+    const stompLift =
+      giantStompP < 0.42
+        ? Math.sin((giantStompP / 0.42) * Math.PI * 0.5) * 23.5
+        : giantStompP < 0.56
+        ? 23.5 * (1 - easeInQuad((giantStompP - 0.42) / 0.14))
+        : 0;
+    const stompFwd = giantStompP < 0.42 ? 12 : 16;
+    targetBackFootX = targetHipX - 10.0;
+    targetBackFootY = -2.8;
+    targetBackFootAngle = 0;
+    targetFrontFootX = targetHipX + stompFwd;
+    targetFrontFootY = -2.8 - stompLift;
+    targetFrontFootAngle = stompLift > 2 ? 0.18 : 0;
+  } else if (isOrderSpearton && isHeadbutt) {
+    const ramT =
+      hbP < 0.26
+        ? -0.35 * smoothstep(hbP / 0.26)
+        : hbP < 0.52
+        ? lerp(-0.35, 1.0, easeInQuad((hbP - 0.26) / 0.26))
+        : 1.0 * (1 - smoothstep((hbP - 0.52) / 0.48));
+    const frontLift = hbP < 0.28 ? Math.sin((hbP / 0.28) * Math.PI) * 5.5 : 0;
+    targetBackFootX = targetHipX - 9.0 - Math.max(0, ramT) * 8.0;
+    targetBackFootY = -2.8;
+    targetBackFootAngle = Math.max(0, ramT) * 0.38;
+    targetFrontFootX = targetHipX + 8.0 + Math.max(0, ramT) * 8.5;
+    targetFrontFootY = -2.8 - frontLift;
+    targetFrontFootAngle = 0;
+  } else if (isOrderSpearton && spearThrowActive) {
+    const brace = Math.sin(clamp(spearThrowP, 0, 1) * Math.PI);
+    const releaseHeel = spearThrowP > 0.44 && spearThrowP < 0.78 ? Math.sin(((spearThrowP - 0.44) / 0.34) * Math.PI) : 0;
+    targetBackFootX = targetHipX - 9.8 - brace * 4.8;
+    targetBackFootY = -2.8 - releaseHeel * 3.5;
+    targetBackFootAngle = releaseHeel * 0.42;
+    targetFrontFootX = targetHipX + 9.4 + brace * 6.8;
+    targetFrontFootY = -2.8;
+    targetFrontFootAngle = 0;
+  } else if (flingActive) {
+    // Plant wide to wrench & fling impaled enemy off the spear!
+    const fBrace = Math.sin(flingP * Math.PI);
+    const whipStep = flingP > 0.5 ? Math.sin(clamp((flingP - 0.5) / 0.35, 0, 1) * Math.PI) : 0;
+    targetBackFootX = targetHipX - 10.5 - whipStep * 4.5;
+    targetBackFootY = -2.8;
+    targetBackFootAngle = 0.22 * fBrace;
+    targetFrontFootX = targetHipX + 10.5 + fBrace * 4.0;
+    targetFrontFootY = -2.8;
+    targetFrontFootAngle = 0;
+  } else if (u.state === 'attack' && !walking) {
+    // Dynamic combat attack footwork lunge (front foot plants forward into every strike!)
+    const atkLunge =
+      isOrderSpearton && !u.isBlocking
+        ? (u.attackVariant === 1 ? 7.2 : 4.4) * Math.sin(atkP * Math.PI)
+        : isPureSwordwrath
+        ? (u.attackVariant === 2 ? 7.4 : 4.2) * Math.sin(atkP * Math.PI)
+        : isGiantClass
+        ? 4.6 * Math.sin(atkP * Math.PI)
+        : 2.2 * Math.sin(atkP * Math.PI);
+    targetBackFootX -= atkLunge * 0.45;
+    targetFrontFootX += atkLunge;
+    if (atkLunge > 2.5) targetBackFootAngle = Math.max(targetBackFootAngle, 0.22 * Math.sin(atkP * Math.PI));
+  }
+
+  // ---- COMMIT SMOOTHED SKELETON (SILKY TRANSITIONS + CRISP COMBAT SNAPS!) ----
+  const inExplosiveAction =
+    u.state === 'attack' ||
+    isLeaping ||
+    isPouncing ||
+    isHeadbutt ||
+    spearThrowActive ||
+    flingActive ||
+    isGiantStomp;
+  const skeletonCrispness = inExplosiveAction ? 34 : 18;
+
+  const targetSkeleton: SkeletonPose = {
+    hipX: targetHipX,
+    hipY: targetHipY,
+    shoulderX: targetShX,
+    shoulderY: targetShY,
+    headX: targetHeadX,
+    headY: targetHeadY,
+    headRot: targetHeadRot,
+    spineArch: targetSpineArch,
+    backFootX: targetBackFootX,
+    backFootY: targetBackFootY,
+    backFootAngle: targetBackFootAngle,
+    frontFootX: targetFrontFootX,
+    frontFootY: targetFrontFootY,
+    frontFootAngle: targetFrontFootAngle,
+  };
+
+  const pose = commitSmoothedSkeleton(rig, targetSkeleton, rig.dt, skeletonCrispness);
+  const { hipX, hipY, shoulderX, shoulderY, headX, headY } = pose;
+
+  // Shared melee swing angle curve (with crisp anticipation + quartic snap + follow-through!)
   let swingAngle = 0;
   if (isLeaping) {
-    if (atkP < 0.54) {
-      swingAngle = -2.1 * Math.sin((atkP / 0.54) * Math.PI * 0.5);
-    } else if (atkP < 0.84) {
-      const t = (atkP - 0.54) / 0.3;
-      swingAngle = -2.1 + 3.65 * (t * t);
+    if (atkP < 0.50) {
+      swingAngle = -2.18 * smoothstep(atkP / 0.50);
+    } else if (atkP < 0.82) {
+      const t = (atkP - 0.50) / 0.32;
+      swingAngle = lerp(-2.18, 1.58, easeInQuad(t));
     } else {
-      const t = (atkP - 0.84) / 0.16;
-      swingAngle = 1.55 * (1 - t * 0.38);
+      const t = smoothstep((atkP - 0.82) / 0.18);
+      swingAngle = lerp(1.58, 0.92, t);
     }
   } else if (u.state === 'attack') {
-    if (atkP < 0.32) {
-      const t = smoothstep(atkP / 0.32);
-      swingAngle = -1.68 * t;
-    } else if (atkP < 0.62) {
-      const t = (atkP - 0.32) / 0.3;
-      swingAngle = -1.68 + 2.9 * Math.min(1, t * 1.15);
+    if (atkP < 0.30) {
+      swingAngle = -1.72 * smoothstep(atkP / 0.30);
+    } else if (atkP < 0.58) {
+      const t = (atkP - 0.30) / 0.28;
+      swingAngle = lerp(-1.72, 1.28, easeOutCubic(Math.min(1, t * 1.12)));
     } else {
-      const t = (atkP - 0.62) / 0.38;
-      swingAngle = 1.22 * (1 - t);
+      swingAngle = 1.28 * (1 - smoothstep((atkP - 0.58) / 0.42));
     }
   } else if (isMinerActivelyMining) {
-    if (mineCycle < 0.38) {
-      const t = smoothstep(mineCycle / 0.38);
-      swingAngle = -0.35 - 1.3 * t;
+    if (mineCycle < 0.36) {
+      swingAngle = lerp(-0.35, -1.72, smoothstep(mineCycle / 0.36));
     } else if (mineCycle < 0.52) {
-      const t = (mineCycle - 0.38) / 0.14;
-      swingAngle = -1.65 + 2.58 * (t * t);
+      swingAngle = lerp(-1.72, 0.98, easeInQuad((mineCycle - 0.36) / 0.16));
     } else if (mineCycle < 0.66) {
-      swingAngle = 0.93;
+      swingAngle = 0.98 - Math.sin((mineCycle - 0.52) * 52) * 0.06;
     } else {
-      const t = (mineCycle - 0.66) / 0.34;
-      swingAngle = 0.93 - 1.28 * t;
+      swingAngle = lerp(0.98, -0.35, smoothstep((mineCycle - 0.66) / 0.34));
     }
   }
 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // ---- 1. MINER BULGING GOLD SACK (NO ARM HERE — fixes 3-arm bug! Drops onto ground during mine/attack!) ----
+  // ---- 0. PROCEDURAL FOOTSTEP TURF DUST PUFFS ----
+  drawRigFootDust(ctx, rig);
+
+  // ---- 1. MINER BULGING GOLD SACK (drops onto ground during mine/attack!) ----
   if (u.type === 'miner') {
     const sackDropped = isMinerActivelyMining || u.state === 'attack';
     drawMinerGroundSack(
@@ -771,7 +1067,7 @@ export function drawStickmanUnit(
     );
   }
 
-  // ---- 2. GIANT / GRIFFON / FINAL BOSS DRAGGED CORPSE (NEVER giant_dead; foreground during slam p >= 0.25!) ----
+  // ---- 2. GIANT / GRIFFON / FINAL BOSS DRAGGED CORPSE ----
   const hasDraggedCorpse = u.type === 'giant' || u.type === 'griffon' || u.type === 'final_boss';
   const isCorpseSlamFg = hasDraggedCorpse && u.state === 'attack' && u.attackVariant === 1 && atkP >= 0.25;
   if (hasDraggedCorpse && !isCorpseSlamFg) {
@@ -792,181 +1088,72 @@ export function drawStickmanUnit(
     drawMountedDeadkai(ctx, u, hipX, hipY, shoulderX, shoulderY, time, isSummoning ? summonP : 0);
   }
 
-  // ---- 4. ANALYTICAL 2-BONE IK LEGS + ANKLE-ROLLED FEET! ----
+  // ---- 4. ANALYTICAL 2-BONE IK LEGS + ANKLE-ROLLED FEET ----
   const legW = isGiantClass ? 9.8 : 6.2;
   const footLen = isGiantClass ? 9.2 : 6.4;
   const femurLen = isGiantClass ? 16.8 : 15.6;
   const tibiaLen = isGiantClass ? 16.8 : 15.6;
-  const strideAmp = isSwordClass
-    ? isMinion
-      ? 11.5
-      : 14.5
-    : isGiantClass
-    ? 13.0
-    : u.type === 'pouncer_dead'
-    ? 13.5
-    : isMageClass
-    ? 8.5
-    : isZombieClass
-    ? 9.6
-    : isMinerRetreating
-    ? 14.0
-    : speartonRunning
-    ? 14.2
-    : speartonBlockWalking
-    ? 7.4
-    : isOrderSpearton
-    ? 10.2
-    : 11.8;
-  const legSwing = walking ? walkCycle * strideAmp : isArchidonClass || isSpeartonClass ? 7.2 : 5.8;
 
   ctx.strokeStyle = bodyColor;
   ctx.lineWidth = legW;
 
-  if (u.type === 'meric') {
-    // Meric's floor-length hooded cleric robe (eq_meric_robe.png) covers the entire body — no stick legs poking out!
-  } else if (u.state === 'rising' && u.type === 'riser_dead') {
-    // Riser Dead hoisting bent knee up out of the dirt mound!
-    drawIKLeg(ctx, hipX, hipY, hipX - 8, -2, femurLen, tibiaLen, footLen, 0.1);
-    drawIKLeg(ctx, hipX, hipY, hipX + 9, -6 - u.riseProgress * 3, femurLen, tibiaLen, footLen, 0.2);
-  } else if (isPouncing && u.jumpZ > 4) {
-    drawIKLeg(ctx, hipX, hipY, hipX - 20, hipY + 11, femurLen, tibiaLen, footLen, 0.55);
-    drawIKLeg(ctx, hipX, hipY, hipX - 13, hipY + 17, femurLen, tibiaLen, footLen, 0.45);
-  } else if (isLeaping && u.jumpZ > 4) {
-    drawIKLeg(ctx, hipX, hipY, hipX - 14, hipY + 18, femurLen, tibiaLen, footLen, 0.42);
-    drawIKLeg(ctx, hipX, hipY, hipX + 7, hipY + 14, femurLen, tibiaLen, footLen, 0.2);
-  } else if (isKneelingSummon) {
-    // Deadkai / Kai Rider drops to one knee during Necromantic Summon!
-    const kt = Math.sin(summonP * Math.PI);
-    drawIKLeg(ctx, hipX, hipY, hipX - 11 * kt - 6 * (1 - kt), -2.8, femurLen, tibiaLen, footLen, 0.35 * kt);
-    drawIKLeg(ctx, hipX, hipY, hipX + 10, -2.8, femurLen, tibiaLen, footLen, 0);
-  } else if (isGiantStomp && u.type === 'stone_giant') {
-    // Stone Giant keeps BOTH feet firmly planted on shield-slam Earthquake (no leg lift)!
-    drawIKLeg(ctx, hipX, hipY, hipX - 10.5, -2.8, femurLen, tibiaLen, footLen, 0);
-    drawIKLeg(ctx, hipX, hipY, hipX + 12.5, -2.8, femurLen, tibiaLen, footLen, 0);
-    if (giantStompP >= 0.54 && giantStompP <= 0.88) {
-      const ringT = (giantStompP - 0.54) / 0.34;
-      ctx.save();
-      ctx.strokeStyle = `rgba(215, 224, 236, ${Math.max(0, 0.9 - ringT * 0.9)})`;
-      ctx.lineWidth = 3.6;
-      ctx.beginPath();
-      ctx.ellipse(hipX + 18, -2, 14 + ringT * 46, 4 + ringT * 10, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-  } else if (isGiantStomp) {
-    // Authentic SW:L Giant Earthquake Stomp: lift massive front leg high (0..0.42) -> violent stomp down (0.42..0.56)!
-    const stompLift =
-      giantStompP < 0.42
-        ? Math.sin((giantStompP / 0.42) * Math.PI * 0.5) * 22
-        : giantStompP < 0.56
-        ? 22 * (1 - (giantStompP - 0.42) / 0.14)
-        : 0;
-    const stompFwd = giantStompP < 0.42 ? 12 : 15;
-    drawIKLeg(ctx, hipX, hipY, hipX - 9.5, -2.8, femurLen, tibiaLen, footLen, 0);
+  if (u.type !== 'meric') {
     drawIKLeg(
       ctx,
       hipX,
       hipY,
-      hipX + stompFwd,
-      -2.8 - stompLift,
+      pose.backFootX,
+      pose.backFootY,
       femurLen,
       tibiaLen,
       footLen,
-      stompLift > 2 ? 0.15 : 0
+      pose.backFootAngle
     );
-    // Synchronized ground stomp shockwave ring at touchdown p = 0.56!
-    if (giantStompP >= 0.54 && giantStompP <= 0.88) {
+    drawIKLeg(
+      ctx,
+      hipX,
+      hipY,
+      pose.frontFootX,
+      pose.frontFootY,
+      femurLen,
+      tibiaLen,
+      footLen,
+      pose.frontFootAngle
+    );
+
+    // Synchronized Giant Earthquake ground shockwave ring at touchdown p = 0.56!
+    if (isGiantStomp && giantStompP >= 0.54 && giantStompP <= 0.88) {
       const ringT = (giantStompP - 0.54) / 0.34;
       ctx.save();
-      ctx.strokeStyle = `rgba(255, 198, 76, ${Math.max(0, 0.9 - ringT * 0.9)})`;
-      ctx.lineWidth = 3.4;
+      ctx.strokeStyle =
+        u.type === 'stone_giant'
+          ? `rgba(215, 224, 236, ${Math.max(0, 0.9 - ringT * 0.9)})`
+          : `rgba(255, 198, 76, ${Math.max(0, 0.9 - ringT * 0.9)})`;
+      ctx.lineWidth = u.type === 'stone_giant' ? 3.6 : 3.4;
       ctx.beginPath();
-      ctx.ellipse(hipX + stompFwd + 4, -2, 12 + ringT * 42, 4 + ringT * 9, 0, 0, Math.PI * 2);
+      ctx.ellipse(
+        pose.frontFootX + 4,
+        -2,
+        12 + ringT * (u.type === 'stone_giant' ? 46 : 42),
+        4 + ringT * 9.5,
+        0,
+        0,
+        Math.PI * 2
+      );
       ctx.stroke();
       ctx.restore();
     }
-  } else if (isOrderSpearton && isHeadbutt) {
-    // 1:1 SW:L Spearton Headbutt lunge: lift front foot on coil -> deep forward plant & trailing drive leg on ram!
-    const ramT =
-      hbP < 0.26
-        ? -0.35 * smoothstep(hbP / 0.26)
-        : hbP < 0.52
-        ? -0.35 + 1.35 * smoothstep((hbP - 0.26) / 0.26)
-        : 1.0 * (1 - smoothstep((hbP - 0.52) / 0.48));
-    const backFootX = hipX - 8.5 - Math.max(0, ramT) * 7.5;
-    const frontFootX = hipX + 7.5 + Math.max(0, ramT) * 8.0;
-    const frontLift = hbP < 0.28 ? Math.sin((hbP / 0.28) * Math.PI) * 5.0 : 0;
-    drawIKLeg(ctx, hipX, hipY, backFootX, -2.8, femurLen, tibiaLen, footLen, Math.max(0, ramT) * 0.34);
-    drawIKLeg(ctx, hipX, hipY, frontFootX, -2.8 - frontLift, femurLen, tibiaLen, footLen, 0);
-  } else if (isOrderSpearton && spearThrowActive) {
-    // 1:1 SW:L Spearton Javelin Throw stance: wide braced front plant + back drive leg lifting heel on release!
-    const brace = Math.sin(clamp(spearThrowP, 0, 1) * Math.PI);
-    const releaseHeel = spearThrowP > 0.44 && spearThrowP < 0.78 ? Math.sin(((spearThrowP - 0.44) / 0.34) * Math.PI) : 0;
-    drawIKLeg(ctx, hipX, hipY, hipX - 9.5 - brace * 4.5, -2.8 - releaseHeel * 3.2, femurLen, tibiaLen, footLen, releaseHeel * 0.38);
-    drawIKLeg(ctx, hipX, hipY, hipX + 9.0 + brace * 6.5, -2.8, femurLen, tibiaLen, footLen, 0);
-  } else {
-    const atkLunge =
-      isOrderSpearton && u.state === 'attack' && !u.isBlocking
-        ? (u.attackVariant === 1 ? 6.5 : 3.8) * Math.sin(atkP * Math.PI)
-        : 0;
-    const stanceW = u.isBlocking && !isMinion
-      ? isOrderSpearton
-        ? 11.2
-        : 9.5
-      : isGiantClass
-      ? 8.2
-      : isSwordClass && u.state === 'idle'
-      ? 7.8
-      : 6.4;
-    const zombieDrag = isZombieClass && !isGiantClass && walking ? -3.0 : 0;
-    const backFootX = hipX - (walking ? legSwing : stanceW) + zombieDrag - atkLunge * 0.45;
-    const frontFootX = hipX + (walking ? legSwing : stanceW + 1.2) + atkLunge;
-    const liftAmp = isGiantClass
-      ? 6.8
-      : u.type === 'pouncer_dead'
-      ? 8.0
-      : isSwordClass
-      ? 6.6
-      : speartonRunning
-      ? 6.8
-      : speartonBlockWalking
-      ? 3.0
-      : isMageClass
-      ? 2.6
-      : isZombieClass
-      ? 3.0
-      : 4.4;
-    const backLift = walking ? Math.max(0, -walkCycle) * (isZombieClass ? liftAmp * 0.45 : liftAmp) : 0;
-    const frontLift = walking ? Math.max(0, walkCycle) * liftAmp : 0;
-    // Ankle-roll pitch: planted = 0, trailing push-off heel lifts (+0.32), lifted swing foot pitches gently (+0.16)
-    const backFootAngle = walking
-      ? backLift > 0.6
-        ? 0.16
-        : backFootX < hipX - 3
-        ? 0.32
-        : 0
-      : 0;
-    const frontFootAngle = walking
-      ? frontLift > 0.6
-        ? 0.16
-        : frontFootX < hipX - 3
-        ? 0.32
-        : 0
-      : 0;
-
-    drawIKLeg(ctx, hipX, hipY, backFootX, -2.8 - backLift, femurLen, tibiaLen, footLen, backFootAngle);
-    drawIKLeg(ctx, hipX, hipY, frontFootX, -2.8 - frontLift, femurLen, tibiaLen, footLen, frontFootAngle);
   }
 
   // ---- 5. FLOWING CAPES, MAGIKILL ELDER ROBE, DEADKAI MANTLE & MERIC HOODED CLERIC ROBE ----
   if (u.type === 'meric') {
     drawMericClericRobe(ctx, hipX, hipY, shoulderX, shoulderY, walkCycle, isAlly, time);
   } else if (u.type === 'deadkai') {
-    drawDeadkaiMantle(ctx, shoulderX, shoulderY, hipX, hipY, time, walkCycle, isSummoning ? summonP : 0);
+    drawDeadkaiMantle(ctx, shoulderX, shoulderY, hipX, hipY, time, walkCycle + rig.clothSway * 0.14, isSummoning ? summonP : 0);
   } else if (u.type === 'magikill') {
-    drawMagikillElderRobe(ctx, visualSkin, shoulderX, shoulderY, hipX, hipY, walkCycle, time);
+    drawMagikillElderRobe(ctx, visualSkin, shoulderX, shoulderY, hipX, hipY, walkCycle + rig.clothSway * 0.16, time);
   } else if (visualSkin === 'vamp' || u.isChampion) {
+    const capeFlow = rig.clothSway * 1.45 + Math.sin(time * 7 + u.id) * 2.6;
     ctx.save();
     ctx.fillStyle = visualSkin === 'vamp' ? '#4a0933' : '#851018';
     ctx.strokeStyle = visualSkin === 'vamp' ? '#35f3ff' : '#d4a12a';
@@ -974,10 +1161,10 @@ export function drawStickmanUnit(
     ctx.beginPath();
     ctx.moveTo(shoulderX - 3, shoulderY + 1);
     ctx.quadraticCurveTo(
-      shoulderX - 13,
+      shoulderX - 13 - Math.max(0, capeFlow) * 0.6,
       (shoulderY + hipY) * 0.5 + 4,
-      shoulderX - 18 - Math.sin(time * 7 + u.id) * 3.5,
-      hipY + 17
+      shoulderX - 18 - capeFlow,
+      hipY + 17 - Math.abs(capeFlow) * 0.4
     );
     ctx.lineTo(hipX - 2, hipY + 13);
     ctx.closePath();
@@ -987,21 +1174,10 @@ export function drawStickmanUnit(
   }
 
   // ---- 6. ORGANIC QUADRATIC-BEZIER CURVED SPINE + NECK CLEARANCE ----
-  const spineArch =
-    u.type === 'magikill'
-      ? 5.6
-      : isGiantClass
-      ? 5.2
-      : u.type === 'deadkai' || isZombieClass || isMinion
-      ? 4.4
-      : isSwordClass && walking
-      ? 3.4
-      : 2.0;
-
   if (u.type !== 'meric') {
     ctx.strokeStyle = bodyColor;
     ctx.lineWidth = isGiantClass ? 12.6 : 8.4;
-    drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, spineArch);
+    drawCurvedSpine(ctx, hipX, hipY, shoulderX, shoulderY, pose.spineArch);
 
     // Subtle neck taper giving clean 2px clearance into head!
     ctx.lineWidth = isGiantClass ? 7.4 : 4.6;
@@ -1026,12 +1202,19 @@ export function drawStickmanUnit(
     time
   );
 
-  // ---- 8. ARCHIDON QUIVER (corrupted eq_toxic_dead_pack.png removed — SW:L Toxic Dead has no pack/quiver!) ----
+  // ---- 8. ARCHIDON QUIVER ----
   if (isArchidonClass) {
     drawArchidonQuiver(ctx, u, visualSkin, shoulderX, shoulderY, gearColor, accentColor, isGoldUnit);
   }
 
-  // ---- 9. CRISP PROPORTIONAL HEAD + EXPRESSIVE EYES / WOUNDS / SKULL FACES ----
+  // ---- 9. CRISP PROPORTIONAL HEAD + EXPRESSIVE EYES / WOUNDS / SKULL FACES + HEAD PITCH ----
+  ctx.save();
+  if (Math.abs(pose.headRot) > 0.002 && u.type !== 'meric') {
+    ctx.translate(headX, headY);
+    ctx.rotate(pose.headRot);
+    ctx.translate(-headX, -headY);
+  }
+
   if (u.type !== 'meric') {
     ctx.fillStyle = bodyColor;
     ctx.beginPath();
@@ -1039,7 +1222,7 @@ export function drawStickmanUnit(
     ctx.fill();
   }
 
-  // Official extracted zombie skull/brain wounds (including standing toxic_dead; giant_dead uses deadBrain!)
+  // Official extracted zombie skull/brain wounds
   if (
     bloodEnabled &&
     (u.type === 'dead' ||
@@ -1069,7 +1252,7 @@ export function drawStickmanUnit(
     }
   }
 
-  // Deadkai grinning skull face (official extracted eq_deadkai_skull.png!)
+  // Deadkai grinning skull face
   if (u.type === 'deadkai') {
     const dkSkull = getLoadedImage(ASSETS.equip.deadkaiSkull);
     if (dkSkull) {
@@ -1079,7 +1262,7 @@ export function drawStickmanUnit(
     }
   }
 
-  // Kai Rider (Giantlord Sightless): clean brow anchoring for eq_kai_visor.png!
+  // Kai Rider (Giantlord Sightless) visor
   if (u.type === 'kai_rider') {
     const kv = getLoadedImage(ASSETS.equip.kaiVisor);
     if (kv) {
@@ -1089,7 +1272,7 @@ export function drawStickmanUnit(
     }
   }
 
-  // Expressive glowing eyes for Order skins & Madness (NEVER paint Order-Undead cyan eyes onto real Deads!)
+  // Expressive glowing eyes for Order skins & Madness
   if (
     u.madnessTimer > 0 ||
     (!isDeadUnit &&
@@ -1115,23 +1298,6 @@ export function drawStickmanUnit(
   }
 
   // ---- 10. OFFICIAL HELMETS / HATS / MASKS / HOODS ----
-  ctx.save();
-  if (archidonAiming) {
-    ctx.translate(headX, headY);
-    ctx.rotate(-archAimAngle * 0.65);
-    ctx.translate(-headX, -headY);
-  } else if (isOrderSpearton && isHeadbutt) {
-    // Tilt Corinthian helmet forward into a battering-ram strike during Headbutt!
-    const ramTilt =
-      hbP < 0.26
-        ? -0.26 * smoothstep(hbP / 0.26)
-        : hbP < 0.52
-        ? -0.26 + 0.78 * smoothstep((hbP - 0.26) / 0.26)
-        : 0.52 * (1 - smoothstep((hbP - 0.52) / 0.48));
-    ctx.translate(headX, headY);
-    ctx.rotate(ramTilt);
-    ctx.translate(-headX, -headY);
-  }
   drawHeadgear(ctx, u, visualSkin, headX, headY, headR, gearColor, accentColor, isGoldUnit);
   ctx.restore();
 
@@ -1139,6 +1305,7 @@ export function drawStickmanUnit(
   drawWeaponsAndArms(
     ctx,
     u,
+    rig,
     visualSkin,
     shoulderX,
     shoulderY,
@@ -1159,6 +1326,7 @@ export function drawStickmanUnit(
     hbP,
     spearThrowActive,
     spearThrowP,
+    flingP,
     isSummoning,
     summonP,
     ucSaluteP,
@@ -1172,7 +1340,7 @@ export function drawStickmanUnit(
     roarP
   );
 
-  // Foreground Giant/Griffon/Final Boss Corpse Slam pass (overhead slam p >= 0.25 draws in front of torso/head!)
+  // Foreground Giant/Griffon/Final Boss Corpse Slam pass
   if (isCorpseSlamFg) {
     drawGiantDraggedCorpse(
       ctx,
@@ -1186,18 +1354,34 @@ export function drawStickmanUnit(
     );
   }
 
-  // ---- 12. STUCK ARROWS / SPEARS (FIXED mirror rotation, clamped inside body/head height!) ----
+  // ---- 12. STUCK ARROWS / SPEARS ----
   drawStuckBodyArrows(ctx, u, s, headX, headY, isSpeartonClass);
 
-  // Hit recoil bright impact spark rim (replaces flat solid white-out!)
+  // Crisp directional hit impact flash rim + radial kinetic lines!
   if (u.hitFlashTimer > 0) {
+    const flP = clamp(u.hitFlashTimer / 0.16, 0, 1);
+    const impactSide = -rig.hitLocalDir; // side struck from
     ctx.save();
-    ctx.globalAlpha = clamp(u.hitFlashTimer / 0.14, 0, 0.72);
-    ctx.strokeStyle = bloodEnabled ? '#ff6a54' : '#fff0c4';
+    ctx.globalAlpha = flP * 0.82;
+    ctx.strokeStyle = bloodEnabled ? '#ff7c66' : '#fff2c8';
     ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.arc(shoulderX + 2, shoulderY + 6, isGiantClass ? 16 : 11, -1.1, 1.1);
+    const arcBase = impactSide > 0 ? 0 : Math.PI;
+    ctx.arc(shoulderX + impactSide * 3, shoulderY + 6, isGiantClass ? 16 : 11, arcBase - 1.05, arcBase + 1.05);
     ctx.stroke();
+    if (flP > 0.45 && rig.hitPower > 0.85) {
+      ctx.strokeStyle = '#fff5cc';
+      ctx.lineWidth = 1.8;
+      for (let k = -1; k <= 1; k++) {
+        const a = arcBase + k * 0.48;
+        const r0 = isGiantClass ? 12 : 8;
+        const r1 = (isGiantClass ? 22 : 16) + (1 - flP) * 8;
+        ctx.beginPath();
+        ctx.moveTo(shoulderX + Math.cos(a) * r0, shoulderY + 6 + Math.sin(a) * r0);
+        ctx.lineTo(shoulderX + Math.cos(a) * r1, shoulderY + 6 + Math.sin(a) * r1);
+        ctx.stroke();
+      }
+    }
     ctx.restore();
   }
 
@@ -1211,12 +1395,12 @@ export function drawStickmanUnit(
     }
   }
 
-  // ---- 13. WORLD-SPACE POST-BODY VFX (Voltaic Charge Ring, Ice Crystals, Burn, Poison, Pyroblaze Embers, Meric Barrier, Deadkai Reaper) ----
+  // ---- 13. WORLD-SPACE POST-BODY VFX ----
   drawWorldSpacePostBodyFX(ctx, u, screenX, baseY, s, time, visualSkin, isGiantClass);
 
   ctx.restore();
 
-  // ---- 14. HUD OVERLAYS (Official control_icon.png, HP bar, 5-point Stun Stars, Pyroblaze Bomb Emblems) ----
+  // ---- 14. HUD OVERLAYS ----
   drawUnitOverlays(ctx, u, screenX, baseY, s, time);
 }
 
@@ -1227,6 +1411,7 @@ export function drawStickmanUnit(
 function drawWeaponsAndArms(
   ctx: CanvasRenderingContext2D,
   u: BattleUnit,
+  rig: UnitPoseState,
   visualSkin: SkinId,
   sx: number,
   sy: number,
@@ -1247,6 +1432,7 @@ function drawWeaponsAndArms(
   hbP: number,
   spearThrowActive: boolean,
   spearThrowP: number,
+  flingP: number,
   isSummoning: boolean,
   summonP: number,
   ucSaluteP: number,
@@ -1267,6 +1453,7 @@ function drawWeaponsAndArms(
 
   const args: WeaponsAndArmsArgs = {
     u,
+    rig,
     visualSkin,
     sx,
     sy,
@@ -1287,6 +1474,7 @@ function drawWeaponsAndArms(
     hbP,
     spearThrowActive,
     spearThrowP,
+    flingP,
     isSummoning,
     summonP,
     ucSaluteP,

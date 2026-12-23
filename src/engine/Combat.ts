@@ -55,6 +55,7 @@ export type DamageCause =
   | 'pyro'
   | 'giant_smash'
   | 'earthquake'
+  | 'shock'
   | 'dot';
 
 export function unitHasSkin(u: BattleUnit, skinId: SkinId): boolean {
@@ -280,7 +281,10 @@ export function applyDamageToUnit(
         (target.type === 'swordwrath' || target.type === 'clubman' || target.type === 'elite_swordwrath')
       ) {
         dmg *= 0.6; // Official SW:L 40% damage reduction! (Minions removed from blocking!)
+        target.shieldRecoilTimer = 0.16;
+        target.recoilTimer = 0.16;
         soundEngine.playShieldBlock();
+        spawnParticles(ctx, target.x + target.facing * 12, target.y, 30, 5, 'spark', '#fff2b0', 105, 3.0, 0.28);
       } else if (target.blockChance > 0 && Math.random() < target.blockChance) {
         // Upgraded Spearton / Native Spearman passive shield complete-block chance!
         target.shieldRecoilTimer = 0.16;
@@ -301,24 +305,72 @@ export function applyDamageToUnit(
   }
 
   target.hp -= dmg;
-  target.hitFlashTimer = 0.14;
+  target.hitFlashTimer = 0.16;
+
+  // Directional flinch metadata + tactile melee contact shudder for crisp hit-feel
+  const hitPushDir: 1 | -1 =
+    opts.projectileVx !== undefined
+      ? opts.projectileVx >= 0
+        ? 1
+        : -1
+      : attacker
+      ? target.x >= attacker.x
+        ? 1
+        : -1
+      : target.facing === 1
+      ? -1
+      : 1;
+  target.lastHitDir = hitPushDir;
+  const hpRatioHit = dmg / Math.max(25, target.maxHp);
+  target.lastHitStrength = Math.max(
+    0.42,
+    Math.min(
+      1.6,
+      (opts.isHeadshot ? 1.45 : opts.deathCause === 'giant_smash' || opts.deathCause === 'earthquake' ? 1.55 : isBackstab ? 1.25 : 0.6) +
+        hpRatioHit * 1.15
+    )
+  );
+  if (attacker && !opts.isRanged && !opts.fromSkinProc && dmg > 0) {
+    attacker.attackHitImpactTimer = 0.095;
+  }
 
   // Blood / hit visual feedback (headshot blood spawns at true head height 54 * s!)
   if (dmg > 0) {
-    const bloodZ = opts.isHeadshot ? 54 * scale : 24 * scale;
+    const bloodZ = opts.isHeadshot ? 54 * scale : 26 * scale;
     const bloodColor = getUnitBloodColor(target.type);
+    const isHeavyBlow =
+      Boolean(opts.isHeadshot) ||
+      isBackstab ||
+      opts.deathCause === 'giant_smash' ||
+      opts.deathCause === 'spear' ||
+      dmg >= 28;
     spawnParticles(
       ctx,
-      target.x,
+      target.x + hitPushDir * 4,
       target.y,
       bloodZ,
-      opts.isHeadshot ? 12 : 5,
+      opts.isHeadshot ? 13 : isHeavyBlow ? 8 : 5,
       'blood',
       bloodColor,
-      opts.isHeadshot ? 165 : 105,
-      opts.isHeadshot ? 4.5 : 3.2,
-      0.55
+      opts.isHeadshot ? 175 : isHeavyBlow ? 135 : 100,
+      opts.isHeadshot ? 4.5 : isHeavyBlow ? 3.7 : 3.0,
+      0.56
     );
+    // Crisp kinetic impact sparks on heavy melee / backstab / piercing strikes
+    if (isHeavyBlow && !opts.fromSkinProc) {
+      spawnParticles(
+        ctx,
+        target.x - hitPushDir * 5,
+        target.y,
+        bloodZ + 2,
+        opts.isHeadshot ? 7 : 5,
+        'spark',
+        opts.isHeadshot ? '#fff078' : isBackstab ? '#ffbe55' : '#fff4d2',
+        150,
+        3.2,
+        0.28
+      );
+    }
     if (ctx.bloodEnabled && (opts.isHeadshot || dmg >= 20 || target.hp <= 0)) {
       ctx.addGroundDecal({
         kind: targetStats.isDead ? 'undead_blood' : 'blood',
@@ -453,22 +505,11 @@ export function applyDamageToUnit(
         : attacker
         ? Math.sign(attacker.x - target.x) === target.facing
         : true;
-    const hitDir: 1 | -1 =
-      opts.projectileVx !== undefined
-        ? opts.projectileVx >= 0
-          ? 1
-          : -1
-        : attacker
-        ? target.x >= attacker.x
-          ? 1
-          : -1
-        : target.facing === 1
-        ? -1
-        : 1;
     handleUnitDeath(ctx, target, attacker, Boolean(opts.isHeadshot), {
       deathCause: opts.deathCause,
       strikeFromFront,
-      hitDir,
+      hitDir: hitPushDir,
+      isBackstab,
     });
   }
   return dmg;
@@ -501,14 +542,14 @@ export function triggerVoltaicBolt(
     kind: 'lightning',
   });
   spawnParticles(ctx, x, y, 22, 10, 'spark', '#8ee6ff', 150, 3.5, 0.4);
-  applyDamageToUnit(ctx, attacker, primaryTarget, damage, { isMagic: true, fromSkinProc: true });
+  applyDamageToUnit(ctx, attacker, primaryTarget, damage, { isMagic: true, fromSkinProc: true, deathCause: 'shock' });
   // 10% splash ONLY when consuming built-up Voltaic Charge!
   if (doSplash) {
     const splashDmg = Math.max(4, Math.round(damage * 0.1));
     for (const u of ctx.units) {
       if (u.id !== primaryTarget.id && u.team !== sourceTeam && u.state !== 'dead' && u.state !== 'garrisoned') {
         if (Math.abs(u.x - x) < 95) {
-          applyDamageToUnit(ctx, attacker, u, splashDmg, { isMagic: true, fromSkinProc: true });
+          applyDamageToUnit(ctx, attacker, u, splashDmg, { isMagic: true, fromSkinProc: true, deathCause: 'shock' });
         }
       }
     }
@@ -627,6 +668,7 @@ export function handleUnitDeath(
     deathCause?: DamageCause;
     strikeFromFront?: boolean;
     hitDir?: 1 | -1;
+    isBackstab?: boolean;
   } = {}
 ): void {
   if (victim.state === 'dead') return;
@@ -638,7 +680,7 @@ export function handleUnitDeath(
     (victim.type === 'dead' || victim.type === 'riser_dead' || victim.type === 'toxic_dead')
   ) {
     victim.isCrawling = true;
-    victim.crawlDropTimer = 0.32;
+    victim.crawlDropTimer = 0.34;
     victim.state = 'crawling';
     victim.hp = Math.max(1, Math.round(victim.maxHp * 0.35));
     victim.attackAnimProgress = 0;
@@ -649,7 +691,7 @@ export function handleUnitDeath(
       victim.attackRange = 44;
     }
     const crawlBlood = getUnitBloodColor(victim.type);
-    spawnParticles(ctx, victim.x, victim.y, 16, 8, 'blood', crawlBlood, 105, 3.6, 0.45);
+    spawnParticles(ctx, victim.x, victim.y, 16, 10, 'blood', crawlBlood, 115, 3.8, 0.48);
     addFloatingText(ctx, victim.x, victim.y, 35, 'CRAWLING!', '#7ec850', 0.85, 0.7);
     if (ctx.bloodEnabled) {
       ctx.addGroundDecal({
@@ -668,6 +710,7 @@ export function handleUnitDeath(
   }
 
   const stats = UNIT_STATS[victim.type];
+  const isGiantOrBoss = stats.role === 'giant' || stats.role === 'boss';
   victim.hp = 0;
   victim.state = 'dead';
   victim.isUserControlled = false;
@@ -678,35 +721,100 @@ export function handleUnitDeath(
   victim.summonAnim = 0;
   victim.headbuttAnimTimer = 0;
   victim.deathDir = meta.hitDir ?? (killer ? (victim.x >= killer.x ? 1 : -1) : victim.facing === 1 ? -1 : 1);
+  victim.deathVariant = (victim.id + Math.floor(Math.random() * 3)) % 3;
+  victim.deathKillerId = killer ? killer.id : undefined;
+  victim.deathWeaponType = killer ? killer.type : undefined;
+  victim.deathFlingDone = false;
 
-  // Determine exact SW:L Death Animation Kind
+  // Helper checks for weapon-aware visceral realistic deaths
+  const killerIsSpearPiercer = Boolean(
+    killer &&
+      !meta.deathCause?.includes('arrow') &&
+      meta.deathCause !== 'spear' &&
+      meta.deathCause !== 'magic_blast' &&
+      meta.deathCause !== 'pyro' &&
+      meta.deathCause !== 'shock' &&
+      meta.deathCause !== 'dot' &&
+      ((killer.type === 'spearton' ||
+        killer.type === 'golden_spearton' ||
+        killer.type === 'elite_spearton' ||
+        killer.type === 'native_spearman') &&
+        killer.hasSpear)
+  );
+  const killerIsBladedSlasher = Boolean(
+    killer &&
+      meta.deathCause !== 'arrow' &&
+      meta.deathCause !== 'spear' &&
+      meta.deathCause !== 'magic_blast' &&
+      meta.deathCause !== 'pyro' &&
+      meta.deathCause !== 'shock' &&
+      meta.deathCause !== 'dot' &&
+      (killer.type === 'swordwrath' ||
+        killer.type === 'elite_swordwrath' ||
+        killer.type === 'minion' ||
+        killer.type === 'deadkai' ||
+        ((killer.type === 'spearton' || killer.type === 'golden_spearton' || killer.type === 'elite_spearton') &&
+          !killer.hasSpear))
+  );
+
+  // Determine exact context-aware realistic Death Animation Kind
   let deathKind: DeathKind = 'collapse';
   if (victim.type === 'meric') {
     deathKind = 'smoke';
-  } else if (stats.role === 'giant' || stats.role === 'boss') {
+  } else if (isGiantOrBoss) {
     deathKind = 'kneel';
   } else if (isHeadshot) {
     deathKind = meta.strikeFromFront === false ? 'headshot_back' : 'headshot_front';
-  } else if (
-    meta.deathCause === 'magic_blast' ||
-    meta.deathCause === 'pyro' ||
-    meta.deathCause === 'giant_smash' ||
-    meta.deathCause === 'earthquake' ||
-    victim.jumpZ > 15 ||
-    Math.abs(victim.vx) > 160
-  ) {
+  } else if (meta.deathCause === 'spear' && !victim.isCrawling) {
+    // Thrown javelin skewers & pins victim straight onto the turf (or ragdoll if airborne)
+    deathKind = victim.jumpZ > 18 ? 'ragdoll' : Math.random() < 0.78 ? 'skewer_pin' : 'ragdoll';
+  } else if (meta.deathCause === 'shock') {
+    deathKind = 'burn_shock';
+    victim.deathVariant = 0; // electrocution convulsion
+  } else if (meta.deathCause === 'dot') {
+    deathKind = 'burn_shock';
+    victim.deathVariant = victim.burnTimer > 0 ? 1 : 2; // 1=burn collapse, 2=poison clutch
+  } else if (meta.deathCause === 'giant_smash' || meta.deathCause === 'earthquake') {
+    deathKind = Math.random() < 0.45 && victim.jumpZ <= 14 ? 'crushed' : 'ragdoll';
+  } else if (meta.deathCause === 'pyro') {
+    deathKind = Math.random() < 0.34 ? 'burn_shock' : 'ragdoll';
+    if (deathKind === 'burn_shock') victim.deathVariant = 1;
+  } else if (meta.deathCause === 'magic_blast') {
     deathKind = 'ragdoll';
-    if (victim.jumpVz < 120) {
-      victim.jumpVz = 210 + Math.random() * 85;
-      victim.jumpZ = Math.max(victim.jumpZ, 4);
+  } else if (killerIsSpearPiercer && !victim.isCrawling && killer && Math.abs(victim.x - killer.x) <= 125) {
+    // Impaled through the chest on the spear, lifted briefly off feet, then violently whipped & flung off!
+    const roll = Math.random();
+    if (roll < 0.68) {
+      deathKind = 'impale_fling';
+    } else if (roll < 0.84) {
+      deathKind = 'skewer_pin';
+    } else {
+      deathKind = 'collapse';
     }
+  } else if (killerIsBladedSlasher && !victim.isCrawling) {
+    const heavySwing = Boolean(
+      killer && (killer.state === 'leap' || killer.attackVariant === 2 || meta.isBackstab)
+    );
+    const roll = Math.random();
+    if (roll < (heavySwing ? 0.56 : 0.44)) {
+      deathKind = 'decapitate';
+    } else if (roll < (heavySwing ? 0.86 : 0.66)) {
+      deathKind = 'cleave';
+    } else {
+      deathKind = 'collapse';
+    }
+  } else if (victim.jumpZ > 15 || Math.abs(victim.vx) > 160) {
+    deathKind = 'ragdoll';
   } else if (
     (victim.type === 'swordwrath' ||
       victim.type === 'elite_swordwrath' ||
       victim.type === 'archidon' ||
       victim.type === 'golden_archidon' ||
-      victim.type === 'elite_archidon') &&
-    Math.random() < 0.3
+      victim.type === 'elite_archidon' ||
+      victim.type === 'spearton' ||
+      victim.type === 'elite_spearton' ||
+      victim.type === 'golden_spearton') &&
+    Math.random() < 0.26
   ) {
     deathKind = 'kneel';
   } else {
@@ -714,18 +822,55 @@ export function handleUnitDeath(
   }
 
   victim.deathKind = deathKind;
-  const isGiantOrBoss = stats.role === 'giant' || stats.role === 'boss';
-  const deathDur = deathKind === 'smoke' ? 0.95 : isGiantOrBoss ? 3.6 : 2.85;
+  const deathDur =
+    deathKind === 'smoke'
+      ? 1.05
+      : isGiantOrBoss
+      ? 4.0
+      : deathKind === 'impale_fling' || deathKind === 'decapitate' || deathKind === 'cleave'
+      ? 3.35
+      : deathKind === 'crushed' || deathKind === 'skewer_pin' || deathKind === 'burn_shock'
+      ? 3.1
+      : 2.95;
   victim.deathDuration = deathDur;
   victim.deathTimer = deathDur;
 
-  // Natural physical impact momentum so dying units stagger/slide realistically
-  if (deathKind !== 'smoke' && Math.abs(victim.vx) < 42) {
-    const pushMag = isGiantOrBoss ? 22 : isHeadshot ? 88 : 52;
+  // Specialized launch / hold physics per death kind
+  if (deathKind === 'impale_fling') {
+    // Hold skewered on the killer's spear tip for 0.27s before GameEngine whips & flings the body!
+    victim.vx = 0;
+    victim.jumpVz = 0;
+    victim.jumpZ = Math.max(victim.jumpZ, 9);
+    if (killer && killer.state !== 'dead') {
+      killer.flingAnimTimer = 0.46;
+      victim.deathDir = killer.facing;
+    }
+  } else if (deathKind === 'ragdoll') {
+    if (victim.jumpVz < 140) {
+      victim.jumpVz = 225 + Math.random() * 90;
+      victim.jumpZ = Math.max(victim.jumpZ, 5);
+    }
+    if (Math.abs(victim.vx) < 95) {
+      victim.vx = (victim.deathDir ?? -victim.facing) * (150 + Math.random() * 75);
+    }
+  } else if (deathKind === 'crushed') {
+    victim.jumpZ = 0;
+    victim.jumpVz = 0;
+    victim.vx = (victim.deathDir ?? -victim.facing) * 28;
+  } else if (deathKind === 'skewer_pin') {
+    victim.jumpVz = Math.max(victim.jumpVz, 75);
+    victim.jumpZ = Math.max(victim.jumpZ, 2);
+    victim.vx = (victim.deathDir ?? -victim.facing) * 145;
+  } else if (deathKind === 'decapitate') {
+    victim.vx = (victim.deathDir ?? -victim.facing) * 34;
+  } else if (deathKind === 'cleave') {
+    victim.vx = (victim.deathDir ?? -victim.facing) * 68;
+  } else if (deathKind !== 'smoke' && Math.abs(victim.vx) < 42) {
+    const pushMag = isGiantOrBoss ? 22 : isHeadshot ? 96 : 56;
     victim.vx = (victim.deathDir ?? -victim.facing) * pushMag;
   }
 
-  // Authentic death audio, Meric smoke puff, and restrained realistic death blood/dust
+  // Authentic death audio, tailored blood/spark choreography, and subtle micro-hitstop on UC executions
   if (victim.type === 'meric') {
     soundEngine.playMericDeath();
     spawnParticles(ctx, victim.x, victim.y, 26, 16, 'smoke', '#e6ecf2', 115, 9, 0.78);
@@ -737,43 +882,80 @@ export function handleUnitDeath(
     soundEngine.playUnitDeath(isGiantAudioType(victim.type));
     const scale = victim.sizeScale || 1;
     const rawBlood = getUnitBloodColor(victim.type);
-    const subtleBlood = stats.isDead ? rawBlood : '#7a1519';
-    // Restrained directional crimson/ichor micro-droplets (tasteful, not overly gory)
-    spawnParticles(
-      ctx,
-      victim.x,
-      victim.y,
-      (isHeadshot ? 50 : 28) * scale,
-      isGiantOrBoss ? 10 : isHeadshot ? 8 : 6,
-      'blood',
-      subtleBlood,
-      isHeadshot ? 115 : 78,
-      isGiantOrBoss ? 3.2 : 2.3,
-      0.48
-    );
-    // Subtle turf dust kickup on fatal impact
+    const bloodCol = stats.isDead ? rawBlood : '#8a1419';
+    const isVisceralExec =
+      deathKind === 'decapitate' ||
+      deathKind === 'impale_fling' ||
+      deathKind === 'cleave' ||
+      deathKind === 'skewer_pin';
+
+    if (deathKind === 'decapitate') {
+      // Arterial neck fountain burst + bright blade-cut spark
+      spawnParticles(ctx, victim.x, victim.y, 50 * scale, 15, 'blood', bloodCol, 155, 3.6, 0.62);
+      spawnParticles(ctx, victim.x, victim.y, 50 * scale, 5, 'spark', '#fff2cc', 135, 3.0, 0.25);
+    } else if (deathKind === 'impale_fling') {
+      // Entry/exit chest pierce burst right on skewer contact (second whip burst fires at fling moment!)
+      spawnParticles(ctx, victim.x + (victim.deathDir ?? 1) * 8, victim.y, 34 * scale, 12, 'blood', bloodCol, 140, 3.4, 0.56);
+      spawnParticles(ctx, victim.x, victim.y, 34 * scale, 4, 'spark', '#ffe8a8', 110, 2.8, 0.24);
+    } else if (deathKind === 'cleave') {
+      // Wide diagonal torso slash spray
+      spawnParticles(ctx, victim.x, victim.y, 32 * scale, 16, 'blood', bloodCol, 165, 3.8, 0.6);
+      spawnParticles(ctx, victim.x, victim.y, 34 * scale, 6, 'spark', '#fff0b8', 145, 3.2, 0.28);
+    } else if (deathKind === 'crushed') {
+      // Heavy turf dust & rubble eruption + impact shock ring
+      spawnParticles(ctx, victim.x, victim.y, 6, 12, 'smoke', '#8e7e68', 135, 6.2, 0.58);
+      spawnParticles(ctx, victim.x, victim.y, 12 * scale, 10, 'blood', bloodCol, 125, 3.5, 0.52);
+    } else if (deathKind === 'burn_shock') {
+      if (victim.deathVariant === 0) {
+        spawnParticles(ctx, victim.x, victim.y, 32 * scale, 12, 'spark', '#7ef2ff', 140, 3.4, 0.45);
+      } else {
+        spawnParticles(ctx, victim.x, victim.y, 26 * scale, 10, 'smoke', '#2d2420', 85, 6.0, 0.65);
+        spawnParticles(ctx, victim.x, victim.y, 28 * scale, 8, 'spark', '#ff8c24', 110, 3.2, 0.45);
+      }
+    } else {
+      spawnParticles(
+        ctx,
+        victim.x,
+        victim.y,
+        (isHeadshot ? 52 : 28) * scale,
+        isGiantOrBoss ? 12 : isHeadshot ? 12 : 7,
+        'blood',
+        bloodCol,
+        isHeadshot ? 145 : 88,
+        isGiantOrBoss ? 3.5 : 2.6,
+        0.52
+      );
+    }
+
+    // Crisp micro-hitstop + camera punch on User Controlled visceral executions!
+    if (killer && killer.isUserControlled && isVisceralExec) {
+      ctx.onHitStop?.(0.026);
+      ctx.shakeCamera(3.4);
+    }
+
+    // Turf dust kickup on fatal impact
     spawnParticles(
       ctx,
       victim.x,
       victim.y,
       4,
-      isGiantOrBoss ? 8 : 4,
+      isGiantOrBoss ? 9 : 4,
       'smoke',
       '#8b7c68',
-      isGiantOrBoss ? 95 : 55,
-      isGiantOrBoss ? 6.5 : 3.6,
-      0.48
+      isGiantOrBoss ? 105 : 58,
+      isGiantOrBoss ? 6.8 : 3.8,
+      0.5
     );
     if (ctx.bloodEnabled) {
       ctx.addGroundDecal({
         kind: stats.isDead ? 'undead_blood' : 'blood',
-        x: victim.x + (victim.deathDir ?? 0) * (isGiantOrBoss ? 14 : 7),
+        x: victim.x + (victim.deathDir ?? 0) * (isGiantOrBoss ? 16 : 8),
         y: victim.y,
         angle: (Math.random() - 0.5) * 0.4,
-        scale: isGiantOrBoss ? 1.15 : 0.78,
-        life: 20,
-        maxLife: 20,
-        color: subtleBlood,
+        scale: isGiantOrBoss ? 1.25 : isVisceralExec ? 1.05 : 0.82,
+        life: 22,
+        maxLife: 22,
+        color: bloodCol,
         unitType: victim.type,
       });
     }
@@ -1109,7 +1291,7 @@ export function castSpell(ctx: CombatContext, team: Team, spellId: SpellId): voi
             life: 12,
             maxLife: 12,
           });
-          applyDamageToUnit(ctx, null, u, strikeDmg, { isMagic: true, stunDuration: 0.8, fromSkinProc: true });
+          applyDamageToUnit(ctx, null, u, strikeDmg, { isMagic: true, stunDuration: 0.8, fromSkinProc: true, deathCause: 'shock' });
           u.burnTimer = Math.max(u.burnTimer, 5.0);
           u.burnTickTimer = 0.8;
         }

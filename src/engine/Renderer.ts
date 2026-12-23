@@ -4506,6 +4506,48 @@ export class BattleRenderer {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+      } else if (p.kind === 'blood') {
+        const screenVy = -p.vz + p.vy * groundBandH;
+        const speed = Math.hypot(p.vx, screenVy);
+        if (speed > 26 && p.z > 1) {
+          const ang = Math.atan2(screenVy, p.vx);
+          const stretch = clamp(1 + speed / 115, 1.15, 2.85);
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(ang);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.size * stretch, p.size * 0.62, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.ellipse(px, py, p.size * 1.15, p.size * 0.78, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (p.kind === 'spark') {
+        const screenVy = -p.vz + p.vy * groundBandH;
+        const speed = Math.hypot(p.vx, screenVy);
+        const ang = speed > 10 ? Math.atan2(screenVy, p.vx) : 0;
+        const streakLen = clamp(p.size * 2.2 + speed * 0.045, p.size * 1.8, 18);
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(ang);
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(1.4, p.size * 0.72);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-streakLen, 0);
+        ctx.lineTo(streakLen * 0.35, 0);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(0.8, p.size * 0.32);
+        ctx.beginPath();
+        ctx.moveTo(-streakLen * 0.45, 0);
+        ctx.lineTo(streakLen * 0.32, 0);
+        ctx.stroke();
+        ctx.restore();
       } else {
         ctx.fillStyle = p.color;
         ctx.beginPath();
