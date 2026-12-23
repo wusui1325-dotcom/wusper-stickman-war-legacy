@@ -422,7 +422,9 @@ export function drawStickmanUnit(
       : 0;
 
   // Organic breathing & low-HP fatigue heave
-  const hpRatio = clamp(u.hp / Math.max(1, u.maxHp), 0, 1);
+  const safeHp = Number.isFinite(u.hp) ? u.hp : 100;
+  const safeMaxHp = Number.isFinite(u.maxHp) && u.maxHp > 0 ? u.maxHp : 100;
+  const hpRatio = clamp(safeHp / safeMaxHp, 0, 1);
   const breathAmp = (isGiantClass ? 1.55 : 1.05) * (1 + (1 - hpRatio) * 0.45);
   const breathe = isFrozen ? 0 : Math.sin(rig.breathPhase) * breathAmp;
   const idleSwayX = isFrozen || walking ? 0 : Math.sin(rig.breathPhase * 0.5) * (isGiantClass ? 1.1 : 0.65);
@@ -465,25 +467,25 @@ export function drawStickmanUnit(
       }
     : isPureSwordwrath
     ? {
-        strideFwd: lerp(12.2, 16.2, run),
-        strideBack: lerp(11.4, 15.2, run),
-        liftAmp: lerp(5.4, 8.6, run),
-        hipBobWalk: 1.7,
-        hipBobRun: 3.5,
+        strideFwd: lerp(13.0, 17.6, run),
+        strideBack: lerp(12.2, 16.6, run),
+        liftAmp: lerp(4.8, 8.2, run),
+        hipBobWalk: 1.1,
+        hipBobRun: 1.8,
         asymmetry: 0,
         heavyWeight: 0.15,
-        stanceWidth: lerp(7.6, 9.8, blk),
+        stanceWidth: lerp(8.4, 10.4, blk),
       }
     : isMinion
     ? {
-        strideFwd: 12.0,
-        strideBack: 11.2,
+        strideFwd: 12.6,
+        strideBack: 11.8,
         liftAmp: 7.4,
-        hipBobWalk: 2.2,
-        hipBobRun: 3.6,
+        hipBobWalk: 2.0,
+        hipBobRun: 3.2,
         asymmetry: 0.12,
         heavyWeight: 0,
-        stanceWidth: 6.8,
+        stanceWidth: 7.6,
       }
     : u.type === 'pouncer_dead'
     ? {
@@ -498,57 +500,57 @@ export function drawStickmanUnit(
       }
     : isOrderSpearton
     ? {
-        strideFwd: lerp(lerp(11.0, 14.8, run), 7.6, blk),
-        strideBack: lerp(lerp(10.2, 14.0, run), 6.8, blk),
+        strideFwd: lerp(lerp(11.4, 15.6, run), 7.8, blk),
+        strideBack: lerp(lerp(10.6, 14.6, run), 7.0, blk),
         liftAmp: lerp(lerp(4.8, 7.6, run), 2.8, blk),
-        hipBobWalk: lerp(1.6, 0.85, blk),
-        hipBobRun: 3.1,
+        hipBobWalk: lerp(1.5, 0.85, blk),
+        hipBobRun: 2.8,
         asymmetry: 0,
         heavyWeight: lerp(0.45, 0.65, blk),
-        stanceWidth: lerp(7.2, 11.6, blk),
+        stanceWidth: lerp(8.0, 11.8, blk),
       }
     : isMageClass
     ? {
-        strideFwd: 8.6,
-        strideBack: 8.0,
+        strideFwd: 8.8,
+        strideBack: 8.2,
         liftAmp: 2.8,
-        hipBobWalk: 1.1,
-        hipBobRun: 1.6,
+        hipBobWalk: 1.0,
+        hipBobRun: 1.5,
         asymmetry: 0,
         heavyWeight: 0.1,
-        stanceWidth: 6.0,
+        stanceWidth: 6.8,
       }
     : isZombieClass
     ? {
-        strideFwd: u.type === 'riser_dead' ? 11.2 : 9.8,
-        strideBack: u.type === 'riser_dead' ? 10.2 : 8.8,
+        strideFwd: u.type === 'riser_dead' ? 11.6 : 10.2,
+        strideBack: u.type === 'riser_dead' ? 10.6 : 9.2,
         liftAmp: u.type === 'riser_dead' ? 4.8 : 3.6,
-        hipBobWalk: 1.9,
-        hipBobRun: 2.6,
+        hipBobWalk: 1.8,
+        hipBobRun: 2.5,
         asymmetry: u.type === 'riser_dead' ? 0.28 : 0.48,
         heavyWeight: u.type === 'spearton_dead' ? 0.5 : 0.2,
-        stanceWidth: 6.6,
+        stanceWidth: 7.4,
       }
     : u.type === 'miner'
     ? {
-        strideFwd: isMinerRetreating ? 14.4 : u.state === 'return_gold' ? 10.6 : 11.6,
-        strideBack: isMinerRetreating ? 13.4 : u.state === 'return_gold' ? 9.8 : 10.6,
+        strideFwd: isMinerRetreating ? 15.4 : u.state === 'return_gold' ? 11.2 : 12.2,
+        strideBack: isMinerRetreating ? 14.4 : u.state === 'return_gold' ? 10.4 : 11.2,
         liftAmp: isMinerRetreating ? 7.6 : u.state === 'return_gold' ? 3.8 : 4.8,
-        hipBobWalk: 1.7,
-        hipBobRun: 3.0,
+        hipBobWalk: 1.5,
+        hipBobRun: 2.6,
         asymmetry: 0,
         heavyWeight: u.goldCarried > 0 ? 0.35 : 0.1,
-        stanceWidth: 6.8,
+        stanceWidth: 7.6,
       }
     : {
-        strideFwd: 12.6,
-        strideBack: 11.6,
+        strideFwd: 13.0,
+        strideBack: 12.0,
         liftAmp: 5.5,
-        hipBobWalk: 1.7,
-        hipBobRun: 2.9,
+        hipBobWalk: 1.5,
+        hipBobRun: 2.6,
         asymmetry: 0,
         heavyWeight: 0.12,
-        stanceWidth: isArchidonClass ? 7.4 : 6.8,
+        stanceWidth: isArchidonClass ? 8.2 : 7.8,
       };
 
   // Sample realistic gait cycle!
@@ -636,40 +638,40 @@ export function drawStickmanUnit(
     ? lerp(0, lerp(2.2, 8.2, run), loco * (1 - blk)) + blk * (3.4 + loco * 1.4) + gait.torsoTwistBob * 0.55
     : 0;
 
-  // 4. Swordwrath / Clubman / Minion smooth walk <-> sprint <-> block <-> 3-hit combo <-> leap lean
+  // 4. Swordwrath / Clubman / Minion smooth walk <-> athletic sprint <-> block <-> 3-hit combo <-> leap lean
   const swordMoveLean = isMinion
-    ? lerp(3.0, 7.6, loco) + gait.torsoTwistBob * 0.7
+    ? lerp(2.8, 7.4, loco) + gait.torsoTwistBob * 0.7
     : isPureSwordwrath
-    ? lerp(3.2, lerp(7.4, 12.4, run), loco) + gait.torsoTwistBob * 0.65
-    : lerp(2.4, lerp(6.8, 10.4, run), loco) + gait.torsoTwistBob * 0.6;
+    ? lerp(0.6, lerp(3.6, 8.4, run), loco) + gait.torsoTwistBob * 0.55
+    : lerp(1.0, lerp(4.2, 7.6, run), loco) + gait.torsoTwistBob * 0.55;
 
   const swordLean =
     isPureSwordwrath && isLeaping
       ? atkP < 0.46
-        ? lerp(5.0, 10.2, smoothstep(atkP / 0.46))
+        ? lerp(3.5, 7.5, smoothstep(atkP / 0.46))
         : atkP < 0.80
-        ? lerp(10.2, 14.2, easeInQuad((atkP - 0.46) / 0.34))
-        : lerp(14.2, 3.4, smoothstep((atkP - 0.80) / 0.20))
+        ? lerp(7.5, 11.5, easeInQuad((atkP - 0.46) / 0.34))
+        : lerp(11.5, 1.5, smoothstep((atkP - 0.80) / 0.20))
       : isSwordClass && u.state === 'attack'
       ? u.attackVariant === 1
         ? atkP < 0.28
-          ? 4.6 * smoothstep(atkP / 0.28)
+          ? 3.8 * smoothstep(atkP / 0.28)
           : atkP < 0.54
-          ? lerp(4.6, 9.8, easeInQuad((atkP - 0.28) / 0.26))
-          : lerp(9.8, 3.0, smoothstep((atkP - 0.54) / 0.46))
+          ? lerp(3.8, 8.6, easeInQuad((atkP - 0.28) / 0.26))
+          : lerp(8.6, 1.0, smoothstep((atkP - 0.54) / 0.46))
         : u.attackVariant === 2
         ? atkP < 0.30
-          ? -6.2 * smoothstep(atkP / 0.30)
+          ? -5.4 * smoothstep(atkP / 0.30)
           : atkP < 0.56
-          ? lerp(-6.2, 14.4, easeInQuad((atkP - 0.30) / 0.26))
-          : lerp(14.4, 3.0, smoothstep((atkP - 0.56) / 0.44))
+          ? lerp(-5.4, 12.2, easeInQuad((atkP - 0.30) / 0.26))
+          : lerp(12.2, 1.0, smoothstep((atkP - 0.56) / 0.44))
         : atkP < 0.28
-        ? -5.0 * smoothstep(atkP / 0.28)
+        ? -4.4 * smoothstep(atkP / 0.28)
         : atkP < 0.54
-        ? lerp(-5.0, 11.8, easeInQuad((atkP - 0.28) / 0.26))
-        : lerp(11.8, 3.0, smoothstep((atkP - 0.54) / 0.46))
+        ? lerp(-4.4, 10.2, easeInQuad((atkP - 0.28) / 0.26))
+        : lerp(10.2, 1.0, smoothstep((atkP - 0.54) / 0.46))
       : isSwordClass
-      ? lerp(swordMoveLean, -1.8 + shieldKickX * 0.8, blk)
+      ? lerp(swordMoveLean, -1.6 + shieldKickX * 0.8, blk)
       : 0;
 
   // 5. Magikill / Meric / Deadkai elder cast lean
@@ -738,9 +740,9 @@ export function drawStickmanUnit(
       ? 6.6
       : isLeaping
       ? leapP < 0.50
-        ? 8.5
-        : 15.0
-      : 2.5;
+        ? 7.5
+        : 12.5
+      : 2.0;
 
   const hunch =
     baseHunch +
@@ -782,22 +784,22 @@ export function drawStickmanUnit(
     isSwordClass && u.state === 'attack'
       ? u.attackVariant === 1
         ? atkP < 0.34
-          ? 6.4 * smoothstep(atkP / 0.34) // crouch low before rising uppercut!
-          : 6.4 * (1 - smoothstep((atkP - 0.34) / 0.30))
-        : (u.attackVariant === 2 ? 4.8 : 2.8) * Math.sin(atkP * Math.PI)
+          ? 4.6 * smoothstep(atkP / 0.34) // athletic coil before rising uppercut!
+          : 4.6 * (1 - smoothstep((atkP - 0.34) / 0.30))
+        : (u.attackVariant === 2 ? 3.2 : 1.6) * Math.sin(atkP * Math.PI)
       : 0;
 
   const crouch =
     (u.type === 'pouncer_dead' ? (isPouncing ? 9.5 : 7.4 + loco * 2.6) : 0) +
-    blk * (isSpeartonClass ? lerp(9.8, 8.8, loco) : 5.4) +
+    blk * (isSpeartonClass ? lerp(9.8, 8.8, loco) : isPureSwordwrath ? 1.6 : 2.6) +
     speartonActionCrouch +
     swordAttackCrouch +
-    (isSwordClass && !isMinion ? lerp(2.0, lerp(3.4, 5.8, run), loco) : 0) +
-    (isMinion ? 4.2 : 0) +
+    (isSwordClass && !isMinion ? lerp(0, lerp(0.4, 1.5, run), loco) : 0) +
+    (isMinion ? 3.2 : 0) +
     (isMinerActivelyMining && mineCycle >= 0.42 && mineCycle <= 0.68 ? 4.2 * Math.sin(((mineCycle - 0.42) / 0.26) * Math.PI) : 0) +
     (isMinerRetreating ? loco * 3.6 : 0) +
     (u.type === 'miner' && u.state === 'return_gold' ? 2.4 * loco : 0) +
-    (isLeaping && leapP > 0.76 ? 6.8 * smoothstep((leapP - 0.76) / 0.24) : 0) +
+    (isLeaping && leapP > 0.76 ? 5.2 * smoothstep((leapP - 0.76) / 0.24) : 0) +
     (isGiantClass && u.state === 'attack' && atkP >= 0.44 && atkP <= 0.78 ? 4.2 * Math.sin(((atkP - 0.44) / 0.34) * Math.PI) : 0) +
     (isGiantStomp && giantStompP >= 0.46 && giantStompP <= 0.74 ? (u.type === 'stone_giant' ? 7.4 : 4.8) * Math.sin(((giantStompP - 0.46) / 0.28) * Math.PI) : 0) +
     (isStunned ? 4.8 : 0) +
@@ -805,8 +807,8 @@ export function drawStickmanUnit(
     landingCrouch +
     kneelDrop;
 
-  // Authentic SW:L 70–72px skeletal coordinates
-  const baseHipY = isGiantClass ? -30.5 : -28.5;
+  // Authentic SW:L 70–72px tall athletic skeletal coordinates (strong A-frame stance, zero squat!)
+  const baseHipY = isGiantClass ? -31.0 : isSwordClass && !isMinion ? -30.8 : -30.5;
   const targetHipX = baseHipX + gait.hipShiftX;
   const targetHipY = baseHipY + crouch + gait.hipBobY;
 
@@ -1091,8 +1093,8 @@ export function drawStickmanUnit(
   // ---- 4. ANALYTICAL 2-BONE IK LEGS + ANKLE-ROLLED FEET ----
   const legW = isGiantClass ? 9.8 : 6.2;
   const footLen = isGiantClass ? 9.2 : 6.4;
-  const femurLen = isGiantClass ? 16.8 : 15.6;
-  const tibiaLen = isGiantClass ? 16.8 : 15.6;
+  const femurLen = isGiantClass ? 16.8 : isSwordClass && !isMinion ? 14.7 : 15.6;
+  const tibiaLen = isGiantClass ? 16.8 : isSwordClass && !isMinion ? 14.7 : 15.6;
 
   ctx.strokeStyle = bodyColor;
   ctx.lineWidth = legW;

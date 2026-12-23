@@ -284,7 +284,7 @@ export function updateUnitRig(
 
   // Smooth continuous Idle <-> Move locomotion weight
   const targetLoco = flags.walking && !isFrozen && !isStunned && measuredAbsSpeed > 2 ? 1 : 0;
-  const baseSpeed = Math.max(40, u.moveSpeed);
+  const baseSpeed = Math.max(40, Number.isFinite(u.moveSpeed) ? u.moveSpeed : 90);
   const speedRatio = clamp(rig.smoothSpeed / baseSpeed, 0, 1.8);
 
   // Determine how strongly this unit is "sprinting/charging" vs "walking" (0..1)
@@ -377,7 +377,9 @@ export function updateUnitRig(
     if (rig.stridePhase < -6283) rig.stridePhase += 6283;
 
     // Breathing rhythm (slightly faster & deeper when enraged, low HP, or sprinting)
-    const hpRatio = clamp(u.hp / Math.max(1, u.maxHp), 0, 1);
+    const safeHp = Number.isFinite(u.hp) ? u.hp : 100;
+    const safeMaxHp = Number.isFinite(u.maxHp) && u.maxHp > 0 ? u.maxHp : 100;
+    const hpRatio = clamp(safeHp / safeMaxHp, 0, 1);
     const breathRate = (flags.isGiantClass ? 2.1 : 3.0) + (1 - hpRatio) * 1.4 + (u.rageTimer > 0 || u.madnessTimer > 0 ? 1.8 : 0);
     rig.breathPhase += dt * breathRate;
   }

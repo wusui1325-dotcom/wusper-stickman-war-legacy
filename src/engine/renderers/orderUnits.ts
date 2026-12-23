@@ -1874,198 +1874,329 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
   }
 
   // ---- SWORDWRATH / ELITE SWORDWRATH / CLUBMAN / MINION ----
-  // Smoothly blend Idle <-> Walk <-> Crouched Sprint <-> Two-Handed Parry Block <-> 3-Hit Combo <-> Leap Slam!
+  // True direct shoulder-space 2-bone IK (zero rigid arm rotation, zero hand-on-hip, zero crotch-stabbing sprint!)
+  // Blade angle convention: 0 = straight UP, +PI/2 = FORWARD (+x), -PI/2 = BACKWARD (-x).
   const flourish = u.idleFlourish as string | undefined;
   const isInspecting = u.state === 'idle' && flourish === 'inspect' && blk < 0.2;
   const isWristSpin = u.state === 'idle' && flourish === 'wrist_spin' && blk < 0.2;
   const isArmShake = u.state === 'idle' && flourish === 'arm_shake' && blk < 0.2;
 
-  const breathDrift = Math.sin(rig.breathPhase) * 0.04;
-  let targetBladeAngle = isClubman ? 0.88 + breathDrift : 0.70 - ucSaluteP * 0.94 + breathDrift;
-  let targetArmRot = isClubman ? 0.56 : 0.16 - ucSaluteP * 0.90;
-  let targetFrontHandX = 15.5;
-  let targetFrontHandY = 3.5;
-  let targetBackHandX = isClubman ? -4 - walkCycle * 2.5 : lerp(-7, -10.5 - walkCycle * (5.2 + run * 3.4), loco);
-  let targetBackHandY = isClubman ? 12 : lerp(11, 7.5 - walkCycle * (2.4 + run * 2.0), loco);
+  const breathDrift = Math.sin(rig.breathPhase) * 0.035;
+  const breathY = Math.sin(rig.breathPhase) * 0.55;
+
+  // Helper: convert shoulder polar arc (angle 0 = +x forward, -PI/2 = up, +PI/2 = down) -> (x, y)
+  const arcPos = (ang: number, r: number): [number, number] => [Math.cos(ang) * r, Math.sin(ang) * r];
+  const backArcPos = (ang: number, r: number): [number, number] => [-2 + Math.cos(ang) * r, 1.2 + Math.sin(ang) * r];
+
+  // Default poised martial Idle Guard:
+  // - Sword hand comfortably forward at waist/chest ready guard (+13.9, +5.6)
+  // - Blade angled heroically up-forward (+0.50 rad)
+  // - Empty off-hand hanging sleekly & naturally down-back (r = 21.6px -> ZERO 叉腰, ZERO elbow kink!)
+  const idleFrontAng = isClubman ? 0.49 : isMinion ? 0.60 : 0.38;
+  const idleFrontR = isClubman ? 14.8 : isMinion ? 14.4 : 15.0;
+  let [targetFrontHandX, targetFrontHandY] = arcPos(idleFrontAng, idleFrontR);
+  targetFrontHandX -= isSwordwrath ? ucSaluteP * 2.0 : 0;
+  targetFrontHandY += breathY - (isSwordwrath ? ucSaluteP * 11.5 : 0);
+
+  let targetBladeAngle = isClubman
+    ? 0.56 + breathDrift
+    : isMinion
+    ? 0.85 + breathDrift
+    : 0.50 - ucSaluteP * 0.72 + breathDrift;
+
+  const idleBackAng = isClubman ? 1.86 : isMinion ? 1.94 : 1.88;
+  const idleBackR = isMinion ? 20.6 : 21.6;
+  let [targetBackHandX, targetBackHandY] = backArcPos(idleBackAng, idleBackR);
+  targetBackHandY += breathY * 0.4;
+
+  let frontElbowBend: 1 | -1 = 1;
+  let backElbowBend: 1 | -1 = 1;
   let isUpwardSlash = false;
   let useTwoHands = false;
 
   if (isInspecting) {
-    const tilt = Math.sin(time * 3.2 + u.id) * 0.26;
-    targetBladeAngle = -0.1 + tilt;
-    targetArmRot = -0.58 + tilt * 0.5;
-    targetBackHandX = -6;
-    targetBackHandY = 9;
+    // Lift sword gracefully in front of eyes tilting blade to admire the edge
+    const tilt = Math.sin(time * 3.0 + u.id) * 0.24;
+    targetFrontHandX = 12.8;
+    targetFrontHandY = -2.5 + Math.sin(time * 3.0 + u.id) * 1.2;
+    targetBladeAngle = -0.14 + tilt;
+    [targetBackHandX, targetBackHandY] = backArcPos(1.88, 21.6);
   } else if (isWristSpin) {
-    targetArmRot = -0.18 + Math.sin(time * 3.5 + u.id) * 0.12;
+    // Crisp continuous 360° sword wrist-spin flourish
+    targetFrontHandX = 14.8;
+    targetFrontHandY = 2.0 + Math.sin(time * 4.0 + u.id) * 1.4;
     targetBladeAngle = (time * 9.5 + u.id) % (Math.PI * 2);
+    [targetBackHandX, targetBackHandY] = backArcPos(1.88, 21.6);
   } else if (isArmShake) {
-    const shVib = Math.sin(time * 28 + u.id) * 0.19;
-    targetArmRot = 0.28 + Math.sin(time * 6 + u.id) * 0.14;
-    targetBladeAngle = 0.95 + shVib;
+    // Athletic forearm tension shake before battle
+    const shVib = Math.sin(time * 28 + u.id) * 0.16;
+    targetFrontHandX = 14.2 + Math.sin(time * 16 + u.id) * 1.2;
+    targetFrontHandY = 8.5 + Math.cos(time * 16 + u.id) * 1.0;
+    targetBladeAngle = 0.86 + shVib;
+    [targetBackHandX, targetBackHandY] = backArcPos(1.88, 21.6);
   } else if (u.state === 'leap') {
+    // Heroic two-handed airborne Leap Slam: high overhead windup -> explosive full-arc dive smash -> absorb!
     useTwoHands = ap < 0.86;
     if (ap < 0.46) {
       const t = smoothstep(ap / 0.46);
-      targetArmRot = lerp(0.16, -2.36, t);
-      targetBladeAngle = targetArmRot + lerp(0.56, 0.28, t);
+      const a = lerp(0.38, -2.05, t);
+      const r = lerp(15.0, 18.8, t);
+      [targetFrontHandX, targetFrontHandY] = arcPos(a, r);
+      targetBladeAngle = lerp(0.50, -0.82, t);
     } else if (ap < 0.78) {
       const t = easeInQuad((ap - 0.46) / 0.32);
-      targetArmRot = lerp(-2.36, 1.56, t) - impactShudder;
-      targetBladeAngle = targetArmRot + lerp(0.28, 1.12, t);
+      const a = lerp(-2.05, 0.72, t);
+      const r = 20.4;
+      [targetFrontHandX, targetFrontHandY] = arcPos(a, r);
+      targetBladeAngle = lerp(-0.82, 2.08, t) - impactShudder;
     } else {
       const t = smoothstep((ap - 0.78) / 0.22);
-      targetArmRot = lerp(1.56, 0.22, t);
-      targetBladeAngle = targetArmRot + lerp(1.12, 0.56, t);
+      const a = lerp(0.72, 0.38, t);
+      const r = lerp(20.4, 15.0, t);
+      [targetFrontHandX, targetFrontHandY] = arcPos(a, r);
+      targetBladeAngle = lerp(2.08, 0.50, t);
+    }
+    if (useTwoHands) {
+      targetBackHandX = targetFrontHandX - 2.0;
+      targetBackHandY = targetFrontHandY + 2.8;
     }
   } else if (u.state === 'attack') {
-    targetBackHandX = -10.5 - Math.sin(ap * Math.PI) * 5.8;
-    targetBackHandY = 3.5 + Math.cos(ap * Math.PI) * 2.5;
     if (isClubman || isMinion) useTwoHands = true;
 
     if (isMinion) {
+      // 3 frantic two-handed Minion hack arcs!
       const mv = u.attackVariant % 3;
       if (mv === 1) {
         isUpwardSlash = true;
-        targetArmRot =
+        const a =
           ap < 0.28
-            ? 1.10 * smoothstep(ap / 0.28)
+            ? lerp(0.60, 1.12, smoothstep(ap / 0.28))
             : ap < 0.56
-            ? lerp(1.10, -1.62, easeOutCubic((ap - 0.28) / 0.28))
-            : -1.62 * (1 - smoothstep((ap - 0.56) / 0.44));
-        targetBladeAngle = targetArmRot + 0.78 - (ap >= 0.28 && ap <= 0.6 ? 0.26 : 0);
-      } else if (mv === 2) {
-        targetArmRot =
-          ap < 0.26
-            ? -1.52 * smoothstep(ap / 0.26)
-            : ap < 0.54
-            ? lerp(-1.52, 1.32, easeInQuad((ap - 0.26) / 0.28))
-            : 1.32 * (1 - smoothstep((ap - 0.54) / 0.46));
-        targetBladeAngle = targetArmRot + 0.90;
+            ? lerp(1.12, -1.10, easeOutCubic((ap - 0.28) / 0.28))
+            : lerp(-1.10, 0.60, smoothstep((ap - 0.56) / 0.44));
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, 18.5);
+        targetBladeAngle =
+          ap < 0.28
+            ? lerp(0.85, 2.05, smoothstep(ap / 0.28))
+            : ap < 0.56
+            ? lerp(2.05, -0.62, easeOutCubic((ap - 0.28) / 0.28))
+            : lerp(-0.62, 0.85, smoothstep((ap - 0.56) / 0.44));
       } else {
-        targetArmRot =
+        const peakA = mv === 2 ? -2.35 : -2.05;
+        const endA = mv === 2 ? 0.42 : 0.66;
+        const a =
           ap < 0.28
-            ? -2.02 * smoothstep(ap / 0.28)
-            : ap < 0.56
-            ? lerp(-2.02, 1.52, easeInQuad((ap - 0.28) / 0.28))
-            : 1.52 * (1 - smoothstep((ap - 0.56) / 0.44));
-        targetBladeAngle = targetArmRot + 0.78 + (ap >= 0.28 && ap <= 0.6 ? 0.26 : 0);
+            ? lerp(0.60, peakA, smoothstep(ap / 0.28))
+            : ap < 0.55
+            ? lerp(peakA, endA, easeInQuad((ap - 0.28) / 0.27))
+            : lerp(endA, 0.60, smoothstep((ap - 0.55) / 0.45));
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, 19.0);
+        targetBladeAngle =
+          ap < 0.28
+            ? lerp(0.85, -0.95, smoothstep(ap / 0.28))
+            : ap < 0.55
+            ? lerp(-0.95, 1.98, easeInQuad((ap - 0.28) / 0.27))
+            : lerp(1.98, 0.85, smoothstep((ap - 0.55) / 0.45));
       }
+      targetBackHandX = targetFrontHandX - 1.8;
+      targetBackHandY = targetFrontHandY + 2.5;
     } else if (u.attackVariant === 1) {
       // Combo Hit 2: Explosive Low-to-High Rising Uppercut Slash!
       isUpwardSlash = true;
       if (ap < 0.28) {
         const t = smoothstep(ap / 0.28);
-        targetArmRot = lerp(0.16, 1.24, t);
-        targetBladeAngle = targetArmRot + lerp(0.56, 0.94, t);
+        const a = lerp(0.38, 0.96, t);
+        const r = lerp(15.0, 17.0, t);
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, r);
+        targetBladeAngle = lerp(0.50, 1.95, t);
+        [targetBackHandX, targetBackHandY] = backArcPos(lerp(1.88, 2.56, t), 21.65);
       } else if (ap < 0.54) {
         const t = easeOutCubic(Math.min(1, ((ap - 0.28) / 0.26) * 1.12));
-        targetArmRot = lerp(1.24, -1.68, t) + impactShudder;
-        targetBladeAngle = targetArmRot + lerp(0.94, 0.24, t);
+        const a = lerp(0.96, -1.08, t);
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, 19.8);
+        targetBladeAngle = lerp(1.95, -0.62, t) + impactShudder;
+        // Full-extension sleek rear counterbalance arm (r = 21.65px -> ZERO elbow kink!)
+        [targetBackHandX, targetBackHandY] = backArcPos(lerp(2.56, 2.66, t), 21.65);
       } else {
         const t = smoothstep((ap - 0.54) / 0.46);
-        targetArmRot = lerp(-1.68, 0.16, t);
-        targetBladeAngle = targetArmRot + lerp(0.24, 0.56, t);
+        const a = lerp(-1.08, 0.38, t);
+        const r = lerp(19.8, 15.0, t);
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, r);
+        targetBladeAngle = lerp(-0.62, 0.50, t);
+        [targetBackHandX, targetBackHandY] = backArcPos(lerp(2.66, 1.88, t), 21.6);
       }
     } else if (u.attackVariant === 2) {
-      // Combo Hit 3: Deep Backswing -> Lunging Decapitating Horizontal/Diagonal Execution Cleave!
+      // Combo Hit 3: Deep Coiled Backswing -> Lunging Decapitating Execution Cleave!
       if (ap < 0.30) {
         const t = smoothstep(ap / 0.30);
-        targetArmRot = lerp(0.16, -2.04, t);
-        targetBladeAngle = targetArmRot + lerp(0.56, 0.20, t);
+        const a = lerp(0.38, -2.42, t);
+        const r = lerp(15.0, 18.8, t);
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, r);
+        targetBladeAngle = lerp(0.50, -1.12, t);
+        [targetBackHandX, targetBackHandY] = backArcPos(lerp(1.88, 0.26, t), lerp(21.6, 15.2, t));
       } else if (ap < 0.56) {
-        const t = easeInQuad(Math.min(1, ((ap - 0.30) / 0.26) * 1.14));
-        targetArmRot = lerp(-2.04, 1.54, t) - impactShudder;
-        targetBladeAngle = targetArmRot + lerp(0.20, 1.18, t);
+        const t = easeInQuad(Math.min(1, ((ap - 0.30) / 0.26) * 1.12));
+        const a = lerp(-2.42, 0.34, t);
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, 20.8);
+        targetBladeAngle = lerp(-1.12, 1.82, t) - impactShudder;
+        // Polar sweep to full-extension straight rear counterbalance (ZERO chest clip, ZERO kink!)
+        const bt = easeOutCubic(t);
+        [targetBackHandX, targetBackHandY] = backArcPos(lerp(0.26, 2.64, bt), lerp(15.2, 21.7, bt));
       } else {
         const t = smoothstep((ap - 0.56) / 0.44);
-        targetArmRot = lerp(1.54, 0.16, t);
-        targetBladeAngle = targetArmRot + lerp(1.18, 0.56, t);
+        const a = lerp(0.34, 0.38, t);
+        const r = lerp(20.8, 15.0, t);
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, r);
+        targetBladeAngle = lerp(1.82, 0.50, t);
+        [targetBackHandX, targetBackHandY] = backArcPos(lerp(2.64, 1.88, t), 21.6);
       }
     } else {
-      // Combo Hit 1: Crisp Overhead Downward Chop with athletic wrist snap!
+      // Combo Hit 1: Crisp Overhead Diagonal Chop with explosive wrist snap!
       if (ap < 0.28) {
         const t = smoothstep(ap / 0.28);
-        targetArmRot = lerp(0.16, -2.14, t);
-        targetBladeAngle = targetArmRot + lerp(0.56, 0.24, t);
+        const a = lerp(0.38, -2.14, t);
+        const r = lerp(15.0, 18.5, t);
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, r);
+        targetBladeAngle = lerp(0.50, -0.85, t);
+        [targetBackHandX, targetBackHandY] = backArcPos(lerp(1.88, 0.34, t), lerp(21.6, 14.6, t));
       } else if (ap < 0.54) {
         const t = easeInQuad(Math.min(1, ((ap - 0.28) / 0.26) * 1.14));
-        targetArmRot = lerp(-2.14, 1.38, t) - impactShudder;
-        targetBladeAngle = targetArmRot + lerp(0.24, 1.06, t);
+        const a = lerp(-2.14, 0.62, t);
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, 20.2);
+        targetBladeAngle = lerp(-0.85, 2.05, t) - impactShudder;
+        const bt = easeOutCubic(t);
+        [targetBackHandX, targetBackHandY] = backArcPos(lerp(0.34, 2.60, bt), lerp(14.6, 21.65, bt));
       } else {
         const t = smoothstep((ap - 0.54) / 0.46);
-        targetArmRot = lerp(1.38, 0.16, t);
-        targetBladeAngle = targetArmRot + lerp(1.06, 0.56, t);
+        const a = lerp(0.62, 0.38, t);
+        const r = lerp(20.2, 15.0, t);
+        [targetFrontHandX, targetFrontHandY] = arcPos(a, r);
+        targetBladeAngle = lerp(2.05, 0.50, t);
+        [targetBackHandX, targetBackHandY] = backArcPos(lerp(2.60, 1.88, t), 21.6);
       }
     }
+
+    if (useTwoHands) {
+      targetBackHandX = targetFrontHandX - 1.8;
+      targetBackHandY = targetFrontHandY + 2.6;
+    }
   } else {
-    // Smooth continuous blend: Idle <-> Walk <-> Crouched Assassin Sprint <-> Two-Handed Parry Block!
-    let freeArmRot = targetArmRot;
-    let freeBladeAngle = targetBladeAngle;
+    // ---- SMOOTH POLAR-ARC LOCOMOTION & PARRY BLEND ----
+    // Idle <-> Martial Walk <-> Iconic Heroic Trailing-Blade Sprint <-> Two-Handed Parry Block!
+    // Polar interpolation guarantees arms swing cleanly around the side during transitions (ZERO torso clip!)
+    let freeFrontX = targetFrontHandX;
+    let freeFrontY = targetFrontHandY;
+    let freeBladeA = targetBladeAngle;
+    let freeBackX = targetBackHandX;
+    let freeBackY = targetBackHandY;
+
     if (isClubman) {
-      freeArmRot = lerp(0.56, 0.62 + walkCycle * (0.16 + run * 0.12), loco);
-      freeBladeAngle = lerp(0.88, 0.96 + walkCycle * (0.14 + run * 0.12), loco);
+      const moveFrontAng = 0.52 - walkCycle * 0.16;
+      const moveFrontR = 15.0 + walkCycle * 1.6;
+      [freeFrontX, freeFrontY] = arcPos(lerp(idleFrontAng, moveFrontAng, loco), lerp(idleFrontR, moveFrontR, loco));
+      freeFrontY += breathY * (1 - loco);
+      freeBladeA = lerp(0.56 + breathDrift, 0.72 + walkCycle * 0.16, loco);
+
+      const moveBackAng = 1.66 + walkCycle * 0.42;
+      const moveBackR = walkCycle > 0 ? lerp(21.2, 21.7, walkCycle) : lerp(21.2, 19.8, -walkCycle);
+      [freeBackX, freeBackY] = backArcPos(lerp(idleBackAng, moveBackAng, loco), lerp(idleBackR, moveBackR, loco));
     } else if (isMinion) {
-      freeArmRot = lerp(0.28, 0.82 + walkCycle * 0.26, loco);
-      freeBladeAngle = lerp(0.95, 2.08 + walkCycle * 0.24, loco);
+      // Minion sprints with dagger arm fully extended behind back & free arm clawing forward!
+      const moveFrontAng = 2.74 + walkCycle * 0.10;
+      const moveFrontR = 21.65;
+      [freeFrontX, freeFrontY] = arcPos(lerp(idleFrontAng, moveFrontAng, loco), lerp(idleFrontR, moveFrontR, loco));
+      freeBladeA = lerp(0.85 + breathDrift, -1.48 + walkCycle * 0.14, loco);
+
+      const moveBackAng = 0.58 + walkCycle * 0.36;
+      const moveBackR = 13.8 - walkCycle * 1.8;
+      [freeBackX, freeBackY] = backArcPos(lerp(idleBackAng, moveBackAng, loco), lerp(idleBackR, moveBackR, loco));
     } else {
-      // Swordwrath: upright mid-guard Walk (run = 0) smoothly sweeps back into iconic Assassin Sprint (run = 1)!
-      const walkArmR = 0.44 + walkCycle * 0.16;
-      const walkBladeA = 1.18 + walkCycle * 0.14;
-      const sprintArmR = 1.12 + walkCycle * 0.26;
-      const sprintBladeA = 2.38 + walkCycle * 0.22;
-      freeArmRot = lerp(targetArmRot, lerp(walkArmR, sprintArmR, run), loco);
-      freeBladeAngle = lerp(targetBladeAngle, lerp(walkBladeA, sprintBladeA, run), loco);
+      // SWORDWRATH:
+      // - Walk (run = 0): crisp poised ready march with natural pendulum off-arm swing
+      // - Sprint (run = 1): heroic samurai sprint — sword arm FULLY EXTENDED behind back (r = 21.75px,
+      //   ZERO elbow kink, ZERO hip overlap, ZERO ground poke!) with blade streaming sleekly back (-1.46 rad),
+      //   while empty front arm pumps dynamically like a real sprinter!
+      const walkFrontAng = 0.44 - walkCycle * 0.14;
+      const walkFrontR = 15.2 + walkCycle * 1.4;
+      const walkBladeA = 0.64 + walkCycle * 0.12;
+      const walkBackAng = 1.66 + walkCycle * 0.42;
+      const walkBackR = walkCycle > 0 ? lerp(21.1, 21.7, walkCycle) : lerp(21.1, 19.6, -walkCycle);
+
+      const sprintFrontAng = 2.74 + walkCycle * 0.10;
+      const sprintFrontR = 21.75;
+      const sprintBladeA = -1.46 + walkCycle * 0.11;
+      const sprintBackAng = 0.58 + walkCycle * 0.44;
+      const sprintBackR = 13.4 - walkCycle * 2.2;
+
+      const moveFrontAng = lerp(walkFrontAng, sprintFrontAng, run);
+      const moveFrontR = lerp(walkFrontR, sprintFrontR, run);
+      const moveBladeA = lerp(walkBladeA, sprintBladeA, run);
+      const moveBackAng = lerp(walkBackAng, sprintBackAng, run);
+      const moveBackR = lerp(walkBackR, sprintBackR, run);
+
+      const fAng = lerp(idleFrontAng, moveFrontAng, loco);
+      const fR = lerp(idleFrontR, moveFrontR, loco);
+      [freeFrontX, freeFrontY] = arcPos(fAng, fR);
+      freeFrontX -= ucSaluteP * 2.0 * (1 - loco);
+      freeFrontY += (breathY - ucSaluteP * 11.5) * (1 - loco);
+      freeBladeA = lerp(targetBladeAngle, moveBladeA, loco);
+
+      const bAng = lerp(idleBackAng, moveBackAng, loco);
+      const bR = lerp(idleBackR, moveBackR, loco);
+      [freeBackX, freeBackY] = backArcPos(bAng, bR);
+      freeBackY += breathY * 0.4 * (1 - loco);
     }
 
     // Two-handed crisp upright Parry Block stance smoothly blended by `blk` (0..1)!
     if (!isMinion && blk > 0.01) {
-      const parryRec = shieldSpringX * 0.85 - recoilP * 2.2;
-      const guardArmRot = -0.14 + parryRec * 0.03;
-      const guardBladeAngle = (isClubman ? 0.08 : -0.12) + parryRec * 0.045;
-      targetArmRot = lerp(freeArmRot, guardArmRot, blk);
-      targetBladeAngle = lerp(freeBladeAngle, guardBladeAngle, blk);
-      targetFrontHandX = lerp(15.5, 12.6 + parryRec, blk);
-      targetFrontHandY = lerp(3.5, 0.6 - parryRec * 0.25, blk);
-      targetBackHandX = lerp(targetBackHandX, 11.4 + parryRec, blk);
-      targetBackHandY = lerp(targetBackHandY, 4.4 - parryRec * 0.25, blk);
+      const parryRec = shieldSpringX * 0.85 - recoilP * 2.8;
+      const guardFrontX = 13.0 + parryRec;
+      const guardFrontY = 3.2 - parryRec * 0.25;
+      const guardBackX = 11.4 + parryRec;
+      const guardBackY = 7.2 - parryRec * 0.25;
+      const guardBladeA = (isClubman ? 0.08 : -0.16) + parryRec * 0.065;
+
+      targetFrontHandX = lerp(freeFrontX, guardFrontX, blk);
+      targetFrontHandY = lerp(freeFrontY, guardFrontY, blk);
+      targetBackHandX = lerp(freeBackX, guardBackX, blk);
+      targetBackHandY = lerp(freeBackY, guardBackY, blk);
+      targetBladeAngle = lerp(freeBladeA, guardBladeA, blk);
     } else {
-      targetArmRot = freeArmRot;
-      targetBladeAngle = freeBladeAngle;
+      targetFrontHandX = freeFrontX;
+      targetFrontHandY = freeFrontY;
+      targetBackHandX = freeBackX;
+      targetBackHandY = freeBackY;
+      targetBladeAngle = freeBladeA;
     }
   }
 
-  // Smooth all arm & blade channels (note: wrist_spin bypasses angle damping so continuous spin stays crisp!)
-  const crisp = u.state === 'attack' || u.state === 'leap' ? 40 : 20;
+  // Smooth all hand & blade channels (note: wrist_spin bypasses angle damping so continuous spin stays crisp!)
+  const crisp = u.state === 'attack' || u.state === 'leap' ? 42 : 18;
   const arms = smoothArmsPose(
     rig,
     {
-      armRot: targetArmRot,
-      weaponRot: isWristSpin ? targetBladeAngle : targetBladeAngle,
       frontHandX: targetFrontHandX,
       frontHandY: targetFrontHandY,
       backHandX: targetBackHandX,
       backHandY: targetBackHandY,
+      weaponRot: targetBladeAngle,
     },
     isWristSpin ? 120 : crisp
   );
-  const drawArmRot = arms.armRot;
   const drawBladeAngle = isWristSpin ? targetBladeAngle : arms.weaponRot;
 
-  // Counterbalance back arm (when NOT two-handing the weapon during attack/leap)
-  if (!useTwoHands) {
-    drawIKArm(ctx, -2, 1.2, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
-  }
+  // Back arm (naturally hangs/pumps/counterbalances, or reinforces grip during Parry / Leap / Two-hand attacks!)
+  drawIKArm(ctx, -2, 1.2, arms.backHandX, arms.backHandY, upperArm, foreArm, backElbowBend);
 
   // ---- MULTI-LAYERED CRISP TAPERED CRESCENT SLASH SMEAR IN SHOULDER SPACE ----
   if (
-    (isSwordwrath && ((u.state === 'attack' && ap >= 0.29 && ap <= 0.64) || (u.state === 'leap' && ap >= 0.50 && ap <= 0.86))) ||
-    (isMinion && u.state === 'attack' && ap >= 0.29 && ap <= 0.64) ||
-    (isClubman && u.state === 'attack' && ap >= 0.30 && ap <= 0.64)
+    (isSwordwrath && ((u.state === 'attack' && ap >= 0.28 && ap <= 0.62) || (u.state === 'leap' && ap >= 0.48 && ap <= 0.84))) ||
+    (isMinion && u.state === 'attack' && ap >= 0.28 && ap <= 0.62) ||
+    (isClubman && u.state === 'attack' && ap >= 0.30 && ap <= 0.62)
   ) {
-    const smearR = isMinion ? 30 : isClubman ? 32 : 40 + u.weaponTier * 2.3;
+    const smearR = isMinion ? 30 : isClubman ? 32 : 41 + u.weaponTier * 2.3;
     const leadAngle = drawBladeAngle - Math.PI / 2;
-    const sweepSpan = u.state === 'leap' ? 1.65 : u.attackVariant === 2 ? 1.38 : isMinion ? 1.15 : 1.22;
+    const sweepSpan = u.state === 'leap' ? 1.68 : u.attackVariant === 2 ? 1.42 : isMinion ? 1.15 : 1.26;
     const trailAngle = isUpwardSlash ? leadAngle + sweepSpan : leadAngle - sweepSpan;
     const smearColor = isMinion
       ? 'rgba(220, 226, 236, 0.64)'
@@ -2086,7 +2217,6 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
       : 'rgba(255, 252, 236, 0.76)';
 
     drawTaperedCrescentSmear(ctx, 4, 1, smearR, smearR * 0.54, trailAngle, leadAngle, !isUpwardSlash, smearColor);
-    // Crisp bright white-hot leading edge razor rim for punchy hit-feel!
     if (isSwordwrath) {
       drawTaperedCrescentSmear(
         ctx,
@@ -2097,53 +2227,49 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
         isUpwardSlash ? leadAngle + sweepSpan * 0.55 : leadAngle - sweepSpan * 0.55,
         leadAngle,
         !isUpwardSlash,
-        'rgba(255, 255, 255, 0.62)'
+        'rgba(255, 255, 255, 0.64)'
       );
     }
   }
 
-  // Rotate front weapon arm & weapon cleanly
-  ctx.save();
-  ctx.rotate(drawArmRot);
-  if (useTwoHands) {
-    drawIKArm(ctx, -2, 2, 14, 5.5, upperArm, foreArm, 1);
-  }
-  const grip = drawIKArm(ctx, 0, 0, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
+  // Front sword-wielding 2-bone IK arm directly in shoulder space!
+  const grip = drawIKArm(ctx, 0, 0, arms.frontHandX, arms.frontHandY, upperArm, foreArm, frontElbowBend);
 
   if (isClubman) {
-    drawClubmanClub(grip.ex, grip.ey, drawBladeAngle - drawArmRot);
+    drawClubmanClub(grip.ex, grip.ey, drawBladeAngle);
   } else if (isMinion) {
     const mbImg = getLoadedImage(ASSETS.equip.minionBlade);
+    ctx.save();
+    ctx.translate(grip.ex, grip.ey);
+    ctx.rotate(drawBladeAngle);
     if (mbImg) {
       const mh = 34;
       const mw = mh * (mbImg.naturalWidth / mbImg.naturalHeight);
-      ctx.save();
-      ctx.translate(grip.ex, grip.ey);
-      ctx.rotate(drawBladeAngle - drawArmRot - 0.785);
+      ctx.rotate(-0.785);
       ctx.drawImage(mbImg, -mw * 0.16, -mh * 0.84, mw, mh);
-      ctx.restore();
     } else {
       ctx.strokeStyle = '#8a6220';
-      ctx.lineWidth = 3.4;
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.moveTo(10, 8);
-      ctx.lineTo(17, 2);
+      ctx.moveTo(0, 6);
+      ctx.lineTo(0, -3);
       ctx.stroke();
       ctx.fillStyle = '#c4c7cc';
       ctx.beginPath();
-      ctx.moveTo(16, 2);
-      ctx.lineTo(36, -18);
-      ctx.lineTo(32, -6);
-      ctx.lineTo(18, 4);
+      ctx.moveTo(-2, -3);
+      ctx.lineTo(0, -26);
+      ctx.lineTo(4, -12);
+      ctx.lineTo(2, -3);
       ctx.closePath();
       ctx.fill();
     }
+    ctx.restore();
   } else if (skinSwordImg) {
     const sh = swordMeta.heightBase + (visualSkin === 'classic' ? 0 : u.weaponTier * 1.4);
     const sw = sh * (skinSwordImg.naturalWidth / skinSwordImg.naturalHeight);
     ctx.save();
     ctx.translate(grip.ex, grip.ey);
-    ctx.rotate(drawBladeAngle - drawArmRot - swordMeta.naturalAngle);
+    ctx.rotate(drawBladeAngle - swordMeta.naturalAngle);
     ctx.drawImage(skinSwordImg, -sw * swordMeta.pivotX, -sh * swordMeta.pivotY, sw, sh);
     if (isInspecting && Math.sin(time * 5 + u.id) > 0.6) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
@@ -2154,21 +2280,24 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
     ctx.restore();
   } else {
     const bladeLen = 24 + u.weaponTier * 2.5;
+    ctx.save();
+    ctx.translate(grip.ex, grip.ey);
+    ctx.rotate(drawBladeAngle);
     ctx.strokeStyle = '#c99b18';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(12, 1);
-    ctx.lineTo(19, 6);
+    ctx.moveTo(-4, 0);
+    ctx.lineTo(4, 0);
     ctx.stroke();
     ctx.fillStyle = u.weaponTier >= 3 ? '#e5be24' : '#d9e0e8';
     ctx.beginPath();
-    ctx.moveTo(15, 2);
-    ctx.lineTo(16 + bladeLen * 0.9, -bladeLen * 0.85);
-    ctx.lineTo(18, 5);
+    ctx.moveTo(-2.2, 0);
+    ctx.lineTo(0, -bladeLen);
+    ctx.lineTo(2.4, 0);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
   }
-  ctx.restore();
 
   // Crisp metallic parry arc & deflection spark fan when blocking!
   if (!isMinion && blk > 0.55) {
