@@ -21,6 +21,7 @@ import {
   TOURNAMENT_MATCH_TYPES,
 } from '../data/tournament';
 import { t, UI_TEXT } from '../data/i18n';
+import { EndlessSkipEvaluation } from '../engine/endlessSkip';
 import { ASSETS, getPortraitUrl } from '../assets/AssetLoader';
 import { saveManager } from '../state/SaveManager';
 
@@ -1465,7 +1466,7 @@ export function renderAchievementsHTML(save: GlobalSaveData): string {
   `;
 }
 
-export function renderSettingsModalHTML(save: GlobalSaveData): string {
+export function renderSettingsModalHTML(save: GlobalSaveData, endlessSkip?: EndlessSkipEvaluation | null): string {
   const lang = save.language;
   return `
     <div class="modal-backdrop" id="settings-backdrop">
@@ -1493,6 +1494,29 @@ export function renderSettingsModalHTML(save: GlobalSaveData): string {
               ${save.bloodEnabled ? 'ON' : 'OFF'}
             </button>
           </div>
+          ${endlessSkip ? (() => {
+            const pct = endlessSkip.requiredPower > 0
+              ? Math.min(999, Math.round((endlessSkip.playerPower / endlessSkip.requiredPower) * 100))
+              : 100;
+            const barPct = Math.min(100, pct);
+            const statusMsg = endlessSkip.reasonKey === 'ready'
+              ? t(UI_TEXT.skipTonightReady, lang)
+              : endlessSkip.reasonKey === 'no_army'
+              ? t(UI_TEXT.skipTonightNoArmy, lang).replace('{n}', String(endlessSkip.minCombatUnits))
+              : t(UI_TEXT.skipTonightLowPower, lang);
+            return `
+          <div class="swl-skip-night-box ${endlessSkip.canSkip ? 'is-ready' : 'is-locked'}">
+            <div class="swl-skip-night-meta">
+              <span>🌙 ${lang === 'zh-TW' ? `無盡殭屍 · 第 ${endlessSkip.night} 夜戰力檢測` : `Endless Deads · Night ${endlessSkip.night} Power`}</span>
+              <strong>${endlessSkip.playerPower} / ${endlessSkip.requiredPower} (${pct}%)</strong>
+            </div>
+            <div class="swl-skip-night-bar"><div class="swl-skip-night-fill" style="width:${barPct}%"></div></div>
+            <button class="${endlessSkip.canSkip ? 'swl-btn-gold' : 'swl-btn-wood'} swl-skip-night-btn" id="btn-skip-endless-night" ${endlessSkip.canSkip ? '' : 'disabled'} style="width:100%;">
+              ⏭ ${t(UI_TEXT.skipTonight, lang)}（${lang === 'zh-TW' ? `第 ${endlessSkip.night} 夜` : `Night ${endlessSkip.night}`}）
+            </button>
+            <div class="swl-skip-night-hint">${statusMsg}</div>
+          </div>`;
+          })() : ''}
           <div style="border-top:1px solid rgba(245,206,107,0.3); padding-top:10px; font-size:12.5px; color:#eedcb5; line-height:1.55;">
             <strong style="color:#ffe552;">🎮 ${t(UI_TEXT.controlsGuide, lang)}:</strong><br/>
             • <strong>${lang === 'zh-TW' ? '觸控／行動端' : 'Mobile Touch'}</strong>: ${lang === 'zh-TW' ? '滑動畫面平移視角；點擊友軍顯示左下虛擬搖桿與右下攻擊／格擋／技能鈕（弓箭手可長按拖曳瞄準！）' : 'Swipe to pan; tap friendly unit for left joystick & right attack/block/skill buttons (drag Archidon attack to aim!)'}<br/>

@@ -6,6 +6,7 @@ import { t, UI_TEXT } from '../data/i18n';
 import { ASSETS } from '../assets/AssetLoader';
 import { svgIcon } from './Icons';
 import { GameEngine, MAX_POPULATION, WORLD_WIDTH } from '../engine/GameEngine';
+import { EndlessSkipEvaluation } from '../engine/endlessSkip';
 
 // Authentic crisp black SVG silhouettes for the 6 golden circular unit train buttons (matching Battle_to_death.png & Lavish_Attacking_SWL.png!)
 function unitSilhouetteSvg(u: OrderUnitType, useClubmen: boolean): string {
@@ -1348,7 +1349,7 @@ export function renderBattleResultModalHTML(
   `;
 }
 
-export function renderPauseModalHTML(save: GlobalSaveData): string {
+export function renderPauseModalHTML(save: GlobalSaveData, endlessSkip?: EndlessSkipEvaluation | null): string {
   const lang = save.language;
   const sfxOn = save.sfxVolume > 0.01;
   const musicOn = save.musicVolume > 0.01;
@@ -1379,6 +1380,29 @@ export function renderPauseModalHTML(save: GlobalSaveData): string {
 
         <div class="swl-pause-btn-col">
           <button class="swl-btn-green" id="btn-pause-resume">▶ ${t(UI_TEXT.resume, lang)}</button>
+          ${endlessSkip ? (() => {
+            const pct = endlessSkip.requiredPower > 0
+              ? Math.min(999, Math.round((endlessSkip.playerPower / endlessSkip.requiredPower) * 100))
+              : 100;
+            const barPct = Math.min(100, pct);
+            const statusMsg = endlessSkip.reasonKey === 'ready'
+              ? t(UI_TEXT.skipTonightReady, lang)
+              : endlessSkip.reasonKey === 'no_army'
+              ? t(UI_TEXT.skipTonightNoArmy, lang).replace('{n}', String(endlessSkip.minCombatUnits))
+              : t(UI_TEXT.skipTonightLowPower, lang);
+            return `
+          <div class="swl-skip-night-box ${endlessSkip.canSkip ? 'is-ready' : 'is-locked'}">
+            <div class="swl-skip-night-meta">
+              <span>${lang === 'zh-TW' ? `第 ${endlessSkip.night} 夜戰力檢測` : `Night ${endlessSkip.night} Power Check`}</span>
+              <strong>${endlessSkip.playerPower} / ${endlessSkip.requiredPower} (${pct}%)</strong>
+            </div>
+            <div class="swl-skip-night-bar"><div class="swl-skip-night-fill" style="width:${barPct}%"></div></div>
+            <button class="${endlessSkip.canSkip ? 'swl-btn-gold' : 'swl-btn-wood'} swl-skip-night-btn" id="btn-skip-endless-night" ${endlessSkip.canSkip ? '' : 'disabled'}>
+              ⏭ ${t(UI_TEXT.skipTonight, lang)}
+            </button>
+            <div class="swl-skip-night-hint">${statusMsg}</div>
+          </div>`;
+          })() : ''}
           <button class="swl-btn-blue" id="btn-pause-settings">${svgIcon('gear', 15)} ${t(UI_TEXT.settings, lang)}</button>
           <button class="swl-btn-wood" id="btn-pause-restart">↺ ${t(UI_TEXT.restart, lang)}</button>
           <button class="swl-btn-red" id="btn-pause-exit">${svgIcon('flag', 15)} ${t(UI_TEXT.surrender, lang)}</button>

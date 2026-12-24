@@ -23,6 +23,7 @@ import { SPELLS } from './data/spells';
 import { getContestantById } from './data/tournament';
 import { WEEKLY_MISSIONS } from './data/missions';
 import { GameEngine, WORLD_WIDTH, getBattleViewScale, getGroundMetrics } from './engine/GameEngine';
+import { EndlessSkipEvaluation, evaluateEndlessSkipFromSave } from './engine/endlessSkip';
 import { BattleRenderer } from './engine/Renderer';
 import { drawSkinPreviewStickman, drawStatuePreviewCanvas } from './engine/StickmanRenderer';
 import { renderTitleBackground } from './ui/TitleBackground';
@@ -758,13 +759,63 @@ class StickWarApp {
     });
   }
 
+  private getEndlessSkipEvaluation(): EndlessSkipEvaluation | null {
+    if (this.screen === 'battle' && this.engine?.config.mode === 'endless_deads') {
+      return this.engine.evaluateEndlessSkip();
+    }
+    if (this.screen === 'endless_hub' && saveManager.data.endlessSave.active) {
+      return evaluateEndlessSkipFromSave(saveManager.data);
+    }
+    return null;
+  }
+
+  private handleSkipEndlessNight(): void {
+    if (this.screen === 'battle' && this.engine?.config.mode === 'endless_deads') {
+      const ok = this.engine.skipEndlessNight();
+      if (ok) {
+        this.showSettings = false;
+        this.showPause = false;
+        this.renderBattleOverlay();
+      }
+      return;
+    }
+    if (this.screen === 'endless_hub' && saveManager.data.endlessSave.active) {
+      const evalRes = evaluateEndlessSkipFromSave(saveManager.data);
+      if (!evalRes.canSkip) return;
+      const es = saveManager.data.endlessSave;
+      const minerCount = (es.survivingArmy || []).filter((u) => u.type === 'miner').length;
+      const bonusGold = minerCount * 100;
+      this.showSettings = false;
+      this.renderUI();
+      soundEngine.playVictory();
+      const result: BattleResult = {
+        victory: true,
+        mode: 'endless_deads',
+        durationSec: 0,
+        kills: evalRes.remainingEnemies,
+        headshots: 0,
+        unitsLost: 0,
+        goldMined: bonusGold,
+        starsEarned: 1,
+        gemsEarned: 10,
+        upgradePointsEarned: 2,
+        survivingArmy: [...es.survivingArmy],
+        remainingGold: Math.round(es.gold + bonusGold),
+        remainingStatueHp: es.statueHp,
+        remainingBarricadeHp: 0,
+        endlessNight: es.night,
+      };
+      this.handleBattleEnd(result);
+    }
+  }
+
   private renderBattleOverlay(): void {
     document.getElementById('pause-backdrop')?.remove();
     document.getElementById('settings-backdrop')?.remove();
 
     if (this.showSettings) {
       const wrap = document.createElement('div');
-      wrap.innerHTML = renderSettingsModalHTML(saveManager.data);
+      wrap.innerHTML = renderSettingsModalHTML(saveManager.data, this.getEndlessSkipEvaluation());
       this.uiRoot.appendChild(wrap);
       this.bindSettingsEvents(() => {
         this.showSettings = false;
@@ -775,7 +826,7 @@ class StickWarApp {
 
     if (this.showPause) {
       const wrap = document.createElement('div');
-      wrap.innerHTML = renderPauseModalHTML(saveManager.data);
+      wrap.innerHTML = renderPauseModalHTML(saveManager.data, this.getEndlessSkipEvaluation());
       this.uiRoot.appendChild(wrap);
 
       // Quick SFX / Music / Blood toggle pills right inside Pause Plank
@@ -817,6 +868,10 @@ class StickWarApp {
       document.getElementById('btn-pause-resume')?.addEventListener('click', () => {
         soundEngine.playClick();
         this.togglePause();
+      });
+      document.getElementById('btn-skip-endless-night')?.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.handleSkipEndlessNight();
       });
       document.getElementById('btn-pause-settings')?.addEventListener('click', () => {
         soundEngine.playClick();
@@ -1096,7 +1151,7 @@ class StickWarApp {
     }
 
     if (this.showSaveSlots) html += renderSaveSlotsModalHTML(save);
-    if (this.showSettings) html += renderSettingsModalHTML(save);
+    if (this.showSettings) html += renderSettingsModalHTML(save, this.getEndlessSkipEvaluation());
     if (this.chestRewardModal) html += renderChestRewardModalHTML(this.chestRewardModal, lang);
     if (this.toastMessage) {
       html += `<div class="hud-banner-stack"><div class="hud-banner" style="color:#ffe552;">${this.toastMessage}</div></div>`;
@@ -2041,6 +2096,10 @@ class StickWarApp {
     document.getElementById('btn-close-settings')?.addEventListener('click', () => {
       soundEngine.playClick();
       onClose();
+    });
+    document.getElementById('btn-skip-endless-night')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      this.handleSkipEndlessNight();
     });
     this.uiRoot.querySelectorAll<HTMLElement>('[data-set-lang]').forEach((el) => {
       el.addEventListener('click', () => {

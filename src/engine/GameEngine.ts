@@ -34,6 +34,7 @@ import {
   UNIT_STATS,
 } from '../data/units';
 import { generateEndlessDeadsWaves } from '../data/missions';
+import { EndlessSkipEvaluation, evaluateEndlessSkipFromBattle } from './endlessSkip';
 import { SPELLS } from '../data/spells';
 import { soundEngine } from '../audio/SoundEngine';
 import {
@@ -4068,6 +4069,49 @@ export class GameEngine {
         this.finishBattle(true);
       }
     }
+  }
+
+  public evaluateEndlessSkip(): EndlessSkipEvaluation | null {
+    if (this.config.mode !== 'endless_deads' || this.finished) return null;
+    const playerBar = this.barricades.find((b) => b.team === 'player');
+    return evaluateEndlessSkipFromBattle({
+      night: this.config.endlessNight || 1,
+      difficulty: this.config.difficulty,
+      units: this.units,
+      playerQueue: this.playerQueue,
+      waves: this.waves,
+      playerUpgrades: this.config.playerUpgrades,
+      playerEquippedSkins: this.config.playerEquippedSkins,
+      playerStatueModel: this.playerStatue.model,
+      playerStatueHp: this.playerStatue.hp,
+      playerBarricadeHp: playerBar ? playerBar.hp : 0,
+    });
+  }
+
+  public skipEndlessNight(): boolean {
+    const evalRes = this.evaluateEndlessSkip();
+    if (!evalRes || !evalRes.canSkip) return false;
+
+    const remainingWaves = this.waves.filter((w) => !w.spawned).length;
+    const minerCount = this.units.filter(
+      (u) => u.team === 'player' && u.state !== 'dead' && u.hp > 0 && u.type === 'miner'
+    ).length;
+    const bonusGold = Math.round(
+      minerCount * 100 * (remainingWaves / Math.max(1, this.waves.length))
+    );
+    if (bonusGold > 0) {
+      this.playerGold += bonusGold;
+      this.goldMined += bonusGold;
+    }
+
+    this.kills += evalRes.remainingEnemies;
+    for (const w of this.waves) {
+      w.spawned = true;
+    }
+    this.units = this.units.filter((u) => u.team !== 'enemy' || u.state === 'dead');
+    this.paused = false;
+    this.finishBattle(true);
+    return true;
   }
 
   private finishBattle(victory: boolean): void {

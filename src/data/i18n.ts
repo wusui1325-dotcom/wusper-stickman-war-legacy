@@ -103,6 +103,10 @@ export const UI_TEXT = {
   barricadeNightBonus: { 'zh-TW': '今晚限定消耗型路障，阻擋亡靈推進', en: 'Single-night consumable barricade to hold back the horde' },
   startNextNight: { 'zh-TW': '迎戰下一個黑夜', en: 'START NEXT NIGHT' },
   watchIntro: { 'zh-TW': '重看序章', en: 'WATCH INTRO' },
+  skipTonight: { 'zh-TW': '跳過今晚', en: 'SKIP TONIGHT' },
+  skipTonightReady: { 'zh-TW': '戰力充足，可直接跳過今晚並結算勝利', en: 'Combat power sufficient — ready to clear tonight' },
+  skipTonightLowPower: { 'zh-TW': '戰力不足，無法跳過今晚', en: 'Insufficient combat power to skip tonight' },
+  skipTonightNoArmy: { 'zh-TW': '戰鬥單位不足（至少需 {n} 名戰鬥單位）', en: 'Need at least {n} combat units to skip' },
   // Weekly Missions
   missionBudget: { 'zh-TW': '任務升級點預算：{n}', en: 'MISSION BUDGET: {n}' },
   // Settings
