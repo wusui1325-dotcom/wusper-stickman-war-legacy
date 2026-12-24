@@ -809,6 +809,21 @@ class StickWarApp {
     }
   }
 
+  private handleReleaseAllEndlessEnemies(): void {
+    if (this.screen === 'battle' && this.engine?.config.mode === 'endless_deads') {
+      this.engine.releaseAllEndlessEnemies();
+      this.showSettings = false;
+      this.showPause = false;
+      this.renderBattleOverlay();
+      return;
+    }
+    if (this.screen === 'endless_hub' && saveManager.data.endlessSave.active) {
+      this.showSettings = false;
+      this.launchEndlessNight();
+      this.engine?.releaseAllEndlessEnemies();
+    }
+  }
+
   private renderBattleOverlay(): void {
     document.getElementById('pause-backdrop')?.remove();
     document.getElementById('settings-backdrop')?.remove();
@@ -872,6 +887,10 @@ class StickWarApp {
       document.getElementById('btn-skip-endless-night')?.addEventListener('click', () => {
         soundEngine.playClick();
         this.handleSkipEndlessNight();
+      });
+      document.getElementById('btn-release-all-endless-enemies')?.addEventListener('click', () => {
+        soundEngine.playClick();
+        this.handleReleaseAllEndlessEnemies();
       });
       document.getElementById('btn-pause-settings')?.addEventListener('click', () => {
         soundEngine.playClick();
@@ -2100,6 +2119,10 @@ class StickWarApp {
     document.getElementById('btn-skip-endless-night')?.addEventListener('click', () => {
       soundEngine.playClick();
       this.handleSkipEndlessNight();
+    });
+    document.getElementById('btn-release-all-endless-enemies')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      this.handleReleaseAllEndlessEnemies();
     });
     this.uiRoot.querySelectorAll<HTMLElement>('[data-set-lang]').forEach((el) => {
       el.addEventListener('click', () => {

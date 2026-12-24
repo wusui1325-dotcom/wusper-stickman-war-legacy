@@ -4088,6 +4088,55 @@ export class GameEngine {
     });
   }
 
+  public releaseAllEndlessEnemies(): number {
+    if (this.config.mode !== 'endless_deads' || this.finished) return 0;
+    let spawnedCount = 0;
+    let waveIdx = 0;
+    for (const w of this.waves) {
+      if (w.spawned) {
+        waveIdx++;
+        continue;
+      }
+      w.spawned = true;
+      let firstUnit = true;
+      for (const [uType, count] of Object.entries(w.units)) {
+        const n = count || 0;
+        for (let i = 0; i < n; i++) {
+          const isRiser = uType === 'riser_dead';
+          const spawnX = isRiser
+            ? Math.max(420, Math.min(WORLD_WIDTH - 400, 650 + Math.random() * 750))
+            : Math.max(420, WORLD_WIDTH - 120 - ((i + waveIdx * 3) % 8) * 34);
+          const spawned = this.spawnUnit(uType as UnitType, 'enemy', spawnX, 0.18 + Math.random() * 0.64, {
+            skin: w.skin,
+            isChampion: w.champion && firstUnit,
+          });
+          if (isRiser) {
+            spawned.state = 'rising';
+            spawned.riseProgress = 0;
+          }
+          firstUnit = false;
+          spawnedCount++;
+        }
+      }
+      waveIdx++;
+    }
+    this.enemyCommand = 'attack';
+    this.paused = false;
+    if (spawnedCount > 0) {
+      soundEngine.playWarHorn('reinforce');
+      this.pushBanner(
+        `第 ${this.config.endlessNight || 1} 夜 — 今晚所有殭屍已全數釋放！（+${spawnedCount}）`,
+        '#ff4d4d'
+      );
+    } else {
+      this.pushBanner(
+        `第 ${this.config.endlessNight || 1} 夜 — 今晚所有敵人皆已在戰場上！`,
+        '#ffb84d'
+      );
+    }
+    return spawnedCount;
+  }
+
   public skipEndlessNight(): boolean {
     const evalRes = this.evaluateEndlessSkip();
     if (!evalRes || !evalRes.canSkip) return false;

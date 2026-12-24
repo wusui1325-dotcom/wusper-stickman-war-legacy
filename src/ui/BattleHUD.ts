@@ -1401,6 +1401,9 @@ export function renderPauseModalHTML(save: GlobalSaveData, endlessSkip?: Endless
               ⏭ ${t(UI_TEXT.skipTonight, lang)}
             </button>
             <div class="swl-skip-night-hint">${statusMsg}</div>
+            <button class="swl-btn-red swl-release-all-btn" id="btn-release-all-endless-enemies" style="width:100%;">
+              💀 ${t(UI_TEXT.releaseAllEnemies, lang)}
+            </button>
           </div>`;
           })() : ''}
           <button class="swl-btn-blue" id="btn-pause-settings">${svgIcon('gear', 15)} ${t(UI_TEXT.settings, lang)}</button>

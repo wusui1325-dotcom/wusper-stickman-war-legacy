@@ -1515,6 +1515,9 @@ export function renderSettingsModalHTML(save: GlobalSaveData, endlessSkip?: Endl
               ⏭ ${t(UI_TEXT.skipTonight, lang)}（${lang === 'zh-TW' ? `第 ${endlessSkip.night} 夜` : `Night ${endlessSkip.night}`}）
             </button>
             <div class="swl-skip-night-hint">${statusMsg}</div>
+            <button class="swl-btn-red swl-release-all-btn" id="btn-release-all-endless-enemies" style="width:100%;">
+              💀 ${t(UI_TEXT.releaseAllEnemies, lang)}
+            </button>
           </div>`;
           })() : ''}
           <div style="border-top:1px solid rgba(245,206,107,0.3); padding-top:10px; font-size:12.5px; color:#eedcb5; line-height:1.55;">

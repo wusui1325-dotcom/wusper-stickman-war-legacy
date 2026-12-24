@@ -107,6 +107,7 @@ export const UI_TEXT = {
   skipTonightReady: { 'zh-TW': '戰力充足，可直接跳過今晚並結算勝利', en: 'Combat power sufficient — ready to clear tonight' },
   skipTonightLowPower: { 'zh-TW': '戰力不足，無法跳過今晚', en: 'Insufficient combat power to skip tonight' },
   skipTonightNoArmy: { 'zh-TW': '戰鬥單位不足（至少需 {n} 名戰鬥單位）', en: 'Need at least {n} combat units to skip' },
+  releaseAllEnemies: { 'zh-TW': '直接釋放今晚所有敵人', en: 'RELEASE ALL ENEMIES TONIGHT' },
   // Weekly Missions
   missionBudget: { 'zh-TW': '任務升級點預算：{n}', en: 'MISSION BUDGET: {n}' },
   // Settings
