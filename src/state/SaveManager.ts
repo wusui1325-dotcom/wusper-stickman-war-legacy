@@ -24,6 +24,14 @@ import {
   ORDER_UNIT_LIST,
 } from '../data/units';
 import {
+  ENDLESS_BLESSINGS,
+  ENDLESS_CAMP_CONTRACTS,
+  EndlessBlessingId,
+  EndlessCampContractId,
+  getBlessingStack,
+  rollBlessingChoices,
+} from '../data/endlessExtras';
+import {
   getStatueSkinPrice,
   isStatueComboAllowed,
   SKIN_LIST,
@@ -114,6 +122,13 @@ function createEmptyEndlessSave(
     upgradePoints: 0,
     upgrades: createDefaultUpgrades(),
     survivingArmy: [],
+    blessings: [],
+    pendingBlessingChoices: [],
+    heroicStandUsed: false,
+    veteranRank: 0,
+    silverCoatingTonight: false,
+    griffonTonight: false,
+    fieldSpellBoughtTonight: false,
   };
 }
 
@@ -462,10 +477,16 @@ export class SaveManager {
   }
 
   public getEndlessStatueMaxHp(): number {
-    return computeStatueMaxHp(
-      this.data.endlessSave.upgrades.statueHealth,
-      this.data.equippedStatueTexture,
-      1600
+    const bastionStacks = getBlessingStack(this.data.endlessSave.blessings, 'iron_bastion');
+    const eternalStacks = getBlessingStack(this.data.endlessSave.blessings, 'eternal_dawn');
+    return (
+      computeStatueMaxHp(
+        this.data.endlessSave.upgrades.statueHealth,
+        this.data.equippedStatueTexture,
+        1600
+      ) +
+      bastionStacks * 250 +
+      eternalStacks * 150
     );
   }
 
@@ -828,8 +849,90 @@ export class SaveManager {
         { type: 'archidon', hpRatio: 1 },
         { type: 'spearton', hpRatio: 1 },
       ],
+      blessings: [],
+      pendingBlessingChoices: [],
+      heroicStandUsed: false,
+      veteranRank: 0,
+      silverCoatingTonight: false,
+      griffonTonight: false,
+      fieldSpellBoughtTonight: false,
     };
     this.notify();
+  }
+
+  public pickEndlessBlessing(blessingId: EndlessBlessingId): boolean {
+    const es = this.data.endlessSave;
+    if (!es.active || !es.pendingBlessingChoices?.includes(blessingId)) {
+      return false;
+    }
+    if (!ENDLESS_BLESSINGS[blessingId]) return false;
+    if (!es.blessings) es.blessings = [];
+    es.blessings.push(blessingId);
+    es.pendingBlessingChoices = [];
+    if (blessingId === 'iron_bastion') {
+      const newMax = this.getEndlessStatueMaxHp();
+      es.statueHp = Math.min(newMax, es.statueHp + 250);
+    } else if (blessingId === 'eternal_dawn') {
+      const newMax = this.getEndlessStatueMaxHp();
+      es.statueHp = Math.min(newMax, es.statueHp + 300);
+    } else if (blessingId === 'rally_cry') {
+      es.gold += 150;
+    }
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Endless Deads War Camp between-nights contracts: spend surplus Gold or Upgrade Points
+   * on emergency repair, Silver Coating, infinite Veteran Rank, Golden Guards, Griffon ally, or spells.
+   */
+  public buyEndlessCampContract(contractId: EndlessCampContractId): { ok: boolean; rewardSpell?: SpellId } {
+    const es = this.data.endlessSave;
+    const cfg = ENDLESS_CAMP_CONTRACTS[contractId];
+    if (!es.active || !cfg) return { ok: false };
+    if (cfg.minNight && es.night < cfg.minNight) return { ok: false };
+
+    const maxHp = this.getEndlessStatueMaxHp();
+    if (contractId === 'repair_statue' && es.statueHp >= maxHp) return { ok: false };
+    if (contractId === 'silver_coating' && es.silverCoatingTonight) return { ok: false };
+    if (contractId === 'summon_griffon' && es.griffonTonight) return { ok: false };
+    if (contractId === 'field_spell' && es.fieldSpellBoughtTonight) return { ok: false };
+
+    if (cfg.currency === 'gold') {
+      if (es.gold < cfg.cost) return { ok: false };
+      es.gold -= cfg.cost;
+    } else {
+      if (es.upgradePoints < cfg.cost) return { ok: false };
+      es.upgradePoints -= cfg.cost;
+    }
+
+    let rewardSpell: SpellId | undefined;
+    switch (contractId) {
+      case 'repair_statue':
+        es.statueHp = Math.min(maxHp, Math.round(es.statueHp + maxHp * 0.3));
+        break;
+      case 'silver_coating':
+        es.silverCoatingTonight = true;
+        break;
+      case 'veteran_drill':
+        es.veteranRank = (es.veteranRank || 0) + 1;
+        break;
+      case 'hire_golden':
+        es.survivingArmy.push({ type: 'golden_spearton', hpRatio: 1, skin: 'classic', isSummonedSpell: false });
+        break;
+      case 'summon_griffon':
+        es.griffonTonight = true;
+        break;
+      case 'field_spell': {
+        es.fieldSpellBoughtTonight = true;
+        const pool: SpellId[] = ['lightning_storm', 'heal_all', 'swordwrath_rage'];
+        rewardSpell = pool[Math.floor(Math.random() * pool.length)];
+        this.data.spellInventory[rewardSpell] = (this.data.spellInventory[rewardSpell] || 0) + 1;
+        break;
+      }
+    }
+    this.notify();
+    return { ok: true, rewardSpell };
   }
 
   /**
@@ -843,8 +946,8 @@ export class SaveManager {
     }
     es.upgradePoints -= 1;
     es.barricadeActiveTonight = true;
-    es.barricadeLevel = 1;
-    es.barricadeHp = 1200;
+    es.barricadeLevel = 2;
+    es.barricadeHp = 2000;
     es.gold += 500;
     es.statueHp = this.getEndlessStatueMaxHp();
     es.survivingArmy = es.survivingArmy.map((entry) => ({
@@ -1052,18 +1155,32 @@ export class SaveManager {
       es.endlessKills = (es.endlessKills || 0) + result.kills;
       this.data.endlessKills = (this.data.endlessKills || 0) + result.kills;
 
-      // Single-night barricade is consumed after the night concludes
+      // Single-night barricade & War Camp buffs are consumed after the night concludes
       es.barricadeActiveTonight = false;
       es.barricadeLevel = 0;
       es.barricadeHp = 0;
+      es.silverCoatingTonight = false;
+      es.griffonTonight = false;
+      es.fieldSpellBoughtTonight = false;
 
       if (result.victory) {
-        es.nightsSurvived = Math.max(es.nightsSurvived || 0, es.night);
-        if (es.night > this.data.endlessBestNight[es.difficulty]) {
-          this.data.endlessBestNight[es.difficulty] = es.night;
+        const survivedNight = es.night;
+        es.nightsSurvived = Math.max(es.nightsSurvived || 0, survivedNight);
+        if (survivedNight > this.data.endlessBestNight[es.difficulty]) {
+          this.data.endlessBestNight[es.difficulty] = survivedNight;
+        }
+        if (result.endlessHeroicStandUsed) {
+          es.heroicStandUsed = true;
+        }
+        if (result.bonusChestsEarned && result.bonusChestsEarned > 0) {
+          this.data.chestsAvailable = (this.data.chestsAvailable || 0) + result.bonusChestsEarned;
+        }
+        // Offer 3-choice Dawn Blessing after every even night and every Blood Moon (5th) night!
+        if (survivedNight % 2 === 0 || survivedNight % 5 === 0) {
+          es.pendingBlessingChoices = rollBlessingChoices(es.blessings, 3);
         }
         es.night += 1;
-        es.upgradePoints += 2;
+        es.upgradePoints += result.upgradePointsEarned ?? 2;
         es.gold = Math.max(0, result.remainingGold ?? es.gold);
         // Official SW:L: exact remaining Statue HP preserved (no free +220 auto-heal or 2600 clamp!)
         es.statueHp = Math.max(

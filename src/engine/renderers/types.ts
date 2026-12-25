@@ -56,4 +56,5 @@ export interface WeaponsAndArmsArgs {
   crawlDropP?: number;
   roarP?: number;
   layerPass?: 'all' | 'back' | 'front';
+  backBodyColor?: string;
 }

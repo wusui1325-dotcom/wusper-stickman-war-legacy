@@ -39,6 +39,7 @@ export interface AIUpdateContext extends CombatContext {
   tryActivateMericBarrier: (unit: BattleUnit) => boolean;
   onRiserEmergenceHit?: (riser: BattleUnit) => void;
   scheduleNockAnim?: (unit: BattleUnit, delaySec: number) => void;
+  formationSlots?: Map<number, { x: number; y: number; row: number; col: number }>;
 }
 
 export const FORMATION_LANES = [0.20, 0.40, 0.60, 0.80] as const;
@@ -82,16 +83,51 @@ function getFormationTier(type: UnitType): number {
   return 1;
 }
 
-/** Deterministic per-unit organic hash (0..1) so armies stagger naturally instead of rigid vertical ladders. */
+/** Deterministic per-unit organic hash (0..1) so idle stances & timings feel organic. */
 function unitHash(id: number, salt = 0): number {
   const h = (((id + salt * 31) * 2654435761) >>> 0) % 1000;
   return h / 1000;
 }
 
+/** Pre-computes formation slots for a team in O(N log N) once per tick instead of O(N^2 log N). */
+export function buildFormationSlots(
+  units: BattleUnit[],
+  worldWidth: number,
+  team: Team,
+  ownStatue: StatueEntity,
+  forwardDir: number,
+  outMap?: Map<number, { x: number; y: number; row: number; col: number }>
+): Map<number, { x: number; y: number; row: number; col: number }> {
+  const map = outMap ?? new Map<number, { x: number; y: number; row: number; col: number }>();
+  const tierBuckets: [BattleUnit[], BattleUnit[], BattleUnit[]] = [[], [], []];
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (u.team !== team || u.state === 'dead' || u.state === 'garrisoned' || u.type === 'miner') continue;
+    tierBuckets[getFormationTier(u.type)].push(u);
+  }
+  const frontLineX = ownStatue.x + forwardDir * 480;
+  const colSpacing = 48;
+  let colOffset = 0;
+  for (let t = 0; t < 3; t++) {
+    const bucket = tierBuckets[t];
+    if (bucket.length === 0) continue;
+    bucket.sort((a, b) => a.id - b.id);
+    for (let idx = 0; idx < bucket.length; idx++) {
+      const row = idx % 4;
+      const col = colOffset + Math.floor(idx / 4);
+      const rawX = frontLineX - forwardDir * col * colSpacing;
+      const x = Math.max(85, Math.min(worldWidth - 85, rawX));
+      const y = FORMATION_LANES[row];
+      map.set(bucket[idx].id, { x, y, row, col });
+    }
+    colOffset += Math.ceil(bucket.length / 4);
+  }
+  return map;
+}
+
 /**
  * Authentic Stick War: Legacy formation:
- * 4 depth rows with natural organic horizontal stagger (±22..45px jitter by unit ID & row)
- * so armies look alive rather than stacked on identical vertical X lines!
+ * 4 depth rows with clean horizontal spacing. Reads from `ctx.formationSlots` when cached.
  */
 export function computeFormationSlot(
   ctx: AIUpdateContext,
@@ -99,6 +135,9 @@ export function computeFormationSlot(
   ownStatue: StatueEntity,
   forwardDir: number
 ): { x: number; y: number; row: number; col: number } {
+  const cached = ctx.formationSlots?.get(unit.id);
+  if (cached) return cached;
+
   const tierBuckets: [BattleUnit[], BattleUnit[], BattleUnit[]] = [[], [], []];
   for (const u of ctx.units) {
     if (u.team !== unit.team || u.state === 'dead' || u.state === 'garrisoned' || u.type === 'miner') continue;
@@ -737,8 +776,10 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
   // Riser Dead / Summoned Minion rising out of earth or arcane portal
   if (unit.state === 'rising') {
     const prevP = unit.riseProgress;
-    unit.riseProgress += dt * 1.1;
-    if (unit.type === 'riser_dead' && prevP < 0.55 && unit.riseProgress >= 0.55) {
+    const isRiser = unit.type === 'riser_dead';
+    unit.riseProgress += dt * (isRiser ? 0.78 : 1.15);
+    const hitPoint = isRiser ? 0.72 : 0.55;
+    if (isRiser && prevP < hitPoint && unit.riseProgress >= hitPoint) {
       ctx.onRiserEmergenceHit?.(unit);
     }
     if (unit.riseProgress >= 1) {
@@ -938,8 +979,16 @@ export function updateUnitAI(ctx: AIUpdateContext, unit: BattleUnit, dt: number)
     }
   }
   if (unit.type === 'deadkai' && unit.summonCooldown <= 0 && unit.state !== 'attack') {
-    const ownRisers = ctx.units.filter((u) => u.team === unit.team && u.type === 'riser_dead' && u.state !== 'dead').length;
-    if (ownRisers < 6) {
+    let ownSummoned = 0;
+    let totalSummoned = 0;
+    for (let i = 0; i < ctx.units.length; i++) {
+      const u = ctx.units[i];
+      if (u.team === unit.team && u.type === 'riser_dead' && u.state !== 'dead' && u.summonerId !== undefined) {
+        totalSummoned += 1;
+        if (u.summonerId === unit.id) ownSummoned += 1;
+      }
+    }
+    if (ownSummoned < 3 && totalSummoned < 8) {
       unit.summonCooldown = 9.0;
       ctx.startSummonRitual(unit);
       return;

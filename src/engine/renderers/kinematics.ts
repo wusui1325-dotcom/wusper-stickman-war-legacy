@@ -101,8 +101,9 @@ export function solve2BoneIK(
   const dx = x2 - x0;
   const dy = y2 - y0;
   const rawDist = Math.hypot(dx, dy);
-  const minDist = Math.abs(len1 - len2) + 0.05;
-  const maxDist = len1 + len2 - 0.05;
+  const minDist = Math.abs(len1 - len2) + 0.4;
+  // Slightly soft max reach (0.996) avoids harsh single-frame knee pop/hyperextension lock
+  const maxDist = (len1 + len2) * 0.994;
   const dist = clamp(rawDist, minDist, maxDist);
   const ux = rawDist > 0.001 ? dx / rawDist : 1;
   const uy = rawDist > 0.001 ? dy / rawDist : 0;
@@ -116,6 +117,21 @@ export function solve2BoneIK(
     y: y0 + Math.sin(baseAngle + offsetAngle) * len1,
     ex,
     ey,
+  };
+}
+
+/**
+ * Forward-kinematics fixed-length bone endpoint from vertical (0 = straight up, + = lean forward +x, - = lean back -x).
+ */
+export function solveSpineEndpoint(
+  baseX: number,
+  baseY: number,
+  length: number,
+  leanRad: number
+): { x: number; y: number } {
+  return {
+    x: baseX + Math.sin(leanRad) * length,
+    y: baseY - Math.cos(leanRad) * length,
   };
 }
 
@@ -169,8 +185,15 @@ export function drawCurvedSpine(
   shoulderY: number,
   arch: number
 ): void {
-  const midX = (hipX + shoulderX) * 0.5 - arch;
-  const midY = (hipY + shoulderY) * 0.5 - arch * 0.16;
+  // Subtle perpendicular spine curve so arch never bows horizontally during deep forward leans
+  const dx = shoulderX - hipX;
+  const dy = shoulderY - hipY;
+  const len = Math.hypot(dx, dy) || 1;
+  // Normal pointing backward-up relative to spine heading (hip -> shoulder)
+  const nx = dy / len;
+  const ny = -dx / len;
+  const midX = (hipX + shoulderX) * 0.5 + nx * arch;
+  const midY = (hipY + shoulderY) * 0.5 + ny * arch;
   ctx.beginPath();
   ctx.moveTo(hipX, hipY);
   ctx.quadraticCurveTo(midX, midY, shoulderX, shoulderY);

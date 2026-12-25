@@ -2,6 +2,8 @@ import { BattleUnit, SkinId } from '../../types/game';
 import { ASSETS, getLoadedImage } from '../../assets/AssetLoader';
 import { WeaponsAndArmsArgs } from './types';
 import { clamp, drawIKArm, easeInCubic, easeInQuad, easeOutCubic, lerp, smoothstep } from './kinematics';
+import { drawRadialGlow } from './perfCache';
+import { drawTaperedCrescentSmear } from './orderUnits';
 import { getUnitRig, smoothArmsPose } from './poseRig';
 
 // Safe optional lookup for upcoming split Kai Rider sub-sprites from asset-fixer
@@ -86,17 +88,17 @@ export function drawMountedDeadkai(
 
   // Necromantic purple cast aura radiating from the mounted Deadkai during Deads Rise kneel ritual
   if (summonArc > 0.04) {
-    ctx.save();
-    ctx.globalAlpha = summonArc * 0.9;
-    const glow = ctx.createRadialGradient(2, -33, 3, 2, -33, 28 + Math.sin(time * 12) * 3);
-    glow.addColorStop(0, 'rgba(248, 224, 255, 0.94)');
-    glow.addColorStop(0.42, 'rgba(182, 86, 255, 0.66)');
-    glow.addColorStop(1, 'rgba(120, 32, 198, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(2, -33, 30, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    drawRadialGlow(
+      ctx,
+      2,
+      -33,
+      29 + Math.sin(time * 12) * 3,
+      'rgba(248, 224, 255, 0.94)',
+      'rgba(182, 86, 255, 0.62)',
+      'rgba(120, 32, 198, 0)',
+      0.42,
+      summonArc * 0.9
+    );
   }
 
   ctx.restore();
@@ -117,7 +119,6 @@ function drawDeadkaiRiderSummonHands(
   ctx.lineWidth = 4.2;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // Left & right raised necromancer arms invoking Riser Deads
   drawIKArm(ctx, -4, -18, -11.5 - sway * 0.5, -29 - raise + sway * 0.4, 9, 8.5, -1);
   drawIKArm(ctx, 4, -18, 12.5 + sway * 0.5, -30 - raise - sway * 0.4, 9, 8.5, 1);
 
@@ -125,9 +126,8 @@ function drawDeadkaiRiderSummonHands(
     [-11.5 - sway * 0.5, -29 - raise + sway * 0.4],
     [12.5 + sway * 0.5, -30 - raise - sway * 0.4],
   ]) {
+    drawRadialGlow(ctx, ox, oy, 11 * pulse, 'rgba(239, 210, 255, 0.92)', 'rgba(180, 76, 255, 0.48)', 'rgba(120, 32, 198, 0)', 0.42);
     ctx.fillStyle = '#efd2ff';
-    ctx.shadowColor = '#b44cff';
-    ctx.shadowBlur = 10;
     ctx.beginPath();
     ctx.arc(ox, oy, 2.9 * pulse, 0, Math.PI * 2);
     ctx.fill();
@@ -165,20 +165,19 @@ export function drawGiantDraggedCorpse(
 
   const isCorpseSlam = u.state === 'attack' && u.attackVariant === 1;
   if (isCorpseSlam) {
-    // Synchronized Corpse Slam: heavy heave back (0..0.38) -> explosive whip slam hitting y=0 at EXACT p=0.62 -> bounce hold -> sluggish recover!
     const p = u.attackAnimProgress;
     let armAngle: number;
     let whipLag: number;
     let limbWhip: number;
     if (p < 0.38) {
       const t = smoothstep(p / 0.38);
-      armAngle = lerp(2.35, -2.02, t); // high heave behind head
+      armAngle = lerp(2.35, -2.02, t);
       whipLag = 0.42 * Math.sin(t * Math.PI);
       limbWhip = 1;
     } else if (p < 0.62) {
       const t = (p - 0.38) / 0.24;
       const accel = easeInCubic(t);
-      armAngle = lerp(-2.02, 0.92, accel); // violent whip acceleration into turf at p = 0.62!
+      armAngle = lerp(-2.02, 0.92, accel);
       whipLag = -0.46 * Math.sin(t * Math.PI);
       limbWhip = -1;
     } else if (p < 0.74) {
@@ -189,7 +188,7 @@ export function drawGiantDraggedCorpse(
       limbWhip = 0.2;
     } else {
       const t = smoothstep((p - 0.74) / 0.26);
-      armAngle = lerp(0.92, 2.35, t); // sluggish drag back to rear ankle grip
+      armAngle = lerp(0.92, 2.35, t);
       whipLag = 0.22 * Math.sin(t * Math.PI);
       limbWhip = 0.65;
     }
@@ -199,68 +198,58 @@ export function drawGiantDraggedCorpse(
     const handX = shOriginX + Math.cos(armAngle) * 26.5;
     const handY = shOriginY + Math.sin(armAngle) * 26.5;
 
-    // Giant's taut slamming arm reaching wrist -> corpse ankle
     ctx.lineWidth = 8.8;
-    ctx.beginPath();
-    ctx.moveTo(shOriginX, shOriginY);
-    ctx.lineTo(handX, handY);
-    ctx.stroke();
+    drawIKArm(ctx, shOriginX, shOriginY, handX, handY, 16.5, 16.0, 1);
 
-    // Articulated limp corpse whipping behind held ankle with trailing inertia (NEVER jutting past skull!)
     ctx.save();
     ctx.translate(handX, handY);
     ctx.rotate(armAngle + whipLag);
 
-    ctx.lineWidth = 6.0;
-    // Held leg (ankle at 0,0 -> hip at 11,0) & floppy second leg trailing whip momentum
-    const freeKneeY = -10 + limbWhip * 2.5;
+    ctx.lineWidth = 5.4;
+    const freeKneeY = -11 + limbWhip * 2.5;
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(11, 0);
     ctx.moveTo(11, 0);
     ctx.lineTo(15, freeKneeY);
-    ctx.lineTo(21.5, freeKneeY + 6.5);
+    ctx.lineTo(22, freeKneeY + 6.5);
     ctx.stroke();
 
-    // Torso (hip -> shoulder) with secondary whip lag on upper body & head
     ctx.save();
     ctx.translate(11, 0);
     ctx.rotate(whipLag * 0.78);
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(17, 2);
-    // Trailing limp arms dragging BEHIND shoulder along swing trail
+    ctx.lineTo(16, 2);
     const trailDir = p >= 0.38 && p < 0.65 ? -1 : 1;
-    ctx.moveTo(15, 2);
+    ctx.moveTo(14.5, 2);
     ctx.lineTo(4.5, 2 + trailDir * 11.5);
-    ctx.moveTo(16, 2);
+    ctx.moveTo(15.5, 2);
     ctx.lineTo(7.5, 2 + trailDir * 14.5);
     ctx.stroke();
-    // Corpse head slammed forward into turf at local (21, 2) -> world y ≈ 0 at p=0.62!
     ctx.beginPath();
-    ctx.arc(21, 2, 5.8, 0, Math.PI * 2);
+    ctx.arc(21.5, 2, 5.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
     ctx.restore();
 
-    // Multi-layered overhead whip motion smear
+    // Sleek tapered overhead whip motion smear
     if (p >= 0.40 && p <= 0.67) {
       const sp = (p - 0.40) / 0.27;
       const fade = Math.sin(clamp(sp, 0, 1) * Math.PI);
-      ctx.save();
-      ctx.strokeStyle = `rgba(255, 238, 198, ${(0.52 * fade).toFixed(3)})`;
-      ctx.lineWidth = 7.5;
-      ctx.beginPath();
-      ctx.arc(shOriginX + 8, shOriginY + 4, 52, -1.82, 0.88);
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(255, 252, 238, ${(0.64 * fade).toFixed(3)})`;
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(shOriginX + 8, shOriginY + 4, 56, -1.55, 0.88);
-      ctx.stroke();
-      ctx.restore();
+      const leadA = lerp(-1.82, 0.90, easeInCubic(clamp(sp, 0, 1)));
+      drawTaperedCrescentSmear(
+        ctx,
+        shOriginX + 8,
+        shOriginY + 4,
+        55,
+        36,
+        Math.max(-1.85, leadA - 1.55),
+        leadA,
+        true,
+        `rgba(255, 238, 198, ${(0.58 * fade).toFixed(3)})`
+      );
     }
-    // Double ground impact shockwave + turf dust puffs synced right under slammed corpse skull!
     if (p >= 0.59 && p <= 0.89) {
       const gt = (p - 0.59) / 0.30;
       const impX = shOriginX + 34;
@@ -281,38 +270,56 @@ export function drawGiantDraggedCorpse(
     return;
   }
 
-  // Idle / Walk / Club-Smash: velocity-lagged limp dragging inertia (matches giant_3_full.png silhouette!)
-  const dragStretch = lerp(0, 4.8, loco);
-  const bump = (Math.abs(walkCycle) * 2.1 + thud * 0.65) * loco;
-  const idleSway = Math.sin(u.animTime * 2.1 + u.id) * 0.8 * (1 - loco);
+  // Idle / Walk / Club-Smash: clearly recognizable ragdoll dead stickman (thinner limbs, flat slumped torso, bent knee & clear dangling head!)
+  const corpseCol = u.team === 'player' ? '#4f2f30' : '#3d3936';
+  const dragStretch = lerp(0, 3.8, loco);
+  const bump = (Math.abs(walkCycle) * 1.6 + thud * 0.45) * loco;
+  const idleSway = Math.sin(u.animTime * 2.0 + u.id) * 0.6 * (1 - loco);
 
-  const ankleX = hipX - 19.5 - dragStretch * 0.35 + idleSway;
-  const ankleY = lerp(-12.5, -14.8, loco) - bump * 0.35;
-  const corpseHipX = hipX - 29.5 - dragStretch * 0.72;
-  const corpseHipY = lerp(-6.2, -7.4, loco) - bump * 0.25;
-  const corpseShoulderX = hipX - 42.5 - dragStretch;
-  const corpseShoulderY = -3.8 - bump * 0.14;
+  // Giant grips corpse ankle low behind its hip
+  const ankleX = hipX - 18.0 - dragStretch * 0.2 + idleSway;
+  const ankleY = lerp(-20.5, -21.5, loco) - bump * 0.2;
 
-  // Giant's back dragging arm reaching straight down-back to corpse's ankle
+  // Back dragging arm reaching down-back cleanly with elbow bend
+  ctx.strokeStyle = bodyColor;
   ctx.lineWidth = 8.4;
-  drawIKArm(ctx, shoulderX - 3, shoulderY + 5, ankleX, ankleY, 24, 24, -1);
+  drawIKArm(ctx, shoulderX - 3, shoulderY + 4, ankleX, ankleY, 20, 19, -1);
 
-  // Connected corpse body (dragged leg -> hip -> bent second leg -> torso -> head & trailing arms)
-  ctx.lineWidth = 5.8;
+  // Distinct slack ragdoll corpse lying horizontally behind ankle grip
+  const corpseKneeX = ankleX - 4.0;
+  const corpseKneeY = -12.5 - bump * 0.15;
+  const corpseHipX = ankleX - 12.0 - dragStretch * 0.25;
+  const corpseHipY = -6.8 - bump * 0.2;
+  const corpseShX = corpseHipX - 15.0 - dragStretch * 0.3;
+  const corpseShY = -5.4 - bump * 0.12;
+  const corpseHeadX = corpseShX - 6.8;
+  const corpseHeadY = -8.6 - bump * 0.1;
+
+  ctx.strokeStyle = corpseCol;
+  ctx.fillStyle = corpseCol;
+  ctx.lineWidth = 4.2;
   ctx.beginPath();
+  // Held leg dropping down-back from giant's fist -> bent knee -> corpse hip
   ctx.moveTo(ankleX, ankleY);
+  ctx.lineTo(corpseKneeX, corpseKneeY);
   ctx.lineTo(corpseHipX, corpseHipY);
-  ctx.lineTo(corpseShoulderX, corpseShoulderY);
+  // Slumped torso lying flat along ground
+  ctx.quadraticCurveTo((corpseHipX + corpseShX) * 0.5, corpseHipY + 2.8, corpseShX, corpseShY);
+  // Second limp bent leg flopped high up over the torso (breaks straight diagonal line!)
   ctx.moveTo(corpseHipX, corpseHipY);
-  ctx.lineTo(corpseHipX + 8.5 - dragStretch * 0.25, corpseHipY - 8.5 + bump * 0.3);
-  ctx.lineTo(corpseHipX + 7.5 - dragStretch * 0.3, -2.4);
-  ctx.moveTo(corpseShoulderX, corpseShoulderY);
-  ctx.lineTo(corpseShoulderX - 12.5 - dragStretch * 0.25, -6.4 + bump * 0.25);
-  ctx.moveTo(corpseShoulderX, corpseShoulderY);
-  ctx.lineTo(corpseShoulderX - 14.5 - dragStretch * 0.3, -2.2);
+  ctx.lineTo(corpseHipX + 2.0, -16.8 + bump * 0.28);
+  ctx.lineTo(corpseHipX - 7.5, -18.2 + bump * 0.24);
+  // Dangling limp trailing arms dragged backward along the dirt
+  ctx.moveTo(corpseShX, corpseShY);
+  ctx.lineTo(corpseShX - 7.0, -13.5 + bump * 0.2);
+  ctx.lineTo(corpseShX - 13.0, -5.5);
+  ctx.moveTo(corpseShX, corpseShY);
+  ctx.lineTo(corpseShX - 10.5, -2.5);
   ctx.stroke();
+
+  // Distinct round head lifted slightly off the dirt
   ctx.beginPath();
-  ctx.arc(corpseShoulderX - 4.2, -5.2 - bump * 0.12, 5.4, 0, Math.PI * 2);
+  ctx.arc(corpseHeadX, corpseHeadY, 4.9, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -474,6 +481,7 @@ export function drawStoneGiantArms(ctx: CanvasRenderingContext2D, args: WeaponsA
   const shTilt = arms.shieldRot;
 
   if (drawBack) {
+    ctx.strokeStyle = args.backBodyColor || args.bodyColor;
     drawIKArm(
       ctx,
       sx - 2,
@@ -484,6 +492,7 @@ export function drawStoneGiantArms(ctx: CanvasRenderingContext2D, args: WeaponsA
       foreArm,
       isEarthquake || isShieldPush ? -1 : 1
     );
+    ctx.strokeStyle = args.bodyColor;
   }
 
   if (drawFront) {
@@ -688,7 +697,9 @@ export function drawGiantClassArms(ctx: CanvasRenderingContext2D, args: WeaponsA
 
   // Kai Rider back arm swings naturally & counterbalances pine tree smashes (no dragged corpse)
   if (drawBack && isKaiRider) {
+    ctx.strokeStyle = args.backBodyColor || args.bodyColor;
     drawIKArm(ctx, sx - 4, sy + 4, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+    ctx.strokeStyle = args.bodyColor;
   }
 
   if (!drawFront) return;
@@ -723,44 +734,40 @@ export function drawGiantClassArms(ctx: CanvasRenderingContext2D, args: WeaponsA
 
   // Multi-layered overhead smash crescent motion-blur arc
   if (isClubSmash && u.attackAnimProgress >= 0.40 && u.attackAnimProgress <= 0.67) {
-    const sp = (u.attackAnimProgress - 0.40) / 0.27;
-    const fade = Math.sin(clamp(sp, 0, 1) * Math.PI);
-    const arcR = isKaiRider ? 56 : 48;
-    const aStart = isKaiRider ? -1.8 : -1.85;
-    const aEnd = isKaiRider ? 0.38 : 0.76;
-    ctx.save();
-    ctx.strokeStyle =
+    const fade = Math.sin(clamp((u.attackAnimProgress - 0.40) / 0.27, 0, 1) * Math.PI);
+    const arcR = isKaiRider ? 62 : 52;
+    const innerR = isKaiRider ? 42 : 34;
+    const leadA = isKaiRider ? clubWorldAngle + 0.14 : clubWorldAngle + 0.08;
+    const trailSpan = isKaiRider ? 1.55 : 1.72;
+    const smearCol =
       u.type === 'griffon'
-        ? `rgba(255, 138, 32, ${(0.68 * fade).toFixed(3)})`
+        ? `rgba(255, 138, 32, ${(0.72 * fade).toFixed(3)})`
         : u.type === 'final_boss'
-        ? `rgba(255, 86, 62, ${(0.60 * fade).toFixed(3)})`
+        ? `rgba(255, 86, 62, ${(0.64 * fade).toFixed(3)})`
         : isKaiRider
-        ? `rgba(130, 218, 214, ${(0.48 * fade).toFixed(3)})`
-        : `rgba(255, 230, 172, ${(0.58 * fade).toFixed(3)})`;
-    ctx.lineWidth = 9.2;
-    ctx.beginPath();
-    ctx.arc(sx + 10, sy + 2, arcR, aStart, aEnd);
-    ctx.stroke();
-
-    ctx.strokeStyle =
-      u.type === 'griffon'
-        ? `rgba(255, 242, 130, ${(0.76 * fade).toFixed(3)})`
-        : `rgba(255, 252, 236, ${(0.64 * fade).toFixed(3)})`;
-    ctx.lineWidth = 3.0;
-    ctx.beginPath();
-    ctx.arc(sx + 10, sy + 2, arcR + 4.5, aStart + 0.28, aEnd);
-    ctx.stroke();
-    ctx.restore();
+        ? `rgba(130, 218, 214, ${(0.58 * fade).toFixed(3)})`
+        : `rgba(255, 232, 178, ${(0.64 * fade).toFixed(3)})`;
+    drawTaperedCrescentSmear(ctx, sx + 8, sy + 2, arcR, innerR, leadA - trailSpan, leadA, true, smearCol);
+    drawTaperedCrescentSmear(
+      ctx,
+      sx + 8,
+      sy + 2,
+      arcR + 2,
+      arcR - 5,
+      leadA - trailSpan * 0.55,
+      leadA,
+      true,
+      `rgba(255, 252, 236, ${(0.66 * fade).toFixed(3)})`
+    );
   }
 
-  // Articulated 2-bone IK front arm (elbow bends cleanly downward like giant_3_full.png!)
+  // Articulated 2-bone IK front arm (elbow bends cleanly downward)
   drawIKArm(ctx, sx + 3, sy + 2, handX, handY, upperArm, foreArm, 1);
 
   ctx.save();
   ctx.translate(handX, handY);
 
   // 5A. KAI RIDER — Full-span Uprooted Pine Tree (`eq_kai_tree.png`)
-  // Native root-grip sits at bottom-right (0.84, 0.72), canopy tip at top-left (0.05, 0.05) -> -2.667 rad.
   if (isKaiRider) {
     const kTree = getLoadedImage(ASSETS.equip.kaiTree);
     if (kTree) {
@@ -775,27 +782,28 @@ export function drawGiantClassArms(ctx: CanvasRenderingContext2D, args: WeaponsA
     return;
   }
 
-  // 5B. GRIFFON THE GREAT — Flaming Volcanic Magma Club (`eq_griffon_club.png`) + Live Magma Flames!
+  // 5B. GRIFFON THE GREAT — Flaming Volcanic Magma Club (`eq_griffon_club.png`) + Cached Magma Glow!
   if (u.type === 'griffon') {
     const gClub = getLoadedImage(ASSETS.equip.griffonClub);
     const ch = 48;
     const cw = gClub ? ch * (gClub.naturalWidth / Math.max(1, gClub.naturalHeight)) : 38;
     const flameBoost = isClubSmash ? 1.38 : isStomping ? 1.25 : roarLift > 0.2 ? 1.3 : 1.0;
 
-    // Warm magma radial underglow & flickering flame tongues around the club blade head
     ctx.save();
     ctx.rotate(clubWorldAngle + 2.356);
     const headCx = -cw * 0.34;
     const headCy = -ch * 0.56;
-    const glowR = 24 * flameBoost * (0.94 + Math.sin(time * 13 + u.id) * 0.08);
-    const magmaGlow = ctx.createRadialGradient(headCx, headCy, 3, headCx, headCy, glowR);
-    magmaGlow.addColorStop(0, 'rgba(255, 232, 92, 0.54)');
-    magmaGlow.addColorStop(0.5, 'rgba(255, 108, 16, 0.30)');
-    magmaGlow.addColorStop(1, 'rgba(255, 52, 0, 0)');
-    ctx.fillStyle = magmaGlow;
-    ctx.beginPath();
-    ctx.arc(headCx, headCy, glowR, 0, Math.PI * 2);
-    ctx.fill();
+    const glowR = 26 * flameBoost * (0.94 + Math.sin(time * 13 + u.id) * 0.08);
+    drawRadialGlow(
+      ctx,
+      headCx,
+      headCy,
+      glowR,
+      'rgba(255, 232, 92, 0.56)',
+      'rgba(255, 108, 16, 0.30)',
+      'rgba(255, 52, 0, 0)',
+      0.5
+    );
 
     if (gClub) {
       ctx.drawImage(gClub, -cw * 0.82, -ch * 0.85, cw, ch);

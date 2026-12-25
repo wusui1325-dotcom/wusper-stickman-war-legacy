@@ -33,7 +33,23 @@ import {
   ORDER_UNIT_LIST,
   UNIT_STATS,
 } from '../data/units';
-import { generateEndlessDeadsWaves } from '../data/missions';
+import {
+  generateEndlessDeadsWaves,
+  getEndlessDifficultyMultipliers,
+  getEndlessKillBounty,
+  getEndlessSpeartonDeadBaseHp,
+} from '../data/missions';
+import {
+  countBlessingStacks,
+  ENDLESS_MUTATORS,
+  ENDLESS_SUPPORTS,
+  EndlessAffix,
+  EndlessMutatorId,
+  EndlessSupportId,
+  getEndlessAlliedScalingMult,
+  getEndlessNightMutator,
+  ScrapKind,
+} from '../data/endlessExtras';
 import { EndlessSkipEvaluation, evaluateEndlessSkipFromBattle } from './endlessSkip';
 import { SPELLS } from '../data/spells';
 import { soundEngine } from '../audio/SoundEngine';
@@ -51,6 +67,7 @@ import {
 } from './Combat';
 import {
   AIUpdateContext,
+  buildFormationSlots,
   executeSwordwrathLeapSlam,
   executeUnitAttackHit,
   findNearestEnemy,
@@ -265,6 +282,80 @@ export class GameEngine {
 
   // Waves & Boss
   public waves: Array<EnemyWaveEvent & { spawned?: boolean }> = [];
+  private endlessSpawnQueue: Array<{ type: UnitType; skin?: SkinId; isChampion?: boolean; isRiser: boolean }> = [];
+  private endlessSpawnTimer = 0;
+  private endlessRapidFlush = false;
+  // Endless Deads v2: Mutators, Blessings, Combo Streaks, Telegraphed Lightning & Easter Eggs
+  public endlessMutator: EndlessMutatorId = 'calm';
+  public endlessBlessings: Record<string, number> = {};
+  public endlessCombo = 0;
+  public endlessComboTimer = 0;
+  public endlessComboBest = 0;
+  private endlessHolyNovaKillAcc = 0;
+  public magikillGraveClicks = 0;
+  public magikillAwakened = false;
+  public pendingLightningStrikes: Array<{
+    x: number;
+    y: number;
+    timer: number;
+    maxTimer: number;
+    radius: number;
+    damage: number;
+    friendlySafe: boolean;
+  }> = [];
+  private endlessThunderTimer = 11.5;
+  private endlessThunderOathTimer = 9.0;
+  private endlessTreasureSpawned = false;
+  private endlessHeroicStandTriggered = false;
+  private bonusGemsFromBattle = 0;
+  // Endless v3: Tactical Support Energy, Solar Beams, Sky Drops, Dawn Shrine & Easter Eggs
+  public endlessEnergy = 0;
+  public endlessSupportCds: Record<EndlessSupportId, number> = {
+    solar_beam: 0,
+    dawn_rally: 0,
+    royal_airdrop: 0,
+  };
+  public endlessSupportUses = 0;
+  public endlessDawnRallyBuffTimer = 0;
+  public endlessShrineBuffTimer = 0;
+  public solarBeams: Array<{
+    x: number;
+    y: number;
+    width: number;
+    timer: number;
+    maxTimer: number;
+    tickAcc: number;
+  }> = [];
+  public skyDrops: Array<{
+    id: number;
+    x: number;
+    y: number;
+    altitude: number;
+    landed: boolean;
+    life: number;
+    isAirdrop: boolean;
+    swayPhase: number;
+  }> = [];
+  public dawnShrine: {
+    active: boolean;
+    x: number;
+    y: number;
+    progress: number; // 0..100
+    completed: boolean;
+  } | null = null;
+  public dawnShrineActivated = false;
+  public statuePrayerClicks = 0;
+  public statuePrayerUsed = false;
+  private endlessSkyDropTimer = 26;
+  private endlessSkyDropSpawned = false;
+  private endlessLegendDropped = false;
+  private nextSkyDropId = 1;
+  // Per-tick reusable simulation caches
+  private unitById = new Map<number, BattleUnit>();
+  private formationSlots = new Map<number, { x: number; y: number; row: number; col: number }>();
+  private sepPlayers: BattleUnit[] = [];
+  private sepEnemies: BattleUnit[] = [];
+  private combatCtx: AIUpdateContext | null = null;
   public hasFinalBoss = false;
   public finalBossSpawned = false;
   public finalBossUnitId: number | null = null;
@@ -486,7 +577,48 @@ export class GameEngine {
       const night = cfg.endlessNight || 1;
       this.biome = 'dead_forest';
       this.objective = 'endless_night';
-      this.playerGold = cfg.initialPlayerGold ?? 750;
+      this.endlessMutator = (cfg.endlessMutator as EndlessMutatorId) || getEndlessNightMutator(night);
+      this.endlessBlessings = countBlessingStacks(cfg.endlessBlessings);
+      this.endlessCombo = 0;
+      this.endlessComboTimer = 0;
+      this.endlessComboBest = 0;
+      this.endlessHolyNovaKillAcc = 0;
+      this.magikillGraveClicks = 0;
+      this.magikillAwakened = false;
+      this.endlessTreasureSpawned = false;
+      this.endlessHeroicStandTriggered = false;
+      this.bonusGemsFromBattle = 0;
+      this.pendingLightningStrikes = [];
+      const batteryStacks = this.endlessBlessings.solar_battery || 0;
+      this.endlessEnergy = Math.min(100, 20 + batteryStacks * 25 + (night >= 8 ? 15 : 0));
+      this.endlessSupportCds = { solar_beam: 0, dawn_rally: 0, royal_airdrop: 0 };
+      this.endlessSupportUses = 0;
+      this.endlessDawnRallyBuffTimer = 0;
+      this.endlessShrineBuffTimer = 0;
+      this.solarBeams = [];
+      this.skyDrops = [];
+      this.dawnShrineActivated = false;
+      this.statuePrayerClicks = 0;
+      this.statuePrayerUsed = false;
+      this.endlessSkyDropTimer = 22;
+      this.endlessSkyDropSpawned = false;
+      this.endlessLegendDropped = false;
+      const shrineNight =
+        night >= 4 &&
+        (night % 5 === 0 ||
+          this.endlessMutator === 'thunder_storm' ||
+          this.endlessMutator === 'eclipse_frenzy' ||
+          this.endlessMutator === 'necrotic_frost');
+      this.dawnShrine = shrineNight
+        ? {
+            active: true,
+            x: 1120 + Math.round(Math.random() * 240),
+            y: 0.44,
+            progress: 0,
+            completed: false,
+          }
+        : null;
+      this.playerGold = (cfg.initialPlayerGold ?? 750) + (this.endlessBlessings.rally_cry || 0) * 200;
       this.enemyGold = 0;
       enemyStatueHp = 0;
       this.enemyColor = '#2e6b29';
@@ -564,11 +696,16 @@ export class GameEngine {
     }
 
     // Statues
-    const playerMaxHp = computeStatueMaxHp(
-      cfg.playerUpgrades.statueHealth,
-      cfg.mode === 'multiplayer' ? 'classic' : cfg.playerStatueTexture,
-      cfg.mode === 'multiplayer' ? 1800 : 1600
-    );
+    const bastionBonus =
+      cfg.mode === 'endless_deads'
+        ? (this.endlessBlessings.iron_bastion || 0) * 250 + (this.endlessBlessings.eternal_dawn || 0) * 150
+        : 0;
+    const playerMaxHp =
+      computeStatueMaxHp(
+        cfg.playerUpgrades.statueHealth,
+        cfg.mode === 'multiplayer' ? 'classic' : cfg.playerStatueTexture,
+        cfg.mode === 'multiplayer' ? 1800 : 1600
+      ) + bastionBonus;
     this.playerStatue = {
       team: 'player',
       x: 290,
@@ -704,25 +841,30 @@ export class GameEngine {
         { team: 'enemy', x: WORLD_WIDTH - 960, hp: 1400, maxHp: 1400, level: 2 }
       );
     } else if (cfg.mode === 'endless_deads') {
+      const barMult = 1 + (this.endlessBlessings.iron_bastion || 0) * 0.25;
       if (cfg.barricadeActiveTonight === true) {
         const lv = Math.max(2, cfg.barricadeLevel || 2);
-        const maxHp = [0, 1000, 2000, 3000][lv] || 2000;
+        const maxHp = Math.round(([0, 1000, 2000, 3000][lv] || 2000) * barMult);
+        const startHp =
+          cfg.barricadeHp && cfg.barricadeHp > 0
+            ? Math.min(maxHp, Math.round(cfg.barricadeHp * barMult))
+            : maxHp;
         this.barricades.push({
           team: 'player',
           x: WORLD_WIDTH * 0.45,
-          hp: maxHp,
+          hp: startHp,
           maxHp,
           level: lv,
         });
-        this.playerGold += 500;
+        // Note: +500g is already granted once in SaveManager.buyBarricadeTonight()!
         endlessFullArmyHeal = true;
       } else if (cfg.barricadeActiveTonight === undefined && (cfg.barricadeLevel || 0) > 0) {
         const lv = cfg.barricadeLevel || 1;
-        const maxHp = [0, 700, 1400, 2400][lv] || 700;
+        const maxHp = Math.round(([0, 700, 1400, 2400][lv] || 700) * barMult);
         this.barricades.push({
           team: 'player',
           x: 920,
-          hp: cfg.barricadeHp && cfg.barricadeHp > 0 ? cfg.barricadeHp : maxHp,
+          hp: cfg.barricadeHp && cfg.barricadeHp > 0 ? Math.min(maxHp, Math.round(cfg.barricadeHp * barMult)) : maxHp,
           maxHp,
           level: lv,
         });
@@ -748,8 +890,34 @@ export class GameEngine {
       }
     }
 
+    // Endless Golden Guard blessing: spawn free Golden Spearton / Archidon defenders each night!
+    if (cfg.mode === 'endless_deads') {
+      const guardStacks = this.endlessBlessings.spectral_ally || 0;
+      if (guardStacks >= 1) {
+        const g1 = this.spawnUnit('golden_spearton', 'player', 540, 0.44, { skin: 'classic' });
+        g1.isGhostAlly = true;
+      }
+      if (guardStacks >= 2) {
+        const g2 = this.spawnUnit('golden_archidon', 'player', 470, 0.30, { skin: 'classic' });
+        g2.isGhostAlly = true;
+      }
+      if (guardStacks >= 3) {
+        const g3 = this.spawnUnit('golden_spearton', 'player', 560, 0.62, { skin: 'classic' });
+        g3.isGhostAlly = true;
+      }
+      if (cfg.endlessGriffonTonight) {
+        const grif = this.spawnUnit('griffon', 'player', 500, 0.48, { skin: 'classic', isChampion: true });
+        grif.isGhostAlly = true;
+      }
+    }
+
     if (endlessFullArmyHeal) {
-      this.pushBanner('BARRICADE DEPLOYED! +500g & FULL ARMY HEAL!', '#66ff9e');
+      this.pushBanner(
+        cfg.language === 'en'
+          ? 'BARRICADE DEPLOYED! FULL ARMY HEAL!'
+          : '路障已部署！全軍生命恢復！',
+        '#66ff9e'
+      );
     }
 
     // Initial Enemy Units (+ Bonus 4 14 starting miners + Bonus 6 enemyInitialAllies!)
@@ -803,21 +971,30 @@ export class GameEngine {
       this.targetCameraX = 0;
       this.introPanTimer = 1.15;
     }
+    const lang = cfg.language === 'en' ? 'en' : 'zh-TW';
     const bannerTitle =
       cfg.mode === 'multiplayer'
         ? cfg.multiplayerRole === 'local'
-          ? '本機雙人 1v1 開戰！'
+          ? lang === 'en'
+            ? 'Local 1v1 PvP!'
+            : '本機雙人 1v1 開戰！'
           : `${cfg.multiplayerHostName || 'P1'} VS ${cfg.multiplayerGuestName || 'P2'}`
         : cfg.stage
-        ? cfg.stage.name['zh-TW']
+        ? cfg.stage.name[lang]
         : cfg.tournamentOpponent
         ? `VS ${cfg.tournamentOpponent.name}`
         : cfg.mode === 'endless_deads'
-        ? `NIGHT ${cfg.endlessNight || 1}`
+        ? lang === 'en'
+          ? `NIGHT ${cfg.endlessNight || 1}`
+          : `第 ${cfg.endlessNight || 1} 夜`
         : cfg.weeklyMission
-        ? cfg.weeklyMission.name['zh-TW']
+        ? cfg.weeklyMission.name[lang]
         : 'BATTLE START!';
     this.pushBanner(bannerTitle, '#ffe84d');
+    if (cfg.mode === 'endless_deads' && this.endlessMutator !== 'calm') {
+      const mut = ENDLESS_MUTATORS[this.endlessMutator];
+      this.pushBanner(`${mut.icon} ${mut.name[lang]} · ${mut.rewardText[lang]}`, mut.accent);
+    }
 
     // Audio track (do NOT spoil 'boss' BGM at match start in Last Stand; switch to 'boss' when Final Boss awakens!)
     if (this.biome === 'dead_forest') soundEngine.playTrack('deads');
@@ -999,9 +1176,9 @@ export class GameEngine {
 
     // Official SW:L Difficulty, Endless Deads & Tournament Avatar HP/DMG scaling
     let baseHp = eff.hp;
-    // Endless Deads Spearton Dead scales to canonical 2000 base HP!
+    // Endless Deads Spearton Dead ramps smoothly from 750 (N4) to 2000 (N8+)
     if (this.config.mode === 'endless_deads' && team === 'enemy' && type === 'spearton_dead') {
-      baseHp = 2000;
+      baseHp = getEndlessSpeartonDeadBaseHp(this.config.endlessNight || 1);
     }
 
     let hpMult = 1;
@@ -1010,22 +1187,41 @@ export class GameEngine {
     if (team === 'player' && this.config.tournamentAvatar === 'magikill' && type === 'magikill') {
       hpMult *= 2.0;
     }
+    // Endless Deads late-game allied scaling (Dawn Temper N8+, Veteran Rank, War Veterancy, Eternal Dawn!)
+    if (team === 'player' && this.config.mode === 'endless_deads') {
+      const aScale = getEndlessAlliedScalingMult(
+        this.config.endlessNight || 1,
+        this.config.endlessVeteranRank || 0,
+        this.endlessBlessings
+      );
+      hpMult *= aScale.hpMult;
+      dmgMult *= aScale.dmgMult;
+    }
     if (team === 'enemy') {
-      if (this.config.difficulty === 'hard') {
+      if (this.config.mode === 'endless_deads') {
+        const em = getEndlessDifficultyMultipliers(this.config.difficulty);
+        const n = this.config.endlessNight || 1;
+        hpMult *= em.hpMult * (1 + (n - 1) * 0.12);
+        dmgMult *= em.dmgMult * (1 + (n - 1) * 0.08);
+      } else if (this.config.difficulty === 'hard') {
         hpMult *= 1.3;
         dmgMult *= 1.3;
       } else if (this.config.difficulty === 'insane') {
         hpMult *= 1.6;
         dmgMult *= 1.6;
       }
-      if (this.config.mode === 'endless_deads') {
-        const n = this.config.endlessNight || 1;
-        hpMult *= 1 + (n - 1) * 0.12;
-        dmgMult *= 1 + (n - 1) * 0.08;
-      }
       if (options.isChampion) {
         hpMult *= 2.4;
         dmgMult *= 1.85;
+      }
+    }
+
+    let finalSpeed = eff.speed;
+    if (this.config.mode === 'endless_deads') {
+      if (team === 'enemy' && this.endlessMutator === 'blood_rain') {
+        finalSpeed = Math.round(finalSpeed * 1.12);
+      } else if (team === 'player' && this.endlessMutator === 'necrotic_frost') {
+        finalSpeed = Math.round(finalSpeed * 0.94);
       }
     }
 
@@ -1059,7 +1255,7 @@ export class GameEngine {
       attackRange: UNIT_STATS[type].attackRange,
       attackCooldown: eff.attackCooldown,
       attackTimer: 0.08 + ((id * 37) % 100) / 100 * 0.45, // Organic attack phase stagger!
-      moveSpeed: eff.speed,
+      moveSpeed: finalSpeed,
       sizeScale: options.isChampion ? eff.sizeScale * 1.24 : eff.sizeScale,
       unitScaleOverride,
       state: 'idle',
@@ -1135,6 +1331,7 @@ export class GameEngine {
     };
 
     this.units.push(unit);
+    this.unitById.set(unit.id, unit);
     return unit;
   }
 
@@ -1348,8 +1545,8 @@ export class GameEngine {
 
   public getControlledUnit(): BattleUnit | null {
     if (this.controlledUnitId === null) return null;
-    const u = this.units.find((x) => x.id === this.controlledUnitId && x.state !== 'dead');
-    if (!u) {
+    const u = this.getUnitById(this.controlledUnitId);
+    if (!u || u.state === 'dead') {
       this.controlledUnitId = null;
       return null;
     }
@@ -1525,110 +1722,235 @@ export class GameEngine {
     return true;
   }
 
+  public getUnitById(id: number): BattleUnit | null {
+    const cached = this.unitById.get(id);
+    if (cached) return cached;
+    for (let i = 0; i < this.units.length; i++) {
+      if (this.units[i].id === id) {
+        this.unitById.set(id, this.units[i]);
+        return this.units[i];
+      }
+    }
+    return null;
+  }
+
+  private syncUnitAndFormationCaches(): void {
+    this.unitById.clear();
+    for (let i = 0; i < this.units.length; i++) {
+      this.unitById.set(this.units[i].id, this.units[i]);
+    }
+    this.formationSlots.clear();
+    buildFormationSlots(this.units, WORLD_WIDTH, 'player', this.playerStatue, 1, this.formationSlots);
+    buildFormationSlots(this.units, WORLD_WIDTH, 'enemy', this.enemyStatue, -1, this.formationSlots);
+  }
+
   private buildCombatContext(): AIUpdateContext {
-    return {
-      worldWidth: WORLD_WIDTH,
-      units: this.units,
-      mines: this.mines,
-      barricades: this.barricades,
-      projectiles: this.projectiles,
-      particles: this.particles,
-      floatingTexts: this.floatingTexts,
-      earthquakeWaves: this.earthquakeWaves,
-      playerStatue: this.playerStatue,
-      enemyStatue: this.enemyStatue,
-      playerCommand: this.playerCommand,
-      enemyCommand: this.enemyCommand,
-      minerHustleTimer: this.minerHustleTimer,
-      goldenStatueBonus: {
-        player: this.playerStatue.texture === 'golden',
-        enemy: this.enemyStatue.texture === 'golden',
-      },
-      playerUpgradesMinerSpeed: 1 + this.config.playerUpgrades.minerPickaxe * 0.2,
-      enemyUpgradesMinerSpeed: 1 + this.enemyUpgrades.minerPickaxe * 0.2,
-      maxMinionsPerMagikill: {
-        player: 2 + this.config.playerUpgrades.magikillMinions,
-        enemy: 2 + this.enemyUpgrades.magikillMinions,
-      },
-      humanControlledUnitId: this.controlledUnitId,
-      bloodEnabled: this.bloodEnabled,
-      tournamentAvatar: this.config.tournamentAvatar,
-      shakeCamera: (amt: number) => {
-        this.shakeAmount = Math.max(this.shakeAmount, amt);
-      },
-      onHitStop: (dur: number) => {
-        this.hitStopTimer = Math.max(this.hitStopTimer, dur);
-      },
-      addGroundDecal: (decal) => this.addGroundDecal(decal),
-      spawnEarthquakeWave: (caster) => this.spawnEarthquakeWave(caster),
-      spawnUnit: (t, team, x, y, opts) => this.spawnUnit(t, team, x, y, opts),
-      spawnScrap: (x, y, goldValue) => {
-        this.scraps.push({ id: this.nextScrapIdVal++, x, y, goldValue, life: 22 });
-      },
-      addGold: (team, amount) => {
-        if (team === 'player') this.playerGold += amount;
-        else this.enemyGold += amount;
-      },
-      onGoldMined: (team, amount) => {
-        if (team === 'player') this.goldMined += amount;
-      },
-      onKill: (killerTeam, victim, headshot) => {
-        if (killerTeam === 'player' && victim.team === 'enemy') {
-          this.kills += 1;
-          if (headshot) this.headshots += 1;
-          if (this.objective !== 'destroy_statue') {
-            const bounty = Math.max(12, Math.round(UNIT_STATS[victim.type].population * 22 + 12));
-            this.playerGold += bounty;
+    if (!this.combatCtx) {
+      this.combatCtx = {
+        worldWidth: WORLD_WIDTH,
+        units: this.units,
+        mines: this.mines,
+        barricades: this.barricades,
+        projectiles: this.projectiles,
+        particles: this.particles,
+        floatingTexts: this.floatingTexts,
+        earthquakeWaves: this.earthquakeWaves,
+        playerStatue: this.playerStatue,
+        enemyStatue: this.enemyStatue,
+        playerCommand: this.playerCommand,
+        enemyCommand: this.enemyCommand,
+        minerHustleTimer: this.minerHustleTimer,
+        goldenStatueBonus: {
+          player: this.playerStatue.texture === 'golden',
+          enemy: this.enemyStatue.texture === 'golden',
+        },
+        playerUpgradesMinerSpeed:
+          (1 + this.config.playerUpgrades.minerPickaxe * 0.2) *
+          (1 + (this.endlessBlessings.golden_tithe || 0) * 0.15),
+        enemyUpgradesMinerSpeed: 1 + this.enemyUpgrades.minerPickaxe * 0.2,
+        maxMinionsPerMagikill: {
+          player: 2 + this.config.playerUpgrades.magikillMinions,
+          enemy: 2 + this.enemyUpgrades.magikillMinions,
+        },
+        humanControlledUnitId: this.controlledUnitId,
+        bloodEnabled: this.bloodEnabled,
+        tournamentAvatar: this.config.tournamentAvatar,
+        formationSlots: this.formationSlots,
+        endlessMutator: this.config.mode === 'endless_deads' ? this.endlessMutator : undefined,
+        endlessBlessings: this.config.mode === 'endless_deads' ? this.endlessBlessings : undefined,
+        endlessSilverCoating: this.config.mode === 'endless_deads' ? Boolean(this.config.endlessSilverCoating) : false,
+        onGainEndlessEnergy: (amt) => this.gainEndlessEnergy(amt),
+        shakeCamera: (amt: number) => {
+          this.shakeAmount = Math.max(this.shakeAmount, amt);
+        },
+        onHitStop: (dur: number) => {
+          this.hitStopTimer = Math.max(this.hitStopTimer, dur);
+        },
+        addGroundDecal: (decal) => this.addGroundDecal(decal),
+        spawnEarthquakeWave: (caster) => this.spawnEarthquakeWave(caster),
+        spawnUnit: (t, team, x, y, opts) => this.spawnUnit(t, team, x, y, opts),
+        spawnScrap: (x, y, goldValue) => {
+          this.scraps.push({ id: this.nextScrapIdVal++, x, y, goldValue, life: 22, kind: 'scrap' });
+        },
+        spawnLootPickup: (x, y, kind, goldValue, bonusGems) => {
+          this.spawnLootPickup(x, y, kind, goldValue ?? 0, bonusGems ?? 0);
+        },
+        addGold: (team, amount) => {
+          if (team === 'player') this.playerGold += amount;
+          else this.enemyGold += amount;
+        },
+        onGoldMined: (team, amount) => {
+          if (team === 'player') this.goldMined += amount;
+        },
+        onKill: (killerTeam, victim, headshot) => {
+          if (killerTeam === 'player' && victim.team === 'enemy') {
+            this.kills += 1;
+            if (headshot) this.headshots += 1;
+            if (this.objective !== 'destroy_statue') {
+              let bounty =
+                this.config.mode === 'endless_deads'
+                  ? getEndlessKillBounty(victim.type, Boolean(victim.isChampion))
+                  : Math.max(12, Math.round(UNIT_STATS[victim.type].population * 22 + 12));
+              if (this.config.mode === 'endless_deads') {
+                const titheMult = 1 + (this.endlessBlessings.golden_tithe || 0) * 0.25;
+                const tideMult = this.endlessMutator === 'flesh_tide' ? 1.2 : 1.0;
+                bounty = Math.round(bounty * titheMult * tideMult);
+              }
+              this.playerGold += bounty;
+            }
+            if (this.config.mode === 'endless_deads') {
+              // Tactical Support War Energy gain on kills
+              const isBig =
+                victim.isChampion ||
+                victim.type === 'giant_dead' ||
+                victim.type === 'giant_spearton_dead' ||
+                victim.type === 'deadkai';
+              this.gainEndlessEnergy(isBig ? 11 : 2.6);
+
+              // Combo Streak & Milestones!
+              this.endlessCombo += 1;
+              this.endlessComboTimer = 5.5;
+              if (this.endlessCombo > this.endlessComboBest) {
+                this.endlessComboBest = this.endlessCombo;
+              }
+              const isEn = this.config.language === 'en';
+              if (this.endlessCombo === 10) {
+                this.playerGold += 60;
+                this.spawnLootPickup(victim.x, victim.y, 'heal_orb', 0, 0);
+                this.pushBanner(isEn ? '🔥 10 COMBO! +60g & HEAL ORB!' : '🔥 10 連殺！+60g 與治癒球！', '#ffe44d');
+              } else if (this.endlessCombo === 20) {
+                this.playerGold += 120;
+                this.spawnLootPickup(victim.x, victim.y, 'rage_scroll', 0, 0);
+                this.pushBanner(isEn ? '🔥 20 COMBO! +120g & RAGE SCROLL!' : '🔥 20 連殺！+120g 與狂戰卷軸！', '#ff8b3d');
+              } else if (this.endlessCombo === 35) {
+                this.triggerHolyNova(this.playerStatue.x + 120, 150, 480);
+                this.spawnLootPickup(victim.x, victim.y, 'gold_chest', 200, 0);
+                this.pushBanner(isEn ? '⚡ 35 COMBO! HOLY NOVA & CHEST!' : '⚡ 35 連殺！聖光爆裂與寶箱！', '#fff08a');
+              } else if (this.endlessCombo === 50) {
+                this.spawnLootPickup(victim.x, victim.y, 'relic_gem', 250, 5);
+                this.spawnUnit('golden_archidon', 'player', 210, 0.44, { skin: 'classic' });
+                this.pushBanner(isEn ? '👑 50 COMBO! RELIC GEM & GOLDEN ARCHIDON!' : '👑 50 連殺！寶石遺物與黃金弓手援軍！', '#d9a6ff');
+              } else if (this.endlessCombo === 75) {
+                this.spawnLootPickup(victim.x, victim.y, 'relic_gem', 350, 10);
+                const grif = this.spawnUnit('griffon', 'player', 260, 0.48, { skin: 'classic', isChampion: true });
+                grif.isGhostAlly = true;
+                this.gainEndlessEnergy(35);
+                this.pushBanner(
+                  isEn ? '🦁 75 COMBO! GRIFFON DESCENDS & +10💎!' : '🦁 75 連殺！巨獸獅鷲降臨與 +10💎！',
+                  '#ffe066'
+                );
+              }
+
+              // Holy Nova Blessing (every 15 kills!)
+              const novaStacks = this.endlessBlessings.holy_nova || 0;
+              if (novaStacks > 0) {
+                this.endlessHolyNovaKillAcc += 1;
+                if (this.endlessHolyNovaKillAcc >= 15) {
+                  this.endlessHolyNovaKillAcc = 0;
+                  this.triggerHolyNova(this.playerStatue.x + 90, 125 + (novaStacks - 1) * 55, 380 + (novaStacks - 1) * 90);
+                }
+              }
+            }
+          } else if (victim.team === 'player') {
+            this.unitsLost += 1;
           }
-        } else if (victim.team === 'player') {
-          this.unitsLost += 1;
-        }
-      },
-      onBanner: (text, color) => this.pushBanner(text, color),
-      spawnRaiseGold: (team) => {
-        const baseX = team === 'player' ? 840 : WORLD_WIDTH - 840;
-        // Official SW:L Raise Gold spawns a rich 5,000 Gold mine!
-        this.mines.push({
-          id: this.nextMineIdVal++,
-          teamSide: team,
-          x: baseX + (Math.random() - 0.5) * 110,
-          y: 0.45 + (Math.random() - 0.5) * 0.3,
-          gold: 20000,
-          maxGold: 20000,
-          minerIds: [],
-        });
-      },
-      setGlobalBuff: (team, buff, dur) => {
-        if (buff === 'minerHustle') this.minerHustleTimer[team] = Math.max(this.minerHustleTimer[team], dur);
-        else if (buff === 'trainingHaste') this.trainingHasteTimer[team] = Math.max(this.trainingHasteTimer[team], dur);
-        else if (buff === 'archidonRain') this.archidonRainTimer[team] = Math.max(this.archidonRainTimer[team], dur);
-        else if (buff === 'healAll') {
-          this.healAllTimer[team] = Math.max(this.healAllTimer[team], dur);
-          this.healAllTick[team] = 1.0;
-        }
-      },
-      getStatueModel: (team) => (team === 'player' ? this.playerStatue.model : this.enemyStatue.model),
-      nextProjectileId: () => this.nextProjIdVal++,
-      startSpearThrow: (unit, tx, ty) => this.startSpearThrow(unit, tx, ty),
-      startSummonRitual: (unit) => this.startSummonRitual(unit),
-      getMagikillMeleeCd: (unitId) => this.magikillMeleeCds.get(unitId) || 0,
-      setMagikillMeleeCd: (unitId, cd) => this.magikillMeleeCds.set(unitId, cd),
-      tryActivateMericBarrier: (unit) => this.tryActivateMericBarrier(this.buildCombatContext(), unit),
-      onRiserEmergenceHit: (riser) => {
-        const c = this.buildCombatContext();
-        spawnParticles(c, riser.x, riser.y, 8, 9, 'smoke', '#594230', 95, 5, 0.5);
-        for (const e of this.units) {
-          if (e.team !== riser.team && e.state !== 'dead' && e.state !== 'garrisoned' && e.state !== 'rising') {
-            if (Math.abs(e.x - riser.x) <= 46) {
-              applyDamageToUnit(c, riser, e, 12, { knockback: 65, stunDuration: 0.75, deathCause: 'melee' });
+        },
+        onBanner: (text, color) => this.pushBanner(text, color),
+        spawnRaiseGold: (team) => {
+          const baseX = team === 'player' ? 840 : WORLD_WIDTH - 840;
+          this.mines.push({
+            id: this.nextMineIdVal++,
+            teamSide: team,
+            x: baseX + (Math.random() - 0.5) * 110,
+            y: 0.45 + (Math.random() - 0.5) * 0.3,
+            gold: 20000,
+            maxGold: 20000,
+            minerIds: [],
+          });
+        },
+        setGlobalBuff: (team, buff, dur) => {
+          if (buff === 'minerHustle') this.minerHustleTimer[team] = Math.max(this.minerHustleTimer[team], dur);
+          else if (buff === 'trainingHaste') this.trainingHasteTimer[team] = Math.max(this.trainingHasteTimer[team], dur);
+          else if (buff === 'archidonRain') this.archidonRainTimer[team] = Math.max(this.archidonRainTimer[team], dur);
+          else if (buff === 'healAll') {
+            this.healAllTimer[team] = Math.max(this.healAllTimer[team], dur);
+            this.healAllTick[team] = 1.0;
+          }
+        },
+        getStatueModel: (team) => (team === 'player' ? this.playerStatue.model : this.enemyStatue.model),
+        nextProjectileId: () => this.nextProjIdVal++,
+        startSpearThrow: (unit, tx, ty) => this.startSpearThrow(unit, tx, ty),
+        startSummonRitual: (unit) => this.startSummonRitual(unit),
+        getMagikillMeleeCd: (unitId) => this.magikillMeleeCds.get(unitId) || 0,
+        setMagikillMeleeCd: (unitId, cd) => this.magikillMeleeCds.set(unitId, cd),
+        tryActivateMericBarrier: (unit) => this.tryActivateMericBarrier(this.combatCtx!, unit),
+        onRiserEmergenceHit: (riser) => {
+          const c = this.combatCtx!;
+          spawnParticles(c, riser.x, riser.y, 8, 9, 'smoke', '#594230', 95, 5, 0.5);
+          for (let i = 0; i < this.units.length; i++) {
+            const e = this.units[i];
+            if (e.team !== riser.team && e.state !== 'dead' && e.state !== 'garrisoned' && e.state !== 'rising') {
+              if (Math.abs(e.x - riser.x) <= 46) {
+                applyDamageToUnit(c, riser, e, 12, { knockback: 65, stunDuration: 0.75, deathCause: 'melee' });
+              }
             }
           }
-        }
-      },
-      scheduleNockAnim: (unit, delaySec) => {
-        this.pendingNocks.set(unit.id, delaySec);
-      },
-    };
+        },
+        scheduleNockAnim: (unit, delaySec) => {
+          this.pendingNocks.set(unit.id, delaySec);
+        },
+      };
+      return this.combatCtx;
+    }
+
+    const c = this.combatCtx;
+    c.units = this.units;
+    c.mines = this.mines;
+    c.barricades = this.barricades;
+    c.projectiles = this.projectiles;
+    c.particles = this.particles;
+    c.floatingTexts = this.floatingTexts;
+    c.earthquakeWaves = this.earthquakeWaves;
+    c.playerStatue = this.playerStatue;
+    c.enemyStatue = this.enemyStatue;
+    c.playerCommand = this.playerCommand;
+    c.enemyCommand = this.enemyCommand;
+    c.goldenStatueBonus.player = this.playerStatue.texture === 'golden';
+    c.goldenStatueBonus.enemy = this.enemyStatue.texture === 'golden';
+    c.playerUpgradesMinerSpeed =
+      (1 + this.config.playerUpgrades.minerPickaxe * 0.2) *
+      (1 + (this.endlessBlessings.golden_tithe || 0) * 0.15);
+    c.enemyUpgradesMinerSpeed = 1 + this.enemyUpgrades.minerPickaxe * 0.2;
+    c.maxMinionsPerMagikill.player = 2 + this.config.playerUpgrades.magikillMinions;
+    c.maxMinionsPerMagikill.enemy = 2 + this.enemyUpgrades.magikillMinions;
+    c.humanControlledUnitId = this.controlledUnitId;
+    c.bloodEnabled = this.bloodEnabled;
+    c.tournamentAvatar = this.config.tournamentAvatar;
+    c.formationSlots = this.formationSlots;
+    c.endlessMutator = this.config.mode === 'endless_deads' ? this.endlessMutator : undefined;
+    c.endlessBlessings = this.config.mode === 'endless_deads' ? this.endlessBlessings : undefined;
+    c.endlessSilverCoating = this.config.mode === 'endless_deads' ? Boolean(this.config.endlessSilverCoating) : false;
+    return c;
   }
 
   public update(dt: number): void {
@@ -1817,6 +2139,7 @@ export class GameEngine {
       return;
     }
 
+    this.syncUnitAndFormationCaches();
     const ctx = this.buildCombatContext();
 
     // Last Stand Dramatic 1.8s Fake Stone Giant -> Final Boss Smash Reveal!
@@ -1824,28 +2147,32 @@ export class GameEngine {
       this.updateFinalBossIntro(ctx, clampedDt);
     }
 
-    // Decay per-unit auxiliary ability cooldown maps
-    for (const [id, cd] of this.magikillMeleeCds.entries()) {
-      const next = cd - clampedDt;
-      if (next <= 0) this.magikillMeleeCds.delete(id);
-      else this.magikillMeleeCds.set(id, next);
+    // Decay per-unit auxiliary ability cooldown maps (skip empty maps)
+    if (this.magikillMeleeCds.size > 0) {
+      for (const [id, cd] of this.magikillMeleeCds.entries()) {
+        const next = cd - clampedDt;
+        if (next <= 0) this.magikillMeleeCds.delete(id);
+        else this.magikillMeleeCds.set(id, next);
+      }
     }
-    for (const u of this.units) {
-      if (u.mericBarrierActive) u.mericBarrierActive = false;
-    }
-    for (const [id, st] of this.mericBarriers.entries()) {
-      if (st.active > 0) {
-        st.active = Math.max(0, st.active - clampedDt);
-        const m = this.units.find((u) => u.id === id && u.state !== 'dead');
-        if (m && st.active > 0) {
-          m.mericBarrierActive = true;
-          if (Math.random() < 0.28) {
-            spawnParticles(ctx, m.x + (Math.random() - 0.5) * 90, m.y, 18 + Math.random() * 44, 1, 'spark', '#8eeeff', 30, 2.5, 0.3);
+    if (this.mericBarriers.size > 0) {
+      for (let i = 0; i < this.units.length; i++) {
+        if (this.units[i].mericBarrierActive) this.units[i].mericBarrierActive = false;
+      }
+      for (const [id, st] of this.mericBarriers.entries()) {
+        if (st.active > 0) {
+          st.active = Math.max(0, st.active - clampedDt);
+          const m = this.unitById.get(id);
+          if (m && m.state !== 'dead' && st.active > 0) {
+            m.mericBarrierActive = true;
+            if (Math.random() < 0.28) {
+              spawnParticles(ctx, m.x + (Math.random() - 0.5) * 90, m.y, 18 + Math.random() * 44, 1, 'spark', '#8eeeff', 30, 2.5, 0.3);
+            }
           }
         }
+        if (st.cd > 0) st.cd = Math.max(0, st.cd - clampedDt);
+        if (st.active <= 0 && st.cd <= 0) this.mericBarriers.delete(id);
       }
-      if (st.cd > 0) st.cd = Math.max(0, st.cd - clampedDt);
-      if (st.active <= 0 && st.cd <= 0) this.mericBarriers.delete(id);
     }
 
     // Cooldowns & Buff timers
@@ -1942,36 +2269,45 @@ export class GameEngine {
     this.updateTrainingQueue('player', clampedDt);
     this.updateTrainingQueue('enemy', clampedDt);
 
-    // Waves (Ambush, Endless Deads, Weekly)
-    for (const w of this.waves) {
+    // Waves (Ambush, Endless Deads staggered streaming, Weekly)
+    const bannerLang = this.config.language === 'en' ? 'en' : 'zh-TW';
+    for (let wi = 0; wi < this.waves.length; wi++) {
+      const w = this.waves[wi];
       if (!w.spawned && this.elapsedTime >= w.time) {
         w.spawned = true;
         if (w.announce) {
-          this.pushBanner(w.announce[this.config.mode ? 'zh-TW' : 'en'], '#ff6142');
+          this.pushBanner(w.announce[bannerLang], w.champion ? '#ff3c3c' : '#ff6142');
           soundEngine.playWarHorn('reinforce');
         }
-        let firstUnit = true;
-        for (const [uType, count] of Object.entries(w.units)) {
-          const n = count || 0;
-          for (let i = 0; i < n; i++) {
-            const isRiser = uType === 'riser_dead';
-            const spawnX = isRiser
-              ? Math.max(420, Math.min(WORLD_WIDTH - 400, 650 + Math.random() * 750))
-              : WORLD_WIDTH - 120 - (i % 5) * 32;
-            const spawned = this.spawnUnit(uType as UnitType, 'enemy', spawnX, 0.18 + Math.random() * 0.64, {
-              skin: w.skin,
-              isChampion: w.champion && firstUnit,
-            });
-            if (isRiser) {
-              spawned.state = 'rising';
-              spawned.riseProgress = 0;
+        if (this.config.mode === 'endless_deads') {
+          this.enqueueEndlessWave(w);
+          this.endlessSpawnTimer = Math.min(this.endlessSpawnTimer, 0.05);
+        } else {
+          let firstUnit = true;
+          for (const [uType, count] of Object.entries(w.units)) {
+            const n = count || 0;
+            for (let i = 0; i < n; i++) {
+              const isRiser = uType === 'riser_dead';
+              const spawnX = isRiser
+                ? Math.max(420, Math.min(WORLD_WIDTH - 400, 650 + Math.random() * 750))
+                : WORLD_WIDTH - 120 - (i % 5) * 32;
+              const spawned = this.spawnUnit(uType as UnitType, 'enemy', spawnX, 0.18 + Math.random() * 0.64, {
+                skin: w.skin,
+                isChampion: w.champion && firstUnit,
+              });
+              if (isRiser) {
+                spawned.state = 'rising';
+                spawned.riseProgress = 0;
+              }
+              firstUnit = false;
             }
-            firstUnit = false;
           }
         }
         this.enemyCommand = 'attack';
       }
     }
+    this.updateEndlessSpawnQueue(clampedDt);
+    this.updateEndlessEvents(ctx, clampedDt);
 
     // Statues (Castle Archers, Turret Lasers, Glacial/Burning Auras, Full-Set Voltaic Shield, Reinforcements)
     this.updateStatue(ctx, this.playerStatue, clampedDt);
@@ -1991,32 +2327,49 @@ export class GameEngine {
     this.updateEarthquakeWaves(ctx, clampedDt);
 
     // Update Units (Timers, Status Effects, Manual Control, AI, Dead Gravity!)
-    for (const u of this.units) {
-      this.updateSingleUnit(ctx, u, clampedDt);
+    for (let i = 0; i < this.units.length; i++) {
+      this.updateSingleUnit(ctx, this.units[i], clampedDt);
     }
     // Soft unit separation so soldiers keep readable formation spacing & frontal melee stances!
     this.resolveUnitSeparation(clampedDt);
-    // Remove expired corpses & clean stale maps
-    const aliveIds = new Set<number>();
-    this.units = this.units.filter((u) => {
-      const keep = !(u.state === 'dead' && u.deathTimer <= 0);
-      if (keep) aliveIds.add(u.id);
-      return keep;
-    });
-    for (const id of Array.from(this.pendingSpearThrows.keys())) {
-      if (!aliveIds.has(id)) this.pendingSpearThrows.delete(id);
+
+    // Remove expired corpses in-place & clean stale maps only when needed
+    let writeIdx = 0;
+    let removedAny = false;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.state === 'dead' && u.deathTimer <= 0) {
+        this.unitById.delete(u.id);
+        removedAny = true;
+      } else {
+        this.units[writeIdx++] = u;
+      }
     }
-    for (const id of Array.from(this.pendingSummons.keys())) {
-      if (!aliveIds.has(id)) this.pendingSummons.delete(id);
-    }
-    for (const id of Array.from(this.pendingNocks.keys())) {
-      if (!aliveIds.has(id)) this.pendingNocks.delete(id);
-    }
-    for (const id of Array.from(this.pendingMineHits.keys())) {
-      if (!aliveIds.has(id)) this.pendingMineHits.delete(id);
+    if (removedAny) {
+      this.units.length = writeIdx;
+      if (this.pendingSpearThrows.size > 0) {
+        for (const id of this.pendingSpearThrows.keys()) {
+          if (!this.unitById.has(id)) this.pendingSpearThrows.delete(id);
+        }
+      }
+      if (this.pendingSummons.size > 0) {
+        for (const id of this.pendingSummons.keys()) {
+          if (!this.unitById.has(id)) this.pendingSummons.delete(id);
+        }
+      }
+      if (this.pendingNocks.size > 0) {
+        for (const id of this.pendingNocks.keys()) {
+          if (!this.unitById.has(id)) this.pendingNocks.delete(id);
+        }
+      }
+      if (this.pendingMineHits.size > 0) {
+        for (const id of this.pendingMineHits.keys()) {
+          if (!this.unitById.has(id)) this.pendingMineHits.delete(id);
+        }
+      }
     }
 
-    // Scrap Pickups (Salvage skin)
+    // Scrap & Endless Loot Pickups (UC magnet pull + allied units collect Endless relics!)
     const controlled = this.getControlledUnit();
     if (this.controlledUnitId !== null && !controlled) {
       this.controlledUnitId = null;
@@ -2025,10 +2378,70 @@ export class GameEngine {
     for (let i = this.scraps.length - 1; i >= 0; i--) {
       const sc = this.scraps[i];
       sc.life -= clampedDt;
-      if (controlled && Math.abs(controlled.x - sc.x) < 42) {
-        this.playerGold += sc.goldValue;
-        soundEngine.playGoldClink();
-        addFloatingText(ctx, sc.x, sc.y, 35, `+${sc.goldValue}g SCRAP`, '#ffd84d', 1.0, 0.9);
+      const kind = sc.kind || 'scrap';
+      let picked = false;
+      if (controlled && Math.abs(controlled.x - sc.x) < (kind === 'scrap' ? 42 : 76)) {
+        picked = true;
+      } else if (kind !== 'scrap') {
+        for (let ui = 0; ui < this.units.length; ui++) {
+          const u = this.units[ui];
+          if (u.team === 'player' && u.state !== 'dead' && u.state !== 'garrisoned' && Math.abs(u.x - sc.x) < 52) {
+            picked = true;
+            break;
+          }
+        }
+      }
+
+      if (picked) {
+        if (kind === 'scrap') {
+          this.playerGold += sc.goldValue;
+          soundEngine.playGoldClink();
+          addFloatingText(ctx, sc.x, sc.y, 35, `+${sc.goldValue}g SCRAP`, '#ffd84d', 1.0, 0.9);
+        } else if (kind === 'gold_chest') {
+          const val = sc.goldValue || 140;
+          this.playerGold += val;
+          this.goldMined += val;
+          soundEngine.playGoldClink();
+          spawnParticles(ctx, sc.x, sc.y, 26, 12, 'gold', '#ffe84d', 145, 4.2, 0.55);
+          addFloatingText(ctx, sc.x, sc.y, 44, `+${val}g!`, '#ffe84d', 1.25, 1.05);
+        } else if (kind === 'heal_orb') {
+          soundEngine.playClick();
+          spawnParticles(ctx, sc.x, sc.y, 28, 14, 'circle', '#66ff9e', 165, 4.4, 0.55);
+          addFloatingText(ctx, sc.x, sc.y, 44, 'HEAL!', '#66ff9e', 1.2, 1.0);
+          for (let ui = 0; ui < this.units.length; ui++) {
+            const u = this.units[ui];
+            if (u.team === 'player' && u.state !== 'dead' && Math.abs(u.x - sc.x) <= 240) {
+              u.poisonTimer = 0;
+              u.hp = Math.min(u.maxHp, u.hp + Math.round(u.maxHp * 0.35));
+            }
+          }
+        } else if (kind === 'rage_scroll') {
+          soundEngine.playWarHorn('attack');
+          spawnParticles(ctx, sc.x, sc.y, 28, 12, 'spark', '#ff6e3a', 155, 4.2, 0.5);
+          addFloatingText(ctx, sc.x, sc.y, 46, 'RAGE 7s!', '#ff7d4d', 1.25, 1.05);
+          for (let ui = 0; ui < this.units.length; ui++) {
+            const u = this.units[ui];
+            if (u.team === 'player' && u.state !== 'dead' && Math.abs(u.x - sc.x) <= 280) {
+              u.rageTimer = Math.max(u.rageTimer, 7.0);
+            }
+          }
+        } else if (kind === 'relic_gem') {
+          const gems = sc.bonusGems || 5;
+          this.bonusGemsFromBattle += gems;
+          if (sc.goldValue > 0) this.playerGold += sc.goldValue;
+          soundEngine.playVictory();
+          spawnParticles(ctx, sc.x, sc.y, 30, 16, 'spark', '#a67dff', 160, 4.5, 0.6);
+          addFloatingText(ctx, sc.x, sc.y, 48, `+${gems} 💎`, '#d9a6ff', 1.35, 1.2);
+        } else if (kind === 'magikill_spark') {
+          this.triggerHolyNova(sc.x, 125, 280);
+          const m1 = this.spawnUnit('minion', 'player', sc.x - 18, sc.y, { skin: 'voltaic', isSummonedSpell: true });
+          const m2 = this.spawnUnit('minion', 'player', sc.x + 18, sc.y, { skin: 'voltaic', isSummonedSpell: true });
+          m1.state = 'rising';
+          m1.riseProgress = 0;
+          m2.state = 'rising';
+          m2.riseProgress = 0;
+          addFloatingText(ctx, sc.x, sc.y, 48, 'SPIRIT!', '#d99bff', 1.25, 1.1);
+        }
         this.scraps.splice(i, 1);
       } else if (sc.life <= 0) {
         this.scraps.splice(i, 1);
@@ -2194,7 +2607,7 @@ export class GameEngine {
         spawnParticles(ctx, fx, 0.5, 4, 3, 'smoke', '#8f7763', 75, 5.5, 0.45);
       }
 
-      const caster = this.units.find((u) => u.id === w.casterId) || null;
+      const caster = this.unitById.get(w.casterId) || null;
       const enemyTeam: Team = w.team === 'player' ? 'enemy' : 'player';
 
       // Hit enemies progressively as the wave reaches them!
@@ -2314,8 +2727,9 @@ export class GameEngine {
   private updateTrainingQueue(team: Team, dt: number): void {
     const queue = team === 'player' ? this.playerQueue : this.enemyQueue;
     if (queue.length === 0) return;
-    // Official SW:L Training Haste boosts training speed to 16x (near-instant Super Deathmatch speed)!
-    const haste = this.trainingHasteTimer[team] > 0 ? 16.0 : 1.0;
+    // Official SW:L Training Haste boosts training speed to 16x; Rally Cry blessing adds +25%/stack!
+    const rallyMult = team === 'player' ? 1 + (this.endlessBlessings.rally_cry || 0) * 0.25 : 1.0;
+    const haste = (this.trainingHasteTimer[team] > 0 ? 16.0 : 1.0) * rallyMult;
     queue[0].remaining -= dt * haste;
     if (queue[0].remaining <= 0) {
       const done = queue.shift()!;
@@ -2407,8 +2821,10 @@ export class GameEngine {
         (u) => u.team === enemyTeam && u.state !== 'dead' && u.state !== 'garrisoned' && Math.abs(u.x - statue.x) < 760
       );
       if (archers > 0 && nearbyEnemies.length > 0) {
-        // ~2.0s cadence per archer
-        this.castleFireTimer[statue.team] = Math.max(0.24, 1.9 / archers);
+        // ~2.0s cadence per archer (Dawn Archers blessing boosts fire rate +25%/stack & damage +35%/stack)
+        const dawnStacks = statue.team === 'player' ? (this.endlessBlessings.dawn_archer || 0) : 0;
+        const speedBonus = 1 + dawnStacks * 0.25;
+        this.castleFireTimer[statue.team] = Math.max(0.18, 1.9 / (archers * speedBonus));
         // Target nearest approaching enemy
         nearbyEnemies.sort((a, b) => Math.abs(a.x - statue.x) - Math.abs(b.x - statue.x));
         const target = nearbyEnemies[0];
@@ -2420,7 +2836,9 @@ export class GameEngine {
           statue.team === 'player'
             ? this.config.playerEquippedSkins.archidon
             : this.getEnemyUnitSkins()?.archidon || this.enemySkin;
-        const castleDmg = Math.round(13 * (1 + statue.castleArcherLevel * 0.25));
+        const castleDmg = Math.round(
+          13 * (1 + statue.castleArcherLevel * 0.25) * (1 + dawnStacks * 0.35)
+        );
 
         this.projectiles.push({
           id: this.nextProjIdVal++,
@@ -3628,36 +4046,51 @@ export class GameEngine {
   }
 
   private resolveUnitSeparation(dt: number): void {
-    const active = this.units.filter(
-      (u) =>
-        u.state !== 'dead' &&
-        u.state !== 'garrisoned' &&
-        u.state !== 'rising' &&
-        u.state !== 'leap' &&
-        u.state !== 'pouncing' &&
-        u.jumpZ <= 4
-    );
-    const n = active.length;
-    if (n < 2) return;
+    const players = this.sepPlayers;
+    const enemies = this.sepEnemies;
+    players.length = 0;
+    enemies.length = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (
+        u.state === 'dead' ||
+        u.state === 'garrisoned' ||
+        u.state === 'rising' ||
+        u.state === 'leap' ||
+        u.state === 'pouncing' ||
+        u.jumpZ > 4
+      ) {
+        continue;
+      }
+      if (u.team === 'player') players.push(u);
+      else enemies.push(u);
+    }
+    const pLen = players.length;
+    const eLen = enemies.length;
+    if (pLen === 0 || eLen === 0) return;
+
+    players.sort((a, b) => a.x - b.x);
+    enemies.sort((a, b) => a.x - b.x);
 
     const maxPush = 95 * dt;
-    for (let i = 0; i < n; i++) {
-      const a = active[i];
-      const aGiant = UNIT_STATS[a.type].role === 'giant' || UNIT_STATS[a.type].role === 'boss';
-      const aRad = aGiant ? 28 : 13;
-      for (let j = i + 1; j < n; j++) {
-        const b = active[j];
-        const sameTeam = a.team === b.team;
-        // Authentic SW:L crowding: allied soldiers can freely cluster/stack when attacking the same target
-        // and hold crisp 4-per-column formation slots without pushing each other out of alignment.
-        if (sameTeam) continue;
-
+    let jStart = 0;
+    for (let i = 0; i < pLen; i++) {
+      const a = players[i];
+      const aRole = UNIT_STATS[a.type].role;
+      const aRad = aRole === 'giant' || aRole === 'boss' ? 28 : 13;
+      const maxCheckGap = (aRad + 28) * 0.58;
+      while (jStart < eLen && enemies[jStart].x < a.x - maxCheckGap) {
+        jStart++;
+      }
+      for (let j = jStart; j < eLen; j++) {
+        const b = enemies[j];
+        const dx = b.x - a.x;
+        if (dx >= maxCheckGap) break;
         const dy = b.y - a.y;
         if (Math.abs(dy) > 0.14) continue;
-        const bGiant = UNIT_STATS[b.type].role === 'giant' || UNIT_STATS[b.type].role === 'boss';
-        const bRad = bGiant ? 28 : 13;
+        const bRole = UNIT_STATS[b.type].role;
+        const bRad = bRole === 'giant' || bRole === 'boss' ? 28 : 13;
         const minGap = (aRad + bRad) * 0.58;
-        const dx = b.x - a.x;
         const absDx = Math.abs(dx);
         if (absDx >= minGap) continue;
 
@@ -3684,11 +4117,11 @@ export class GameEngine {
   private updateProjectiles(ctx: AIUpdateContext, dt: number): void {
     const { groundBandH } = getGroundMetrics(this.viewportHeight);
     if (this.projectiles.length === 0) return;
-    const unitById = new Map<number, BattleUnit>();
-    for (let i = 0; i < this.units.length; i++) {
-      unitById.set(this.units[i].id, this.units[i]);
-    }
-    for (const p of this.projectiles) {
+    const unitById = this.unitById;
+    const hasBarriers = this.mericBarriers.size > 0;
+    const hasBarricades = this.barricades.length > 0;
+    for (let pi = 0; pi < this.projectiles.length; pi++) {
+      const p = this.projectiles[pi];
       if (!p.active) continue;
       if (p.kind === 'turret_laser') {
         p.life = (p.life ?? 0) - dt;
@@ -3714,19 +4147,24 @@ export class GameEngine {
       const shooter = p.shooterId > 0 ? unitById.get(p.shooterId) || null : null;
 
       // Meric Projectile Barrier interception!
-      let blockedByBarrier = false;
-      for (const [mericId, st] of this.mericBarriers.entries()) {
-        if (st.active <= 0) continue;
-        const meric = this.units.find((u) => u.id === mericId && u.team === enemyTeam && u.state !== 'dead');
-        if (meric && Math.abs(p.x - meric.x) <= 95 && p.z < 110 && p.z > 0) {
-          blockedByBarrier = true;
-          spawnParticles(ctx, p.x, p.y, p.z, 6, 'spark', '#78ecff', 105, 3.5, 0.35);
-          soundEngine.playShieldBlock();
-          p.active = false;
-          break;
+      if (hasBarriers) {
+        let blockedByBarrier = false;
+        for (const [mericId, st] of this.mericBarriers.entries()) {
+          if (st.active <= 0) continue;
+          const meric = unitById.get(mericId);
+          if (meric && meric.team === enemyTeam && meric.state !== 'dead' && Math.abs(p.x - meric.x) <= 95 && p.z < 110 && p.z > 0) {
+            blockedByBarrier = true;
+            spawnParticles(ctx, p.x, p.y, p.z, 6, 'spark', '#78ecff', 105, 3.5, 0.35);
+            soundEngine.playShieldBlock();
+            p.active = false;
+            break;
+          }
         }
+        if (blockedByBarrier) continue;
       }
-      if (blockedByBarrier) continue;
+
+      const segMinX = prevX < p.x ? prevX : p.x;
+      const segMaxX = prevX > p.x ? prevX : p.x;
 
       // Archidon arrows (excluding Castle Archers & Arrow Rain spell) CANNOT shoot over/past barricades!
       const isGroundArrow =
@@ -3734,12 +4172,13 @@ export class GameEngine {
         !p.isCastleArrow &&
         !p.isArrowRain &&
         p.shooterId !== -2;
-      if (isGroundArrow && this.barricades.length > 0) {
-        const minSegX = Math.min(prevX, p.x) - 34;
-        const maxSegX = Math.max(prevX, p.x) + 34;
+      if (isGroundArrow && hasBarricades) {
+        const minBarX = segMinX - 34;
+        const maxBarX = segMaxX + 34;
         let hitBarricade = false;
-        for (const b of this.barricades) {
-          if ((b.team === 'neutral' || b.team === enemyTeam) && b.hp > 0 && b.x >= minSegX && b.x <= maxSegX) {
+        for (let bIdx = 0; bIdx < this.barricades.length; bIdx++) {
+          const b = this.barricades[bIdx];
+          if ((b.team === 'neutral' || b.team === enemyTeam) && b.hp > 0 && b.x >= minBarX && b.x <= maxBarX) {
             b.hp = Math.max(0, b.hp - Math.round(p.damage * 0.6));
             spawnParticles(ctx, b.x, p.y, Math.min(82, Math.max(18, p.z)), 4, 'spark', '#c49862', 70, 3, 0.28);
             soundEngine.playArrowLand();
@@ -3751,12 +4190,15 @@ export class GameEngine {
         if (hitBarricade) continue;
       }
 
-      // Swept 4-substep hit check aligned with visual screen-Y projection & crawling hurtbox height!
-      for (const u of this.units) {
+      // Swept 4-substep hit check with fast X-range pre-filter!
+      for (let ui = 0; ui < this.units.length; ui++) {
+        const u = this.units[ui];
         if (u.team !== enemyTeam || u.state === 'dead' || u.state === 'garrisoned' || u.state === 'rising') continue;
         const s = u.sizeScale * (u.unitScaleOverride ?? 1);
-        const isGiant = UNIT_STATS[u.type].role === 'giant' || UNIT_STATS[u.type].role === 'boss';
+        const uStats = UNIT_STATS[u.type];
+        const isGiant = uStats.role === 'giant' || uStats.role === 'boss';
         const hitRadiusX = (isGiant ? 32 : 24) * s;
+        if (u.x + hitRadiusX < segMinX || u.x - hitRadiusX > segMaxX) continue;
         const unitBottomZ = Math.max(-8, u.jumpZ - 8);
         const unitTopZ = (u.isCrawling ? 26 : 68) * s + u.jumpZ;
         let hitX = p.x;
@@ -3783,7 +4225,7 @@ export class GameEngine {
           const isArrowKind = p.kind === 'arrow' || p.kind === 'fire_arrow';
           const isHeadshot =
             !u.isCrawling &&
-            Boolean(UNIT_STATS[u.type].headshotVulnerable) &&
+            Boolean(uStats.headshotVulnerable) &&
             u.type !== 'meric' &&
             isArrowKind &&
             hitZ >= headThreshold &&
@@ -3824,7 +4266,7 @@ export class GameEngine {
             soundEngine.playArrowHit(isHeadshot);
             if (isHeadshot && p.userControlled) {
               this.shakeAmount = Math.max(this.shakeAmount, 3.2);
-              this.hitStopTimer = 0.022;
+              this.hitStopTimer = Math.max(this.hitStopTimer, 0.022);
               spawnParticles(ctx, hitX, u.y, Math.min(58 * s, hitZ), 8, 'spark', '#ffe84d', 140, 3.6, 0.38);
             }
           }
@@ -3865,7 +4307,8 @@ export class GameEngine {
       if (!p.active) continue;
 
       // Hit Barricade (enemy OR neutral center Tournament Rock Barrier!)
-      for (const b of this.barricades) {
+      for (let bIdx = 0; bIdx < this.barricades.length; bIdx++) {
+        const b = this.barricades[bIdx];
         if ((b.team === 'neutral' || b.team === enemyTeam) && b.hp > 0 && Math.abs(p.x - b.x) < 34 && p.z < 105) {
           b.hp = Math.max(0, b.hp - Math.round(p.damage * 0.6));
           p.active = false;
@@ -3919,7 +4362,13 @@ export class GameEngine {
         p.active = false;
       }
     }
-    this.projectiles = this.projectiles.filter((p) => p.active);
+    // In-place compaction avoiding per-frame array allocation
+    let write = 0;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (p.active) this.projectiles[write++] = p;
+    }
+    if (write < this.projectiles.length) this.projectiles.length = write;
   }
 
   private updateParticlesAndTexts(dt: number): void {
@@ -4018,14 +4467,967 @@ export class GameEngine {
 
     // 4. Survive Wave / Endless Night
     if (this.objective === 'survive_wave' || this.objective === 'endless_night') {
-      const allWavesSpawned = this.waves.every((w) => w.spawned);
+      const allWavesSpawned = this.waves.every((w) => w.spawned) && this.endlessSpawnQueue.length === 0;
       if (allWavesSpawned) {
-        const anyEnemyAlive = this.units.some((u) => u.team === 'enemy' && u.state !== 'dead');
+        let anyEnemyAlive = false;
+        for (let i = 0; i < this.units.length; i++) {
+          const u = this.units[i];
+          if (u.team === 'enemy' && u.state !== 'dead') {
+            anyEnemyAlive = true;
+            break;
+          }
+        }
         if (!anyEnemyAlive) {
           this.finishBattle(true);
         }
       }
     }
+  }
+
+  private pickWaveChampionType(units: Partial<Record<UnitType, number>>): UnitType | null {
+    const priority: UnitType[] = [
+      'giant_spearton_dead',
+      'giant_dead',
+      'deadkai',
+      'spearton_dead',
+      'pouncer_dead',
+      'toxic_dead',
+      'riser_dead',
+      'dead',
+    ];
+    for (let i = 0; i < priority.length; i++) {
+      if ((units[priority[i]] || 0) > 0) return priority[i];
+    }
+    return null;
+  }
+
+  private enqueueEndlessWave(w: EnemyWaveEvent & { spawned?: boolean }): number {
+    let added = 0;
+    const champType = w.champion ? this.pickWaveChampionType(w.units) : null;
+    let champAssigned = false;
+    // Queue heavies & specials interspersed cleanly with shamblers for readable combat pacing
+    const entries = Object.entries(w.units) as Array<[UnitType, number | undefined]>;
+    const risers: Array<{ type: UnitType; skin?: SkinId; isChampion?: boolean; isRiser: boolean }> = [];
+    const normals: Array<{ type: UnitType; skin?: SkinId; isChampion?: boolean; isRiser: boolean }> = [];
+    let champItem: { type: UnitType; skin?: SkinId; isChampion?: boolean; isRiser: boolean } | null = null;
+    for (const [uType, count] of entries) {
+      const n = count || 0;
+      for (let i = 0; i < n; i++) {
+        const isChamp = Boolean(champType && !champAssigned && uType === champType);
+        if (isChamp) champAssigned = true;
+        const item = {
+          type: uType,
+          skin: w.skin,
+          isChampion: isChamp || undefined,
+          isRiser: uType === 'riser_dead',
+        };
+        if (isChamp) champItem = item;
+        else if (item.isRiser) risers.push(item);
+        else normals.push(item);
+        added++;
+      }
+    }
+    if (champItem) this.endlessSpawnQueue.push(champItem);
+    // Slight deterministic interleave so wave fronts show varied silhouettes immediately
+    let ri = 0;
+    let ni = 0;
+    while (ni < normals.length || ri < risers.length) {
+      if (ni < normals.length) this.endlessSpawnQueue.push(normals[ni++]);
+      if (ni < normals.length) this.endlessSpawnQueue.push(normals[ni++]);
+      if (ri < risers.length) this.endlessSpawnQueue.push(risers[ri++]);
+    }
+    return added;
+  }
+
+  private spawnQueuedEndlessUnit(item: {
+    type: UnitType;
+    skin?: SkinId;
+    isChampion?: boolean;
+    isRiser: boolean;
+  }): BattleUnit {
+    let spawnX: number;
+    if (item.isRiser) {
+      // Fair telegraphed ambush: spawn ahead of the player's base/barricade with clear rise rumble
+      const playerBar = this.barricades.find((b) => b.team === 'player' && b.hp > 0);
+      const minX = Math.max(780, playerBar ? playerBar.x + 35 : 860);
+      const maxX = Math.min(WORLD_WIDTH - 480, minX + 760);
+      spawnX = minX + Math.random() * Math.max(120, maxX - minX);
+    } else {
+      spawnX = WORLD_WIDTH - 140 - Math.random() * 280;
+    }
+    const laneY = 0.16 + Math.random() * 0.68;
+    const spawned = this.spawnUnit(item.type, 'enemy', spawnX, laneY, {
+      skin: item.skin,
+      isChampion: item.isChampion,
+    });
+    if (item.isRiser) {
+      spawned.state = 'rising';
+      spawned.riseProgress = 0;
+    }
+
+    // Endless v2 Affixes: Treasure Zombie (1 per night N2+) & Volatile/Swift/Armored elites (N3+)!
+    const night = this.config.endlessNight || 1;
+    const isBossType =
+      item.isChampion || item.type === 'giant_dead' || item.type === 'giant_spearton_dead' || item.type === 'deadkai';
+    if (!isBossType) {
+      const ws = this.waves.filter((w) => w.spawned).length;
+      if (night >= 2 && !this.endlessTreasureSpawned && ws >= 2 && (item.type === 'dead' || item.type === 'pouncer_dead')) {
+        if (Math.random() < 0.25) {
+          this.endlessTreasureSpawned = true;
+          spawned.endlessAffix = 'treasure';
+          spawned.hp = Math.round(spawned.hp * 2.1);
+          spawned.maxHp = spawned.hp;
+          spawned.moveSpeed = Math.round(spawned.moveSpeed * 1.15);
+          spawned.customColor = '#d49d1a';
+          const isEn = this.config.language === 'en';
+          this.pushBanner(
+            isEn ? '💰 GOLDEN TREASURE ZOMBIE SPOTTED!' : '💰 黃金財寶殭屍現身！擊殺必掉寶物！',
+            '#ffe84d'
+          );
+          soundEngine.playGoldClink();
+        }
+      } else if (night >= 3 && !spawned.endlessAffix) {
+        const affixChance = Math.min(0.24, 0.08 + (night - 3) * 0.015);
+        if (Math.random() < affixChance) {
+          const r = Math.random();
+          let affix: EndlessAffix;
+          if (night >= 6 && r < 0.16 && (item.type === 'dead' || item.type === 'spearton_dead' || item.type === 'riser_dead')) {
+            affix = 'banner_bearer';
+          } else {
+            affix = r < 0.42 ? 'volatile' : r < 0.72 ? 'swift' : 'armored';
+          }
+          spawned.endlessAffix = affix;
+          if (affix === 'swift') {
+            spawned.moveSpeed = Math.round(spawned.moveSpeed * 1.32);
+          } else if (affix === 'armored') {
+            spawned.hp = Math.round(spawned.hp * 1.25);
+            spawned.maxHp = spawned.hp;
+          } else if (affix === 'banner_bearer') {
+            spawned.hp = Math.round(spawned.hp * 1.45);
+            spawned.maxHp = spawned.hp;
+          }
+        }
+      }
+    }
+
+    return spawned;
+  }
+
+  public spawnLootPickup(
+    x: number,
+    y: number,
+    kind: ScrapKind,
+    goldValue = 0,
+    bonusGems = 0
+  ): void {
+    const clampedX = Math.max(180, Math.min(WORLD_WIDTH - 140, x));
+    const clampedY = Math.max(0.18, Math.min(0.84, y));
+    this.scraps.push({
+      id: this.nextScrapIdVal++,
+      x: clampedX,
+      y: clampedY,
+      goldValue,
+      bonusGems,
+      life: kind === 'scrap' ? 22 : 28,
+      kind,
+    });
+  }
+
+  public triggerHolyNova(originX: number, damage = 135, radius = 380): void {
+    const c = this.combatCtx ?? this.buildCombatContext();
+    c.particles.push({
+      x: originX,
+      y: 0.48,
+      z: 24,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      size: radius * 0.85,
+      color: '#ffe86b',
+      alpha: 0.92,
+      life: 0.55,
+      maxLife: 0.55,
+      gravity: 0,
+      kind: 'ring',
+    });
+    spawnParticles(c, originX, 0.48, 36, 18, 'gold', '#fff08a', 210, 5.2, 0.65);
+    this.shakeAmount = Math.max(this.shakeAmount, 7.5);
+    soundEngine.playLightning();
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.team === 'enemy' && u.state !== 'dead' && u.state !== 'garrisoned' && Math.abs(u.x - originX) <= radius) {
+        applyDamageToUnit(c, null, u, damage, {
+          isMagic: true,
+          fromSkinProc: true,
+          knockback: 185,
+          knockbackDir: u.x >= originX ? 1 : -1,
+          stunDuration: 0.85,
+          deathCause: 'shock',
+        });
+      }
+    }
+  }
+
+  /** Interactive Fallen Magikill Grave Easter Egg beside player statue (tap 3x to awaken spirit!). */
+  public tryClickMagikillGrave(worldX: number, worldYScreen: number): boolean {
+    if (this.config.mode !== 'endless_deads' || this.magikillAwakened || this.finished) return false;
+    const { groundStartY, groundBandH } = getGroundMetrics(this.viewportHeight);
+    const graveX = this.playerStatue.x + 122;
+    const graveY = groundStartY + groundBandH * 0.14;
+    if (Math.abs(worldX - graveX) <= 58 && Math.abs(worldYScreen - graveY) <= 56) {
+      this.magikillGraveClicks += 1;
+      const c = this.combatCtx ?? this.buildCombatContext();
+      const isEn = this.config.language === 'en';
+      spawnParticles(c, graveX, 0.14, 18, 8, 'spark', '#c27dff', 95, 3.8, 0.5);
+      soundEngine.playClick();
+      if (this.magikillGraveClicks === 1) {
+        addFloatingText(c, graveX, 0.14, 46, isEn ? '...' : '……', '#d9a6ff', 1.05, 0.9);
+      } else if (this.magikillGraveClicks === 2) {
+        addFloatingText(c, graveX, 0.14, 48, isEn ? 'The spirit stirs...' : '英靈正在甦醒…', '#d9a6ff', 1.1, 1.0);
+      } else if (this.magikillGraveClicks >= 3) {
+        this.awakenFallenMagikill(graveX);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  public awakenFallenMagikill(graveX = this.playerStatue.x + 122): void {
+    if (this.magikillAwakened) return;
+    this.magikillAwakened = true;
+    const c = this.combatCtx ?? this.buildCombatContext();
+    const isEn = this.config.language === 'en';
+    const ghost = this.spawnUnit('magikill', 'player', graveX + 18, 0.34, {
+      skin: 'voltaic',
+      isSummonedSpell: true,
+    });
+    ghost.isGhostAlly = true;
+    ghost.hp = Math.round(ghost.maxHp * 1.8);
+    ghost.maxHp = ghost.hp;
+    ghost.damage = Math.round(ghost.damage * 1.35);
+    ghost.customColor = '#5d348f';
+    spawnParticles(c, graveX + 18, 0.34, 34, 20, 'spark', '#d99bff', 165, 4.8, 0.72);
+    this.shakeAmount = Math.max(this.shakeAmount, 8);
+    soundEngine.playWarHorn('reinforce');
+    this.pushBanner(
+      isEn ? '👻 FALLEN MAGIKILL: "FOR ORDER, ONE LAST TIME!"' : '👻 英靈大法師：「為了秩序，最後一戰！」',
+      '#d9a6ff'
+    );
+    // Gift 2 bonus orbs near the awakened grave!
+    this.spawnLootPickup(graveX + 68, 0.42, 'heal_orb', 0, 0);
+    this.spawnLootPickup(graveX + 105, 0.56, 'gold_chest', 140, 0);
+  }
+
+  public gainEndlessEnergy(amount: number): void {
+    if (this.config.mode !== 'endless_deads' || amount <= 0) return;
+    const batteryMult = 1 + (this.endlessBlessings.solar_battery || 0) * 0.3;
+    this.endlessEnergy = Math.min(100, this.endlessEnergy + amount * batteryMult);
+  }
+
+  public triggerEndlessSupport(id: EndlessSupportId): boolean {
+    if (this.config.mode !== 'endless_deads' || this.finished || this.paused) return false;
+    const cfg = ENDLESS_SUPPORTS[id];
+    if (!cfg) return false;
+    if (this.endlessEnergy < cfg.cost || this.endlessSupportCds[id] > 0) return false;
+
+    this.endlessEnergy = Math.max(0, this.endlessEnergy - cfg.cost);
+    this.endlessSupportCds[id] = cfg.cooldown;
+    this.endlessSupportUses += 1;
+    const isEn = this.config.language === 'en';
+    const c = this.combatCtx ?? this.buildCombatContext();
+    const night = this.config.endlessNight || 1;
+
+    if (id === 'solar_beam') {
+      // Pick densest zombie cluster (prioritizing Champions & Giants!)
+      const enemies = this.units.filter((u) => u.team === 'enemy' && u.state !== 'dead' && u.state !== 'rising');
+      let targetX = Math.min(WORLD_WIDTH - 280, Math.max(620, this.playerStatue.x + 560));
+      if (enemies.length > 0) {
+        let bestScore = -1;
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          let score = e.isChampion ? 10 : e.type === 'giant_spearton_dead' || e.type === 'giant_dead' ? 6 : 1;
+          for (let j = 0; j < enemies.length; j++) {
+            if (Math.abs(enemies[j].x - e.x) <= 185) score += 1;
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            targetX = e.x;
+          }
+        }
+      }
+      this.solarBeams.push({
+        x: Math.max(460, Math.min(WORLD_WIDTH - 160, targetX)),
+        y: 0.48,
+        width: 210,
+        timer: 2.6,
+        maxTimer: 2.6,
+        tickAcc: 0,
+      });
+      soundEngine.playLightning();
+      this.shakeAmount = Math.max(this.shakeAmount, 9.5);
+      this.pushBanner(
+        isEn ? '☀️ SOLAR BEAM INBOUND — MELTING HORDE!' : '☀️ 聖光轟炸啟動 — 毀滅級最大生命真傷！',
+        '#ffe066'
+      );
+      return true;
+    }
+
+    if (id === 'dawn_rally') {
+      this.endlessDawnRallyBuffTimer = 9.0;
+      const healStat = Math.round(this.playerStatue.maxHp * 0.08);
+      this.playerStatue.hp = Math.min(this.playerStatue.maxHp, this.playerStatue.hp + healStat);
+      for (let i = 0; i < this.units.length; i++) {
+        const u = this.units[i];
+        if (u.team === 'player' && u.state !== 'dead') {
+          u.hp = Math.min(u.maxHp, u.hp + Math.round(u.maxHp * 0.35));
+          u.poisonTimer = 0;
+          u.slowTimer = 0;
+          u.freezeTimer = 0;
+          u.rageTimer = Math.max(u.rageTimer, 9.0);
+          spawnParticles(c, u.x, u.y, 26, 4, 'circle', '#7dffaa', 55, 3.2, 0.45);
+        } else if (u.team === 'enemy' && u.state !== 'dead' && Math.abs(u.x - this.playerStatue.x) <= 780) {
+          u.vx = Math.max(u.vx, 210);
+          u.stunTimer = Math.max(u.stunTimer, 0.8);
+        }
+      }
+      soundEngine.playWarHorn('attack');
+      this.shakeAmount = Math.max(this.shakeAmount, 6.5);
+      this.triggerHolyNova(this.playerStatue.x + 120, 80, 480);
+      this.pushBanner(
+        isEn ? '📯 DAWN RALLY! +35% HEAL & +8% STATUE!' : '📯 破曉號角！全軍回血 35%、雕像修復 8% 與狂戰！',
+        '#6eff9d'
+      );
+      return true;
+    }
+
+    if (id === 'royal_airdrop') {
+      const dropX = Math.max(520, Math.min(WORLD_WIDTH - 480, this.playerStatue.x + 360 + Math.random() * 140));
+      this.spawnSkySupplyDrop(dropX, true);
+      soundEngine.playWarHorn('reinforce');
+      this.pushBanner(
+        isEn
+          ? night >= 15
+            ? '🪂 ROYAL AIRDROP: GRIFFON & CHAMPIONS!'
+            : '🪂 ROYAL AIRDROP INCOMING!'
+          : night >= 15
+          ? '🪂 皇家空投：巨獸獅鷲與黃金親衛隊降臨！'
+          : '🪂 皇家空投正在空降前線！',
+        '#7cd4ff'
+      );
+      return true;
+    }
+    return false;
+  }
+
+  public spawnSkySupplyDrop(customX?: number, isAirdrop = false): void {
+    const x =
+      customX ??
+      Math.max(560, Math.min(WORLD_WIDTH - 680, this.playerStatue.x + 420 + Math.random() * 520));
+    this.skyDrops.push({
+      id: this.nextSkyDropId++,
+      x,
+      y: 0.44 + (Math.random() - 0.5) * 0.14,
+      altitude: isAirdrop ? 320 : 380,
+      landed: false,
+      life: isAirdrop ? 4 : 30,
+      isAirdrop,
+      swayPhase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private openSkyDrop(drop: {
+    id: number;
+    x: number;
+    y: number;
+    isAirdrop: boolean;
+  }): void {
+    const c = this.combatCtx ?? this.buildCombatContext();
+    const isEn = this.config.language === 'en';
+    const night = this.config.endlessNight || 1;
+    soundEngine.playGoldClink();
+    this.shakeAmount = Math.max(this.shakeAmount, drop.isAirdrop ? 7.5 : 4.5);
+    spawnParticles(c, drop.x, drop.y, 26, 18, 'gold', '#ffe866', 180, 4.6, 0.72);
+    this.spawnLootPickup(drop.x - 24, drop.y, 'heal_orb', 0, 0);
+    this.spawnLootPickup(drop.x + 28, drop.y, 'rage_scroll', 0, 0);
+
+    if (drop.isAirdrop) {
+      soundEngine.playWarHorn('reinforce');
+      if (night >= 15) {
+        const grif = this.spawnUnit('griffon', 'player', drop.x, drop.y, { skin: 'classic', isChampion: true });
+        grif.isGhostAlly = true;
+        const cap = this.spawnUnit('golden_spearton', 'player', drop.x + 54, drop.y - 0.08, {
+          skin: 'classic',
+          isChampion: true,
+        });
+        cap.isGhostAlly = true;
+        const arc = this.spawnUnit('golden_archidon', 'player', drop.x - 42, drop.y + 0.08, { skin: 'classic' });
+        arc.isGhostAlly = true;
+      } else if (night >= 8) {
+        const cap = this.spawnUnit('golden_spearton', 'player', drop.x + 26, drop.y, {
+          skin: 'classic',
+          isChampion: true,
+        });
+        cap.isGhostAlly = true;
+        const mage = this.spawnUnit('magikill', 'player', drop.x - 36, drop.y - 0.06, { skin: 'voltaic' });
+        mage.isGhostAlly = true;
+        const arc = this.spawnUnit('golden_archidon', 'player', drop.x - 16, drop.y + 0.1, { skin: 'classic' });
+        arc.isGhostAlly = true;
+      } else {
+        const gs = this.spawnUnit('golden_spearton', 'player', drop.x + 18, drop.y, { skin: 'classic' });
+        gs.isGhostAlly = true;
+        const ga = this.spawnUnit('golden_archidon', 'player', drop.x - 26, drop.y + 0.08, { skin: 'classic' });
+        ga.isGhostAlly = true;
+      }
+      addFloatingText(c, drop.x, drop.y, 70, isEn ? 'SQUAD DEPLOYED!' : '空投支援抵達！', '#7cd4ff', 1.2, 1.1);
+    } else {
+      const goldGain = 180 + Math.min(260, night * 18);
+      this.playerGold += goldGain;
+      this.gainEndlessEnergy(25);
+      for (let i = 0; i < this.units.length; i++) {
+        const u = this.units[i];
+        if (u.team === 'player' && u.state !== 'dead') {
+          u.hp = Math.min(u.maxHp, u.hp + Math.round(u.maxHp * 0.18));
+        }
+      }
+      if (night >= 8 && Math.random() < 0.55) {
+        const ga = this.spawnUnit('golden_archidon', 'player', drop.x, drop.y, { skin: 'classic' });
+        ga.isGhostAlly = true;
+      } else {
+        this.spawnLootPickup(drop.x, drop.y + 0.05, 'relic_gem', 80, 3);
+      }
+      addFloatingText(c, drop.x, drop.y, 64, `+${goldGain}g  +25%⚡`, '#ffe866', 1.15, 1.15);
+      this.pushBanner(
+        isEn ? `📦 SUPPLY DROP OPENED! +${goldGain}g & +25% ENERGY!` : `📦 天降補給開啟！+${goldGain}g 與 +25% 戰意！`,
+        '#ffe866'
+      );
+    }
+  }
+
+  public spawnLegendHeroDrop(kind?: 'kytchu' | 'atreyos' | 'griffon'): void {
+    const isEn = this.config.language === 'en';
+    const night = this.config.endlessNight || 1;
+    const pick = kind || (night >= 20 ? 'griffon' : night % 10 === 0 ? 'kytchu' : 'atreyos');
+    soundEngine.playWarHorn('attack');
+    this.shakeAmount = Math.max(this.shakeAmount, 9);
+    const c = this.combatCtx ?? this.buildCombatContext();
+    if (pick === 'kytchu') {
+      const hero = this.spawnUnit('golden_archidon', 'player', 260, 0.44, {
+        skin: 'voltaic',
+        isChampion: true,
+      });
+      hero.isGhostAlly = true;
+      hero.attackCooldown = Math.max(0.45, hero.attackCooldown * 0.58);
+      hero.damage = Math.round(hero.damage * 1.65);
+      hero.hp = Math.round(hero.hp * 2.1);
+      hero.maxHp = hero.hp;
+      hero.rageTimer = 14;
+      this.pushBanner(
+        isEn ? '🏹 LEGEND KYTCHU ARRIVES TO DEFEND ORDER!' : '🏹 傳奇弓神「凱丘」降臨助陣！',
+        '#ffe066'
+      );
+    } else if (pick === 'griffon') {
+      const hero = this.spawnUnit('griffon', 'player', 280, 0.48, {
+        skin: 'classic',
+        isChampion: true,
+      });
+      hero.isGhostAlly = true;
+      hero.hp = Math.round(hero.hp * 1.6);
+      hero.maxHp = hero.hp;
+      hero.damage = Math.round(hero.damage * 1.35);
+      hero.rageTimer = 12;
+      this.pushBanner(
+        isEn ? '🦁 TITAN GRIFFON ROARS INTO BATTLE!' : '🦁 傳奇巨獸「獅鷲」震吼降臨！',
+        '#ff9d52'
+      );
+    } else {
+      const hero = this.spawnUnit('golden_spearton', 'player', 260, 0.48, {
+        skin: 'classic',
+        isChampion: true,
+      });
+      hero.isGhostAlly = true;
+      hero.hp = Math.round(hero.hp * 2.1);
+      hero.maxHp = hero.hp;
+      hero.damage = Math.round(hero.damage * 1.5);
+      hero.rageTimer = 14;
+      this.pushBanner(
+        isEn ? '👑 GENERAL ATREYOS: "FOR INAMORTA!"' : '👑 傳奇將軍「亞崔歐斯」率隊馳援！',
+        '#ffe84d'
+      );
+    }
+    spawnParticles(c, 280, 0.46, 36, 22, 'gold', '#ffe866', 180, 4.8, 0.8);
+  }
+
+  private activateDawnShrine(): void {
+    if (!this.dawnShrine || this.dawnShrine.completed) return;
+    this.dawnShrine.completed = true;
+    this.dawnShrine.progress = 100;
+    this.dawnShrineActivated = true;
+    this.endlessShrineBuffTimer = 14.0;
+    const isEn = this.config.language === 'en';
+    const c = this.combatCtx ?? this.buildCombatContext();
+    const s = this.dawnShrine;
+    const healStat = Math.round(this.playerStatue.maxHp * 0.1);
+    this.playerStatue.hp = Math.min(this.playerStatue.maxHp, this.playerStatue.hp + healStat);
+    this.gainEndlessEnergy(35);
+    soundEngine.playWarHorn('reinforce');
+    soundEngine.playLightning();
+    this.shakeAmount = Math.max(this.shakeAmount, 9);
+    c.particles.push({
+      x: s.x,
+      y: s.y,
+      z: 24,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      size: 380,
+      color: '#ffe866',
+      alpha: 0.95,
+      life: 0.65,
+      maxLife: 0.65,
+      gravity: 0,
+      kind: 'ring',
+    });
+    spawnParticles(c, s.x, s.y, 48, 24, 'gold', '#fff08a', 210, 5, 0.8);
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.team === 'enemy' && u.state !== 'dead' && Math.abs(u.x - s.x) <= 400) {
+        const dmg = Math.min(1800, Math.round(u.maxHp * 0.22 + 95));
+        applyDamageToUnit(c, null, u, dmg, {
+          isMagic: true,
+          fromSkinProc: true,
+          stunDuration: 1.5,
+          deathCause: 'shock',
+        });
+      } else if (u.team === 'player' && u.state !== 'dead') {
+        u.rageTimer = Math.max(u.rageTimer, 14.0);
+      }
+    }
+    this.pushBanner(
+      isEn ? '🌅 DAWN SHRINE AWAKENED! +35% ENERGY & 22% HP BLAST!' : '🌅 曙光聖碑啟用！全軍狂熱、+35% 戰意與 22% 真傷爆裂！',
+      '#fff08a'
+    );
+  }
+
+  /** Unified tap handler for Endless interactive objects: Sky Drop, Dawn Shrine, Statue Prayer, and Magikill Grave. */
+  public tryClickEndlessInteractive(worldX: number, worldYScreen: number): boolean {
+    if (this.config.mode !== 'endless_deads' || this.finished) return false;
+    const { groundStartY, groundBandH } = getGroundMetrics(this.viewportHeight);
+    const c = this.combatCtx ?? this.buildCombatContext();
+    const isEn = this.config.language === 'en';
+
+    // 1. Tap landed Sky Supply Drop crate to open immediately!
+    for (let i = this.skyDrops.length - 1; i >= 0; i--) {
+      const d = this.skyDrops[i];
+      if (d.landed && !d.isAirdrop) {
+        const dy = groundStartY + groundBandH * d.y;
+        if (Math.abs(worldX - d.x) <= 68 && Math.abs(worldYScreen - dy) <= 68) {
+          this.skyDrops.splice(i, 1);
+          this.openSkyDrop(d);
+          return true;
+        }
+      }
+    }
+
+    // 2. Tap Dawn Shrine to inject charge (+20% per tap!)
+    if (this.dawnShrine && this.dawnShrine.active && !this.dawnShrine.completed) {
+      const sy = groundStartY + groundBandH * this.dawnShrine.y;
+      if (Math.abs(worldX - this.dawnShrine.x) <= 64 && Math.abs(worldYScreen - (sy - 28)) <= 76) {
+        this.dawnShrine.progress = Math.min(100, this.dawnShrine.progress + 20);
+        soundEngine.playClick();
+        spawnParticles(c, this.dawnShrine.x, this.dawnShrine.y, 44, 6, 'gold', '#ffe866', 90, 3.4, 0.4);
+        if (this.dawnShrine.progress >= 100) {
+          this.activateDawnShrine();
+        } else {
+          addFloatingText(c, this.dawnShrine.x, this.dawnShrine.y, 78, `${Math.round(this.dawnShrine.progress)}%`, '#ffe866', 0.95, 0.6);
+        }
+        return true;
+      }
+    }
+
+    // 3. Easter Egg #2: Tap Order Statue 5x once per night for Sun Prayer!
+    if (!this.statuePrayerUsed) {
+      const stY = groundStartY + groundBandH * 0.42;
+      if (Math.abs(worldX - this.playerStatue.x) <= 68 && Math.abs(worldYScreen - (stY - 50)) <= 105) {
+        this.statuePrayerClicks += 1;
+        soundEngine.playClick();
+        spawnParticles(c, this.playerStatue.x, 0.44, 90, 6, 'spark', '#ffe866', 90, 3.2, 0.4);
+        if (this.statuePrayerClicks >= 5) {
+          this.statuePrayerUsed = true;
+          this.playerStatue.hp = Math.min(this.playerStatue.maxHp, this.playerStatue.hp + 120);
+          this.gainEndlessEnergy(15);
+          soundEngine.playWarHorn('reinforce');
+          spawnParticles(c, this.playerStatue.x, 0.44, 110, 18, 'gold', '#fff299', 165, 4.6, 0.72);
+          this.pushBanner(
+            isEn ? '🙏 ORDER BLESSES YOU! +120 HP & +15% ENERGY!' : '🙏 秩序神像庇佑！+120 雕像生命與 +15% 戰意！',
+            '#fff08a'
+          );
+        }
+        return true;
+      }
+    }
+
+    // 4. Existing Magikill Grave Easter Egg (3 taps)
+    return this.tryClickMagikillGrave(worldX, worldYScreen);
+  }
+
+  private updateEndlessEvents(ctx: AIUpdateContext, dt: number): void {
+    if (this.config.mode !== 'endless_deads') return;
+    const isEn = this.config.language === 'en';
+    const night = this.config.endlessNight || 1;
+
+    // Passive War Energy trickle + Tactical Support cooldowns + buff timers
+    this.gainEndlessEnergy(dt * 1.8);
+    if (this.endlessSupportCds.solar_beam > 0) this.endlessSupportCds.solar_beam = Math.max(0, this.endlessSupportCds.solar_beam - dt);
+    if (this.endlessSupportCds.dawn_rally > 0) this.endlessSupportCds.dawn_rally = Math.max(0, this.endlessSupportCds.dawn_rally - dt);
+    if (this.endlessSupportCds.royal_airdrop > 0) this.endlessSupportCds.royal_airdrop = Math.max(0, this.endlessSupportCds.royal_airdrop - dt);
+    if (this.endlessDawnRallyBuffTimer > 0) this.endlessDawnRallyBuffTimer = Math.max(0, this.endlessDawnRallyBuffTimer - dt);
+    if (this.endlessShrineBuffTimer > 0) this.endlessShrineBuffTimer = Math.max(0, this.endlessShrineBuffTimer - dt);
+
+    // Mid-wave Sky Supply Drop (once per night N2+)
+    if (night >= 2 && !this.endlessSkyDropSpawned) {
+      this.endlessSkyDropTimer -= dt;
+      if (this.endlessSkyDropTimer <= 0) {
+        this.endlessSkyDropSpawned = true;
+        this.spawnSkySupplyDrop();
+        this.pushBanner(
+          isEn ? '📦 SKY SUPPLY DROP SPOTTED — GRAB OR CLICK IT!' : '📦 天降黃金補給箱！派兵接近或直接點擊開啟！',
+          '#ffe066'
+        );
+      }
+    }
+
+    // Legend Hero Milestone Drop on Night 10, 15, 20, 25...
+    if (!this.endlessLegendDropped && night >= 10 && night % 5 === 0 && this.elapsedTime >= 16) {
+      this.endlessLegendDropped = true;
+      this.spawnLegendHeroDrop();
+    }
+
+    // Tick Orbital Solar Beams (true % Max HP anti-sponge damage!)
+    for (let i = this.solarBeams.length - 1; i >= 0; i--) {
+      const b = this.solarBeams[i];
+      b.timer -= dt;
+      b.tickAcc += dt;
+      // Gently track densest nearby enemy
+      const alive = this.units.find((u) => u.team === 'enemy' && u.state !== 'dead' && Math.abs(u.x - b.x) <= 280);
+      if (alive) {
+        b.x += (alive.x - b.x) * Math.min(1, dt * 1.4);
+      }
+      if (b.tickAcc >= 0.35) {
+        b.tickAcc = 0;
+        spawnParticles(ctx, b.x, b.y, 18, 7, 'gold', '#fff08a', 140, 4.0, 0.36);
+        for (let ui = 0; ui < this.units.length; ui++) {
+          const u = this.units[ui];
+          if (u.team === 'enemy' && u.state !== 'dead' && Math.abs(u.x - b.x) <= b.width * 0.55) {
+            const pctDmg = Math.min(720, Math.round(u.maxHp * 0.045));
+            applyDamageToUnit(ctx, null, u, 30 + pctDmg, {
+              isMagic: true,
+              fromSkinProc: true,
+              stunDuration: 0.45,
+              deathCause: 'pyro',
+            });
+          } else if (u.team === 'player' && u.state !== 'dead' && Math.abs(u.x - b.x) <= b.width) {
+            u.poisonTimer = 0;
+          }
+        }
+      }
+      if (b.timer <= 0) {
+        this.solarBeams.splice(i, 1);
+      }
+    }
+
+    // Tick Parachute Sky Drops & Royal Airdrops
+    const uc = this.getControlledUnit();
+    for (let i = this.skyDrops.length - 1; i >= 0; i--) {
+      const d = this.skyDrops[i];
+      d.swayPhase += dt * 2.4;
+      if (!d.landed) {
+        d.altitude -= (d.isAirdrop ? 145 : 95) * dt;
+        if (d.altitude <= 0) {
+          d.altitude = 0;
+          d.landed = true;
+          spawnParticles(ctx, d.x, d.y, 10, 12, 'smoke', '#e6d5a8', 95, 6, 0.5);
+          if (d.isAirdrop) {
+            this.skyDrops.splice(i, 1);
+            this.openSkyDrop(d);
+            continue;
+          }
+        }
+      } else {
+        d.life -= dt;
+        let collected = Boolean(uc && Math.abs(uc.x - d.x) <= 84);
+        if (!collected) {
+          for (let ui = 0; ui < this.units.length; ui++) {
+            const u = this.units[ui];
+            if (u.team === 'player' && u.state !== 'dead' && Math.abs(u.x - d.x) <= 58) {
+              collected = true;
+              break;
+            }
+          }
+        }
+        if (collected) {
+          this.skyDrops.splice(i, 1);
+          this.openSkyDrop(d);
+          continue;
+        }
+        if (d.life <= 0) {
+          this.skyDrops.splice(i, 1);
+        }
+      }
+    }
+
+    // Tick Dawn Shrine passive charge when allied troops hold mid-field
+    if (this.dawnShrine && this.dawnShrine.active && !this.dawnShrine.completed) {
+      let nearAllies = 0;
+      for (let i = 0; i < this.units.length; i++) {
+        const u = this.units[i];
+        if (u.team === 'player' && u.state !== 'dead' && Math.abs(u.x - this.dawnShrine.x) <= 210) {
+          nearAllies++;
+        }
+      }
+      if (nearAllies > 0) {
+        this.dawnShrine.progress = Math.min(100, this.dawnShrine.progress + dt * (5.5 + Math.min(10, nearAllies * 2)));
+        if (this.dawnShrine.progress >= 100) {
+          this.activateDawnShrine();
+        }
+      }
+    }
+
+    // Banner Bearer zombie aura: boosts nearby enemies slightly until sniped!
+    for (let i = 0; i < this.units.length; i++) {
+      const b = this.units[i];
+      if (b.team === 'enemy' && b.state !== 'dead' && b.endlessAffix === 'banner_bearer') {
+        for (let j = 0; j < this.units.length; j++) {
+          const e = this.units[j];
+          if (e.team === 'enemy' && e.state !== 'dead' && Math.abs(e.x - b.x) <= 185 && e.rageTimer < 0.25) {
+            e.rageTimer = 0.45;
+          }
+        }
+      }
+    }
+
+    // Combo decay
+    if (this.endlessComboTimer > 0) {
+      this.endlessComboTimer -= dt;
+      if (this.endlessComboTimer <= 0) {
+        this.endlessCombo = 0;
+        this.endlessComboTimer = 0;
+      }
+    }
+
+    // Eclipse Frenzy: zombies below 35% HP enter rage!
+    if (this.endlessMutator === 'eclipse_frenzy') {
+      for (let i = 0; i < this.units.length; i++) {
+        const u = this.units[i];
+        if (u.team === 'enemy' && u.state !== 'dead' && u.hp < u.maxHp * 0.35 && u.rageTimer < 0.25) {
+          u.rageTimer = 0.5;
+        }
+      }
+    }
+
+    // Thunderstorm Mutator: random warning lightning bolt every 12s (hits all units inside ring!)
+    if (this.endlessMutator === 'thunder_storm') {
+      this.endlessThunderTimer -= dt;
+      if (this.endlessThunderTimer <= 0) {
+        this.endlessThunderTimer = 11.5;
+        const enemies = this.units.filter((u) => u.team === 'enemy' && u.state !== 'dead');
+        const targetX =
+          enemies.length > 0
+            ? enemies[Math.floor(Math.random() * enemies.length)].x + (Math.random() - 0.5) * 140
+            : 900 + Math.random() * 1400;
+        this.pendingLightningStrikes.push({
+          x: Math.max(480, Math.min(WORLD_WIDTH - 240, targetX)),
+          y: 0.48,
+          timer: 1.35,
+          maxTimer: 1.35,
+          radius: 95,
+          damage: 115,
+          friendlySafe: false,
+        });
+      }
+    }
+
+    // Thunder Oath Blessing: friendly sky bolt smites strongest zombie every 10s!
+    const thunderStacks = this.endlessBlessings.thunder_oath || 0;
+    if (thunderStacks > 0) {
+      this.endlessThunderOathTimer -= dt;
+      if (this.endlessThunderOathTimer <= 0) {
+        this.endlessThunderOathTimer = Math.max(5.5, 10 - (thunderStacks - 1) * 2.5);
+        let strongest: BattleUnit | null = null;
+        for (let i = 0; i < this.units.length; i++) {
+          const u = this.units[i];
+          if (u.team === 'enemy' && u.state !== 'dead' && u.state !== 'rising') {
+            if (!strongest || u.hp > strongest.hp) strongest = u;
+          }
+        }
+        if (strongest) {
+          this.pendingLightningStrikes.push({
+            x: strongest.x,
+            y: strongest.y,
+            timer: 0.65,
+            maxTimer: 0.65,
+            radius: 82,
+            damage: 140 + (thunderStacks - 1) * 65 + Math.round(strongest.maxHp * 0.06),
+            friendlySafe: true,
+          });
+        }
+      }
+    }
+
+    // Resolve telegraphed lightning strikes
+    for (let i = this.pendingLightningStrikes.length - 1; i >= 0; i--) {
+      const bolt = this.pendingLightningStrikes[i];
+      bolt.timer -= dt;
+      if (bolt.timer <= 0) {
+        this.pendingLightningStrikes.splice(i, 1);
+        soundEngine.playLightning();
+        this.shakeAmount = Math.max(this.shakeAmount, bolt.friendlySafe ? 5.5 : 8.5);
+        ctx.particles.push({
+          x: bolt.x,
+          y: bolt.y,
+          z: 8,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          size: bolt.radius,
+          color: bolt.friendlySafe ? '#ffe86b' : '#7ae8ff',
+          alpha: 0.92,
+          life: 0.42,
+          maxLife: 0.42,
+          gravity: 0,
+          kind: 'ring',
+        });
+        spawnParticles(ctx, bolt.x, bolt.y, 40, 14, 'spark', bolt.friendlySafe ? '#fff08a' : '#b8f6ff', 175, 4.4, 0.48);
+        for (let ui = 0; ui < this.units.length; ui++) {
+          const u = this.units[ui];
+          if (u.state === 'dead' || u.state === 'garrisoned') continue;
+          if (bolt.friendlySafe && u.team === 'player') continue;
+          if (Math.abs(u.x - bolt.x) <= bolt.radius) {
+            const hitDmg = u.team === 'enemy' ? bolt.damage : Math.round(bolt.damage * 0.25);
+            applyDamageToUnit(ctx, null, u, hitDmg, {
+              isMagic: true,
+              fromSkinProc: true,
+              stunDuration: u.team === 'enemy' ? 0.65 : 0.25,
+              deathCause: 'shock',
+            });
+          }
+        }
+      }
+    }
+
+    // Heroic Last Stand Easter Egg (once per run, Night 3+, when Statue drops below 40% HP!)
+    if (
+      !this.endlessHeroicStandTriggered &&
+      !this.config.endlessHeroicStandUsed &&
+      night >= 3 &&
+      this.playerStatue.hp > 0 &&
+      this.playerStatue.hp <= this.playerStatue.maxHp * 0.4
+    ) {
+      this.endlessHeroicStandTriggered = true;
+      soundEngine.playWarHorn('attack');
+      this.shakeAmount = Math.max(this.shakeAmount, 9);
+      this.pushBanner(
+        isEn
+          ? '👑 ATREYOS REINFORCEMENTS: "HOLD THE LINE!"'
+          : '👑 亞崔歐斯親衛隊援軍：「誓死守住防線！」',
+        '#ffe84d'
+      );
+      const atreyos = this.spawnUnit('golden_spearton', 'player', 210, 0.46, {
+        skin: 'classic',
+        isChampion: true,
+      });
+      atreyos.rageTimer = 10;
+      const g1 = this.spawnUnit('golden_archidon', 'player', 175, 0.30, { skin: 'classic' });
+      const g2 = this.spawnUnit('golden_archidon', 'player', 175, 0.64, { skin: 'classic' });
+      g1.rageTimer = 10;
+      g2.rageTimer = 10;
+      this.triggerHolyNova(290, 120, 420);
+    }
+  }
+
+  private updateEndlessSpawnQueue(dt: number): void {
+    if (this.config.mode !== 'endless_deads') return;
+
+    let aliveEnemies = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.team === 'enemy' && u.state !== 'dead') aliveEnemies++;
+    }
+
+    // Stream queued enemies across staggered frames to prevent stacking & frame spikes
+    if (this.endlessSpawnQueue.length > 0) {
+      this.endlessSpawnTimer -= dt;
+      const cap = this.endlessRapidFlush ? 64 : 42;
+      if (this.endlessSpawnTimer <= 0 && aliveEnemies < cap) {
+        const batch = this.endlessRapidFlush
+          ? Math.min(4, this.endlessSpawnQueue.length, cap - aliveEnemies)
+          : Math.min(aliveEnemies < 14 ? 3 : 2, this.endlessSpawnQueue.length, cap - aliveEnemies);
+        for (let b = 0; b < batch; b++) {
+          const item = this.endlessSpawnQueue.shift()!;
+          this.spawnQueuedEndlessUnit(item);
+          aliveEnemies++;
+        }
+        this.enemyCommand = 'attack';
+        this.endlessSpawnTimer = this.endlessRapidFlush ? 0.06 : 0.24;
+      }
+      return;
+    }
+
+    this.endlessRapidFlush = false;
+
+    // Dynamic early-wave pull: zero dead air when players clear a wave early!
+    if (aliveEnemies === 0) {
+      let anySpawned = false;
+      let nextWave: (EnemyWaveEvent & { spawned?: boolean }) | null = null;
+      for (let i = 0; i < this.waves.length; i++) {
+        const w = this.waves[i];
+        if (w.spawned) anySpawned = true;
+        else if (!nextWave || w.time < nextWave.time) nextWave = w;
+      }
+      if (anySpawned && nextWave && nextWave.time - this.elapsedTime > 3.0) {
+        const shift = nextWave.time - (this.elapsedTime + 2.2);
+        for (let i = 0; i < this.waves.length; i++) {
+          if (!this.waves[i].spawned) {
+            this.waves[i].time = Math.max(this.elapsedTime + 0.1, this.waves[i].time - shift);
+          }
+        }
+      }
+    }
+  }
+
+  public getEndlessWaveStatus(): {
+    waveCur: number;
+    waveTotal: number;
+    remainingTotal: number;
+    aliveEnemies: number;
+    queuedCount: number;
+    allSpawned: boolean;
+  } {
+    let waveCur = 0;
+    let unspawnedUnits = 0;
+    for (let i = 0; i < this.waves.length; i++) {
+      const w = this.waves[i];
+      if (w.spawned) {
+        waveCur++;
+      } else {
+        for (const cnt of Object.values(w.units)) {
+          unspawnedUnits += cnt || 0;
+        }
+      }
+    }
+    let aliveEnemies = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.team === 'enemy' && u.state !== 'dead') aliveEnemies++;
+    }
+    const queuedCount = this.endlessSpawnQueue.length;
+    return {
+      waveCur: Math.max(waveCur > 0 ? waveCur : 1, waveCur),
+      waveTotal: Math.max(1, this.waves.length),
+      remainingTotal: aliveEnemies + queuedCount + unspawnedUnits,
+      aliveEnemies,
+      queuedCount,
+      allSpawned: this.waves.every((w) => w.spawned),
+    };
   }
 
   private startFinalBossQTE(boss: BattleUnit): void {
@@ -4085,56 +5487,49 @@ export class GameEngine {
       playerStatueModel: this.playerStatue.model,
       playerStatueHp: this.playerStatue.hp,
       playerBarricadeHp: playerBar ? playerBar.hp : 0,
+      queuedEnemies: this.endlessSpawnQueue,
     });
   }
 
   public releaseAllEndlessEnemies(): number {
     if (this.config.mode !== 'endless_deads' || this.finished) return 0;
-    let spawnedCount = 0;
-    let waveIdx = 0;
+    const isEn = this.config.language === 'en';
+    let queuedCount = 0;
     for (const w of this.waves) {
-      if (w.spawned) {
-        waveIdx++;
-        continue;
-      }
+      if (w.spawned) continue;
       w.spawned = true;
-      let firstUnit = true;
-      for (const [uType, count] of Object.entries(w.units)) {
-        const n = count || 0;
-        for (let i = 0; i < n; i++) {
-          const isRiser = uType === 'riser_dead';
-          const spawnX = isRiser
-            ? Math.max(420, Math.min(WORLD_WIDTH - 400, 650 + Math.random() * 750))
-            : Math.max(420, WORLD_WIDTH - 120 - ((i + waveIdx * 3) % 8) * 34);
-          const spawned = this.spawnUnit(uType as UnitType, 'enemy', spawnX, 0.18 + Math.random() * 0.64, {
-            skin: w.skin,
-            isChampion: w.champion && firstUnit,
-          });
-          if (isRiser) {
-            spawned.state = 'rising';
-            spawned.riseProgress = 0;
-          }
-          firstUnit = false;
-          spawnedCount++;
-        }
-      }
-      waveIdx++;
+      queuedCount += this.enqueueEndlessWave(w);
+    }
+    // Spawn up to 24 immediately and stream the rest rapidly (0.06s cadence) to avoid lag freeze!
+    const immediateCount = Math.min(24, this.endlessSpawnQueue.length);
+    for (let i = 0; i < immediateCount; i++) {
+      const item = this.endlessSpawnQueue.shift()!;
+      this.spawnQueuedEndlessUnit(item);
+    }
+    if (this.endlessSpawnQueue.length > 0) {
+      this.endlessRapidFlush = true;
+      this.endlessSpawnTimer = 0.06;
     }
     this.enemyCommand = 'attack';
     this.paused = false;
-    if (spawnedCount > 0) {
+    const night = this.config.endlessNight || 1;
+    if (queuedCount > 0) {
       soundEngine.playWarHorn('reinforce');
       this.pushBanner(
-        `第 ${this.config.endlessNight || 1} 夜 — 今晚所有殭屍已全數釋放！（+${spawnedCount}）`,
+        isEn
+          ? `Night ${night} — All Zombies Released! (+${queuedCount})`
+          : `第 ${night} 夜 — 今晚所有殭屍已全數釋放！（+${queuedCount}）`,
         '#ff4d4d'
       );
     } else {
       this.pushBanner(
-        `第 ${this.config.endlessNight || 1} 夜 — 今晚所有敵人皆已在戰場上！`,
+        isEn
+          ? `Night ${night} — All enemies are already on the field!`
+          : `第 ${night} 夜 — 今晚所有敵人皆已在戰場上！`,
         '#ffb84d'
       );
     }
-    return spawnedCount;
+    return queuedCount;
   }
 
   public skipEndlessNight(): boolean {
@@ -4157,6 +5552,8 @@ export class GameEngine {
     for (const w of this.waves) {
       w.spawned = true;
     }
+    this.endlessSpawnQueue.length = 0;
+    this.endlessRapidFlush = false;
     this.units = this.units.filter((u) => u.team !== 'enemy' || u.state === 'dead');
     this.paused = false;
     this.finishBattle(true);
@@ -4194,6 +5591,9 @@ export class GameEngine {
     let gemsEarned = 0;
     let starsEarned = 0;
     let upgradePointsEarned = 0;
+    let bonusChestsEarned = 0;
+    let bonusCarryGold = 0;
+    const endlessBonusTags: string[] = [];
 
     if (victory) {
       if (cfg.mode === 'campaign' && cfg.stage) {
@@ -4201,10 +5601,52 @@ export class GameEngine {
         starsEarned = cfg.difficulty === 'insane' ? 3 : cfg.difficulty === 'hard' ? 2 : 1;
         upgradePointsEarned = cfg.stage.rewardPoints;
       } else if (cfg.mode === 'endless_deads') {
-        // Official SW:L Endless Deads: 10 Gems & +2 Upgrade Points per night survived
-        gemsEarned = 10;
+        const night = cfg.endlessNight || 1;
+        const isEn = cfg.language === 'en';
+        // Official base: 10 Gems & +2 Upgrade Points per night survived
+        gemsEarned = 10 + this.bonusGemsFromBattle;
         starsEarned = 1;
         upgradePointsEarned = 2;
+
+        // Blood Moon Apex Milestone bonus (every 5th night!)
+        if (night % 5 === 0) {
+          gemsEarned += 50;
+          upgradePointsEarned += 1;
+          bonusChestsEarned += 1;
+          endlessBonusTags.push(isEn ? '🌕 Blood Moon (+50💎 +1 Chest +1 Pt)' : '🌕 血月破曉 (+50💎 +1寶箱 +1點)');
+        }
+        // Flawless Night (Statue >= 99% HP)
+        if (this.playerStatue.hp >= this.playerStatue.maxHp * 0.99) {
+          gemsEarned += 25;
+          bonusCarryGold += 150;
+          endlessBonusTags.push(isEn ? '🛡️ Flawless Statue (+25💎 +150g)' : '🛡️ 無傷守護 (+25💎 +150g)');
+        }
+        // Sharpshooter bonus (>= 5 UC headshots)
+        if (this.headshots >= 5) {
+          gemsEarned += 15;
+          endlessBonusTags.push(isEn ? `🎯 Sharpshooter (${this.headshots} HS +15💎)` : `🎯 神射手 (${this.headshots}爆頭 +15💎)`);
+        }
+        if (this.magikillAwakened) {
+          endlessBonusTags.push(isEn ? '👻 Fallen Magikill Awakened' : '👻 英靈大法師甦醒');
+        }
+        if (this.endlessComboBest >= 10) {
+          endlessBonusTags.push(isEn ? `🔥 Best Combo ×${this.endlessComboBest}` : `🔥 最高連殺 ×${this.endlessComboBest}`);
+        }
+        if (this.bonusGemsFromBattle > 0) {
+          endlessBonusTags.push(isEn ? `💎 Relic Loot +${this.bonusGemsFromBattle}` : `💎 戰利品寶石 +${this.bonusGemsFromBattle}`);
+        }
+        if (this.dawnShrineActivated) {
+          gemsEarned += 10;
+          endlessBonusTags.push(isEn ? '🌅 Dawn Shrine (+10💎)' : '🌅 曙光聖碑 (+10💎)');
+        }
+        if (this.statuePrayerUsed) {
+          endlessBonusTags.push(isEn ? '🙏 Order Prayer' : '🙏 秩序神像庇佑');
+        }
+        if (this.endlessSupportUses > 0) {
+          endlessBonusTags.push(
+            isEn ? `☀️ Tactical Supports ×${this.endlessSupportUses}` : `☀️ 戰術支援 ×${this.endlessSupportUses}`
+          );
+        }
       } else if (cfg.mode === 'tournament') {
         gemsEarned = Math.round(90 * diffBonus);
         starsEarned = 2;
@@ -4217,7 +5659,7 @@ export class GameEngine {
 
     // Preserve ALL living player units overnight
     const survivingArmy = this.units
-      .filter((u) => u.team === 'player' && u.state !== 'dead' && u.hp > 0 && u.type !== 'minion')
+      .filter((u) => u.team === 'player' && u.state !== 'dead' && u.hp > 0 && u.type !== 'minion' && !u.isGhostAlly)
       .map((u) => ({
         type: u.type,
         hpRatio: Math.min(1, Math.max(0.05, u.hp / u.maxHp)),
@@ -4248,9 +5690,18 @@ export class GameEngine {
       upgradePointsEarned,
       unlockedUnit: victory ? cfg.stage?.unlocksUnit : undefined,
       survivingArmy,
-      remainingGold: Math.round(this.playerGold),
+      remainingGold: Math.round(this.playerGold + bonusCarryGold),
       remainingStatueHp: Math.round(this.playerStatue.hp),
       remainingBarricadeHp: playerBar ? Math.round(playerBar.hp) : 0,
+      endlessMutator: cfg.mode === 'endless_deads' ? this.endlessMutator : undefined,
+      endlessBonusTags: endlessBonusTags.length > 0 ? endlessBonusTags : undefined,
+      endlessHeroicStandUsed: this.endlessHeroicStandTriggered || Boolean(cfg.endlessHeroicStandUsed),
+      bonusChestsEarned: bonusChestsEarned > 0 ? bonusChestsEarned : undefined,
+      comboBest: cfg.mode === 'endless_deads' ? this.endlessComboBest : undefined,
+      magikillAwakened: cfg.mode === 'endless_deads' ? this.magikillAwakened : undefined,
+      endlessSupportUses: cfg.mode === 'endless_deads' ? this.endlessSupportUses : undefined,
+      dawnShrineActivated: cfg.mode === 'endless_deads' ? this.dawnShrineActivated : undefined,
+      statuePrayerUsed: cfg.mode === 'endless_deads' ? this.statuePrayerUsed : undefined,
       stageId: cfg.stage?.id,
       weeklyId: cfg.weeklyMission?.id,
       stageTitle: cfg.stage

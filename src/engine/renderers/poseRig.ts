@@ -1,5 +1,5 @@
 import { BattleUnit } from '../../types/game';
-import { clamp, damp, dampAngle, lerp, smoothstep, stepSpring } from './kinematics';
+import { clamp, damp, dampAngle, lerp, smoothstep, solveSpineEndpoint } from './kinematics';
 
 // ============================================================================
 // PERSISTENT PROCEDURAL POSE RIG, BIOMECHANICAL GAIT & IMPACT SPRING ENGINE
@@ -20,6 +20,11 @@ export interface SkeletonPose {
   frontFootX: number;
   frontFootY: number;
   frontFootAngle: number;
+  // Rigid-length hierarchical FK channels (guarantee ZERO torso/neck stretching during transitions!)
+  torsoLen: number;
+  torsoAngle: number;
+  neckLen: number;
+  neckAngle: number;
 }
 
 export interface ArmPoseChannels {
@@ -131,20 +136,24 @@ const unitRigs = new WeakMap<BattleUnit, UnitPoseState>();
 
 function createEmptyPose(): SkeletonPose {
   return {
-    hipX: -1.2,
-    hipY: -28.5,
-    shoulderX: 1.5,
-    shoulderY: -51.5,
-    headX: 2.5,
-    headY: -62.1,
+    hipX: -1.0,
+    hipY: -31.0,
+    shoulderX: 0.8,
+    shoulderY: -53.9,
+    headX: 1.5,
+    headY: -64.5,
     headRot: 0,
-    spineArch: 2.0,
+    spineArch: 1.4,
     backFootX: -7.5,
     backFootY: -2.8,
     backFootAngle: 0,
     frontFootX: 6.5,
     frontFootY: -2.8,
     frontFootAngle: 0,
+    torsoLen: 23.0,
+    torsoAngle: 0.08,
+    neckLen: 10.6,
+    neckAngle: 0.05,
   };
 }
 
@@ -386,37 +395,47 @@ export function updateUnitRig(
 
   // ---- REACTIVE SECONDARY-MOTION & IMPACT SPRINGS ----
   // 1. Directional Hit Flinch Spring (fires on fresh damage hit!)
-  if (u.hitFlashTimer > rig.prevHitFlash + 0.025) {
+  if (u.hitFlashTimer > rig.prevHitFlash + 0.02) {
     const worldPush = u.lastHitDir ?? (u.facing === 1 ? -1 : 1);
     rig.hitLocalDir = worldPush * u.facing >= 0 ? 1 : -1;
-    rig.hitPower = clamp(u.lastHitStrength ?? 0.85, 0.4, 1.6);
-    rig.hitVel += rig.hitLocalDir * (14.5 * rig.hitPower);
+    rig.hitPower = clamp(u.lastHitStrength ?? 0.85, 0.4, 1.75);
+    rig.hitVel += rig.hitLocalDir * (17.5 * rig.hitPower);
   }
   rig.prevHitFlash = u.hitFlashTimer;
 
   // 2. Shield / Sword Parry Impact Recoil Spring
   const curShieldRec = u.shieldRecoilTimer || 0;
-  if (curShieldRec > rig.prevShieldRecoil + 0.025) {
-    rig.shieldVel -= 18.0;
+  if (curShieldRec > rig.prevShieldRecoil + 0.02) {
+    rig.shieldVel -= 21.0;
   }
   rig.prevShieldRecoil = curShieldRec;
 
   // 3. Attacker Melee Contact Weight / Hit-Resistance Shudder
   const curAtkImp = u.attackHitImpactTimer || 0;
-  if (curAtkImp > rig.prevAttackImpact + 0.02) {
-    rig.attackImpactVel += 15.0;
+  if (curAtkImp > rig.prevAttackImpact + 0.018) {
+    rig.attackImpactVel += 18.5;
   }
   rig.prevAttackImpact = curAtkImp;
 
   if (dt > 0) {
-    [rig.hitSpring, rig.hitVel] = stepSpring(rig.hitSpring, rig.hitVel, 0, 320, 22, dt);
-    [rig.shieldSpring, rig.shieldVel] = stepSpring(rig.shieldSpring, rig.shieldVel, 0, 420, 24, dt);
-    [rig.attackImpactSpring, rig.attackImpactVel] = stepSpring(rig.attackImpactSpring, rig.attackImpactVel, 0, 480, 26, dt);
-    [rig.stepThudSpring, rig.stepThudVel] = stepSpring(rig.stepThudSpring, rig.stepThudVel, 0, 260, 19, dt);
+    const cDt = dt > 0.033 ? 0.033 : dt;
+    // Inline semi-implicit Euler springs (zero heap array allocation per unit per frame!)
+    rig.hitVel += (-rig.hitSpring * 340 - rig.hitVel * 21) * cDt;
+    rig.hitSpring += rig.hitVel * cDt;
+
+    rig.shieldVel += (-rig.shieldSpring * 440 - rig.shieldVel * 23) * cDt;
+    rig.shieldSpring += rig.shieldVel * cDt;
+
+    rig.attackImpactVel += (-rig.attackImpactSpring * 520 - rig.attackImpactVel * 25) * cDt;
+    rig.attackImpactSpring += rig.attackImpactVel * cDt;
+
+    rig.stepThudVel += (-rig.stepThudSpring * 260 - rig.stepThudVel * 19) * cDt;
+    rig.stepThudSpring += rig.stepThudVel * cDt;
 
     // Cloth / plume / cape velocity-lagged secondary sway
     const clothTarget = clamp(-dxWorld * u.facing * 0.032, -5.5, 5.5) + Math.sin(time * 4.4 + u.id) * 1.1;
-    [rig.clothSway, rig.clothVel] = stepSpring(rig.clothSway, rig.clothVel, clothTarget, 65, 9.5, dt);
+    rig.clothVel += ((clothTarget - rig.clothSway) * 65 - rig.clothVel * 9.5) * cDt;
+    rig.clothSway += rig.clothVel * cDt;
 
     // Advance lightweight local footstep dust puffs
     for (let i = 0; i < 2; i++) {
@@ -470,7 +489,8 @@ function sampleSingleLeg(
   // Slight forward whip overshoot around w=0.88 before heel plant
   const xCurve = smoothstep(w) + Math.sin(w * Math.PI) * 0.06;
   const x = lerp(-strideBack, effFwd, clamp(xCurve, 0, 1.04));
-  const liftCurve = Math.sin(Math.pow(w, 0.82) * Math.PI);
+  const warpedW = w * (1.22 - 0.22 * w);
+  const liftCurve = Math.sin(warpedW * Math.PI);
   const y = -2.8 - liftCurve * effLift;
   // Ankle pitch: trailing toe-down at toe-off -> relaxed passing -> toes-up preparing heel-strike
   let angle: number;
@@ -498,9 +518,9 @@ export function sampleBipedalGait(
 
   // Walking has ~58% stance (double-support); running shortens stance to ~42% (athletic spring phase!)
   const stanceFrac = lerp(0.58, 0.42, run);
-  const strideFwd = cfg.strideFwd * lerp(0.84, 1.24, run);
-  const strideBack = cfg.strideBack * lerp(0.82, 1.28, run);
-  const liftAmp = cfg.liftAmp * lerp(0.76, 1.38, run);
+  const strideFwd = cfg.strideFwd * lerp(0.86, 1.18, run);
+  const strideBack = cfg.strideBack * lerp(0.84, 1.20, run);
+  const liftAmp = cfg.liftAmp * lerp(0.78, 1.32, run);
 
   const normA = rig.stridePhase / (Math.PI * 2);
   const normB = normA + 0.5;
@@ -531,7 +551,7 @@ export function sampleBipedalGait(
 
   // Idle stance positions (natural athletic offset!)
   const idleBackX = hipX - cfg.stanceWidth;
-  const idleFrontX = hipX + cfg.stanceWidth + 1.2;
+  const idleFrontX = hipX + cfg.stanceWidth + 1.0;
 
   const backFootX = lerp(idleBackX, hipX + legB.x, loco);
   const backFootY = lerp(-2.8, legB.y, loco);
@@ -542,15 +562,15 @@ export function sampleBipedalGait(
   const frontFootAngle = lerp(0, legA.angle, loco);
 
   // Biomechanically accurate vertical CoM wave:
-  // - Walking: hip vaults UP at mid-stance (-cos(2*phase) inverted) & drops slightly at heel-strike
+  // - Walking: hip vaults UP at mid-stance & drops slightly at heel-strike
   // - Running: hip drops deeply on stance impact absorption, then springs HIGH during push-off!
   const walkVault = Math.cos(rig.stridePhase * 2) * cfg.hipBobWalk;
   const runSpring = -Math.sin(rig.stridePhase * 2 - 0.55) * cfg.hipBobRun;
   const heavyThud = clamp(rig.stepThudSpring, -1.5, 4.2) * (0.45 + cfg.heavyWeight * 0.65);
   const hipBobY = lerp(walkVault, runSpring, run) * loco + heavyThud;
 
-  const hipShiftX = Math.sin(rig.stridePhase * 2) * (0.8 + run * 1.1) * loco;
-  const torsoTwistBob = Math.sin(rig.stridePhase) * (0.8 + run * 1.6 + cfg.asymmetry * 2.4) * loco;
+  const hipShiftX = Math.sin(rig.stridePhase * 2) * (0.7 + run * 1.0) * loco;
+  const torsoTwistBob = Math.sin(rig.stridePhase) * (0.65 + run * 1.3 + cfg.asymmetry * 1.8) * loco;
   const armSwing = Math.sin(rig.stridePhase) * loco;
   const armLift = Math.abs(Math.cos(rig.stridePhase)) * loco;
 
@@ -572,9 +592,9 @@ export function sampleBipedalGait(
 }
 
 /**
- * Smoothly blend the live skeletal pose toward the current frame's target coordinates.
- * High lambda during explosive combat frames preserves crisp hit-feel; softer lambda during
- * idle/walk/run/block transitions creates organic hand-animated ease-in/out!
+ * Smoothly blend the live skeletal pose using hierarchical FK angle damping for torso & neck.
+ * Guarantees fixed segment lengths so spine & neck NEVER squash or stretch during fast leans,
+ * hits, slams, or idle<->sprint transitions!
  */
 export function commitSmoothedSkeleton(
   rig: UnitPoseState,
@@ -584,6 +604,12 @@ export function commitSmoothedSkeleton(
 ): SkeletonPose {
   if (!rig.initialized || dt <= 0) {
     rig.pose = { ...target };
+    const sh = solveSpineEndpoint(rig.pose.hipX, rig.pose.hipY, rig.pose.torsoLen, rig.pose.torsoAngle);
+    rig.pose.shoulderX = sh.x;
+    rig.pose.shoulderY = sh.y;
+    const hd = solveSpineEndpoint(sh.x, sh.y, rig.pose.neckLen, rig.pose.neckAngle);
+    rig.pose.headX = hd.x;
+    rig.pose.headY = hd.y;
     rig.initialized = true;
     return rig.pose;
   }
@@ -591,12 +617,21 @@ export function commitSmoothedSkeleton(
   const footLam = crispness * 1.25;
   p.hipX = damp(p.hipX, target.hipX, crispness, dt);
   p.hipY = damp(p.hipY, target.hipY, crispness, dt);
-  p.shoulderX = damp(p.shoulderX, target.shoulderX, crispness, dt);
-  p.shoulderY = damp(p.shoulderY, target.shoulderY, crispness, dt);
-  p.headX = damp(p.headX, target.headX, crispness * 1.1, dt);
-  p.headY = damp(p.headY, target.headY, crispness * 1.1, dt);
+  p.torsoLen = target.torsoLen;
+  p.neckLen = target.neckLen;
+  p.torsoAngle = dampAngle(p.torsoAngle, target.torsoAngle, crispness, dt);
+  p.neckAngle = dampAngle(p.neckAngle, target.neckAngle, crispness * 1.08, dt);
   p.headRot = dampAngle(p.headRot, target.headRot, crispness * 1.05, dt);
-  p.spineArch = damp(p.spineArch, target.spineArch, crispness * 0.85, dt);
+  p.spineArch = damp(p.spineArch, target.spineArch, crispness * 0.88, dt);
+
+  // Reconstruct rigid-length shoulder & head joints straight from damped FK chain
+  const sh = solveSpineEndpoint(p.hipX, p.hipY, p.torsoLen, p.torsoAngle);
+  p.shoulderX = sh.x;
+  p.shoulderY = sh.y;
+  const hd = solveSpineEndpoint(sh.x, sh.y, p.neckLen, p.neckAngle);
+  p.headX = hd.x;
+  p.headY = hd.y;
+
   p.backFootX = damp(p.backFootX, target.backFootX, footLam, dt);
   p.backFootY = damp(p.backFootY, target.backFootY, footLam, dt);
   p.backFootAngle = dampAngle(p.backFootAngle, target.backFootAngle, footLam, dt);
@@ -645,15 +680,15 @@ export function smoothArmsPose(
 
 /** Draw lightweight procedural footstep dust puffs emitted during heavy strides / sprints. */
 export function drawRigFootDust(ctx: CanvasRenderingContext2D, rig: UnitPoseState): void {
+  const prevAlpha = ctx.globalAlpha;
+  ctx.fillStyle = '#a39278';
   for (let i = 0; i < 2; i++) {
     const p = rig.dustPuffs[i];
     if (!p.active) continue;
     const t = clamp(p.age / p.maxAge, 0, 1);
     const fade = (1 - t) * (1 - t) * 0.36;
     if (fade <= 0.01) continue;
-    ctx.save();
-    ctx.globalAlpha *= fade;
-    ctx.fillStyle = '#a39278';
+    ctx.globalAlpha = prevAlpha * fade;
     const px = p.x - t * 9 * p.scale;
     const py = -2.2 - t * 5.5 * p.scale;
     const rx = (3.5 + t * 6.5) * p.scale;
@@ -661,8 +696,8 @@ export function drawRigFootDust(ctx: CanvasRenderingContext2D, rig: UnitPoseStat
     ctx.beginPath();
     ctx.ellipse(px, py, rx, ry, -0.15, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
   }
+  ctx.globalAlpha = prevAlpha;
 }
 
 /** Retrieve an existing unit's pose rig (used by death renderer for seamless start pose). */

@@ -38,6 +38,13 @@ export interface CombatContext {
     options?: { skin?: SkinId; isSummonedSpell?: boolean; summonerId?: number; isChampion?: boolean; customColor?: string }
   ) => BattleUnit;
   spawnScrap: (x: number, y: number, goldValue: number) => void;
+  spawnLootPickup?: (
+    x: number,
+    y: number,
+    kind: 'gold_chest' | 'heal_orb' | 'rage_scroll' | 'relic_gem' | 'magikill_spark',
+    goldValue?: number,
+    bonusGems?: number
+  ) => void;
   addGold: (team: Team, amount: number) => void;
   onKill: (killerTeam: Team, victim: BattleUnit, headshot: boolean) => void;
   onBanner: (text: string, color?: string) => void;
@@ -45,6 +52,10 @@ export interface CombatContext {
   setGlobalBuff: (team: Team, buff: 'minerHustle' | 'trainingHaste' | 'archidonRain' | 'healAll', duration: number) => void;
   getStatueModel: (team: Team) => string;
   nextProjectileId: () => number;
+  endlessMutator?: string;
+  endlessBlessings?: Record<string, number>;
+  endlessSilverCoating?: boolean;
+  onGainEndlessEnergy?: (amount: number) => void;
 }
 
 export type DamageCause =
@@ -117,11 +128,11 @@ export function spawnParticles(
     color = '#f0c45d';
   }
   const MAX_PARTICLES = 220;
-  const available = Math.max(0, MAX_PARTICLES - ctx.particles.length);
-  if (available === 0 && ctx.particles.length > 0) {
-    ctx.particles.splice(0, Math.min(count, ctx.particles.length));
-  }
   const actualCount = Math.min(count, 24);
+  if (ctx.particles.length + actualCount > MAX_PARTICLES) {
+    const excess = ctx.particles.length + actualCount - MAX_PARTICLES;
+    ctx.particles.splice(0, Math.min(excess, ctx.particles.length));
+  }
   for (let i = 0; i < actualCount; i++) {
     const angle = Math.random() * Math.PI * 2;
     const speed = (0.3 + Math.random() * 0.85) * spread;
@@ -226,6 +237,37 @@ export function applyDamageToUnit(
           : 1.5;
       dmg *= backstabMult;
     }
+  }
+
+  // Endless Deads player blessings & mutator offensive/defensive scaling
+  if (ctx.endlessBlessings && attacker?.team === 'player' && !opts.fromSkinProc && rawDamage > 0) {
+    const valorStacks = ctx.endlessBlessings.order_valor || 0;
+    if (valorStacks > 0) {
+      dmg *= 1 + valorStacks * 0.12;
+    }
+  }
+  if (ctx.endlessSilverCoating && attacker?.team === 'player' && targetStats.isDead && !opts.fromSkinProc && rawDamage > 0) {
+    dmg *= 1.25;
+  }
+  if (
+    ctx.endlessBlessings &&
+    attacker?.team === 'player' &&
+    target.team === 'enemy' &&
+    targetStats.isDead &&
+    !opts.fromSkinProc &&
+    rawDamage > 0
+  ) {
+    const pierceStacks = ctx.endlessBlessings.sun_piercer || 0;
+    if (pierceStacks > 0) {
+      const bonusTrue = Math.min(450 * pierceStacks, Math.round(target.maxHp * 0.025 * pierceStacks));
+      dmg += bonusTrue;
+    }
+  }
+  if (ctx.endlessMutator === 'eclipse_frenzy' && attacker?.team === 'player' && opts.isRanged && !opts.fromSkinProc) {
+    dmg *= 1.2;
+  }
+  if (target.endlessAffix === 'armored' && opts.isRanged && !opts.isMagic && rawDamage > 0) {
+    dmg *= 0.72;
   }
 
   // Official SW:L Headshot bonus (~3.0x normal Archidon; ~1.65x Golden Archidon so it hits ~57-75!)
@@ -349,11 +391,11 @@ export function applyDamageToUnit(
       target.x + hitPushDir * 4,
       target.y,
       bloodZ,
-      opts.isHeadshot ? 13 : isHeavyBlow ? 8 : 5,
+      opts.isHeadshot ? 14 : isHeavyBlow ? 9 : 5,
       'blood',
       bloodColor,
-      opts.isHeadshot ? 175 : isHeavyBlow ? 135 : 100,
-      opts.isHeadshot ? 4.5 : isHeavyBlow ? 3.7 : 3.0,
+      opts.isHeadshot ? 185 : isHeavyBlow ? 145 : 100,
+      opts.isHeadshot ? 4.6 : isHeavyBlow ? 3.8 : 3.0,
       0.56
     );
     // Crisp kinetic impact sparks on heavy melee / backstab / piercing strikes
@@ -363,13 +405,33 @@ export function applyDamageToUnit(
         target.x - hitPushDir * 5,
         target.y,
         bloodZ + 2,
-        opts.isHeadshot ? 7 : 5,
+        opts.isHeadshot ? 8 : 5,
         'spark',
         opts.isHeadshot ? '#fff078' : isBackstab ? '#ffbe55' : '#fff4d2',
-        150,
-        3.2,
+        160,
+        3.3,
         0.28
       );
+    }
+    // Calibrated hitstop & camera micro-punch for crisp User-Controlled impact feel (打擊感)!
+    if (attacker && attacker.isUserControlled && !opts.fromSkinProc) {
+      if (opts.isHeadshot) {
+        ctx.onHitStop?.(0.036);
+        ctx.shakeCamera(4.2);
+      } else if (opts.deathCause === 'giant_smash' || opts.deathCause === 'earthquake') {
+        ctx.onHitStop?.(0.038);
+        ctx.shakeCamera(6.2);
+      } else if (opts.deathCause === 'spear') {
+        ctx.onHitStop?.(0.028);
+        ctx.shakeCamera(3.4);
+      } else if (isBackstab || (attacker.attackVariant === 2 && !opts.isRanged)) {
+        ctx.onHitStop?.(0.022);
+        ctx.shakeCamera(2.6);
+      } else if (isHeavyBlow) {
+        ctx.shakeCamera(1.6);
+      }
+    } else if (opts.deathCause === 'giant_smash' && dmg >= 80) {
+      ctx.shakeCamera(3.0);
     }
     if (ctx.bloodEnabled && (opts.isHeadshot || dmg >= 20 || target.hp <= 0)) {
       ctx.addGroundDecal({
@@ -472,6 +534,35 @@ export function applyDamageToUnit(
       }
     }
 
+    // Endless Deads Vampiric Edge blessing & Blood Rain mutator: melee lifesteal for allied troops!
+    if (attacker.team === 'player' && !opts.isRanged && !opts.isMagic && dmg > 0 && attacker.hp > 0) {
+      const lsPct =
+        (ctx.endlessBlessings?.vampiric_edge || 0) * 0.12 +
+        (ctx.endlessMutator === 'blood_rain' ? 0.15 : 0);
+      if (lsPct > 0) {
+        const lsHeal = Math.max(1, Math.round(dmg * lsPct));
+        attacker.hp = Math.min(attacker.maxHp, attacker.hp + lsHeal);
+        if (Math.random() < 0.35) {
+          spawnParticles(ctx, attacker.x, attacker.y, 24, 2, 'circle', '#ff5274', 35, 2.6, 0.3);
+        }
+      }
+    }
+
+    // Endless Deads Frost Runes blessing: arrows & magic blasts chill zombies
+    if (
+      attacker.team === 'player' &&
+      (opts.isRanged || opts.isMagic) &&
+      (ctx.endlessBlessings?.frost_runes || 0) > 0 &&
+      target.team === 'enemy' &&
+      target.hp > 0
+    ) {
+      const chance = Math.min(0.55, (ctx.endlessBlessings?.frost_runes || 0) * 0.28);
+      if (Math.random() < chance) {
+        target.slowTimer = Math.max(target.slowTimer, 2.6);
+        spawnParticles(ctx, target.x, target.y, 22 * scale, 2, 'ice', '#a8f0ff', 45, 2.8, 0.3);
+      }
+    }
+
     // Official SW:L Voltaic skin:
     // - Player non-UC units build charge & HOLD at 100 until User Controlled (only enemy AI auto-releases at 100!)
     // - Splash 10% ONLY when consuming built-up Voltaic Charge (charge > 0)!
@@ -497,6 +588,32 @@ export function applyDamageToUnit(
     }
   }
 
+  // Bonus Tactical Support Energy on player headshots
+  if (opts.isHeadshot && attacker?.team === 'player' && target.team === 'enemy' && dmg > 0) {
+    ctx.onGainEndlessEnergy?.(4);
+  }
+
+  // Endless Deads Executioner's Verdict: execute low-HP non-boss zombies cleanly without crawling!
+  let executedByBlessing = false;
+  if (
+    target.hp > 0 &&
+    target.team === 'enemy' &&
+    targetStats.isDead &&
+    !target.isChampion &&
+    targetStats.role !== 'boss' &&
+    attacker?.team === 'player' &&
+    (ctx.endlessBlessings?.executioner || 0) > 0
+  ) {
+    const execStacks = ctx.endlessBlessings?.executioner || 0;
+    const threshold = execStacks >= 2 ? 0.3 : 0.18;
+    if (target.hp <= target.maxHp * threshold) {
+      target.hp = 0;
+      executedByBlessing = true;
+      addFloatingText(ctx, target.x, target.y, 56 * scale, 'EXECUTE!', '#ff7676', 1.15, 0.9);
+      spawnParticles(ctx, target.x, target.y, 28 * scale, 10, 'spark', '#ffe078', 150, 3.8, 0.4);
+    }
+  }
+
   // Death check
   if (target.hp <= 0) {
     const strikeFromFront =
@@ -505,7 +622,7 @@ export function applyDamageToUnit(
         : attacker
         ? Math.sign(attacker.x - target.x) === target.facing
         : true;
-    handleUnitDeath(ctx, target, attacker, Boolean(opts.isHeadshot), {
+    handleUnitDeath(ctx, target, attacker, Boolean(opts.isHeadshot) || executedByBlessing, {
       deathCause: opts.deathCause,
       strikeFromFront,
       hitDir: hitPushDir,
@@ -961,9 +1078,9 @@ export function handleUnitDeath(
     }
   }
 
-  // SW:L Pouncer Dead immediately resets pounce cooldown when its target dies!
+  // SW:L Pouncer Dead halves remaining pounce cooldown on kill (min 1.6s prevents infinite backline stun-locks!)
   if (killer && killer.type === 'pouncer_dead' && killer.state !== 'dead') {
-    killer.pounceCooldown = 0;
+    killer.pounceCooldown = Math.max(1.6, killer.pounceCooldown * 0.45);
   }
 
   if (killer) {
@@ -972,17 +1089,19 @@ export function handleUnitDeath(
     ctx.onKill(victim.team === 'player' ? 'enemy' : 'player', victim, isHeadshot);
   }
 
-  // Pyroblaze skin death explosion OR stacked pyro tags chain explosion!
-  const visited = new Set<number>([victim.id]);
-  if (unitHasSkin(victim, 'pyroblaze')) {
-    const dmg = stats.role === 'giant' || stats.role === 'boss' ? 160 : 65;
-    triggerPyroExplosion(ctx, victim.team, victim.x, victim.y, 125, dmg, visited);
-  }
-  if (victim.pyroTags > 0) {
-    const tags = victim.pyroTags;
-    victim.pyroTags = 0;
-    const enemyOfVictim: Team = victim.team === 'player' ? 'enemy' : 'player';
-    triggerPyroExplosion(ctx, enemyOfVictim, victim.x, victim.y, 115, 36 * tags, visited);
+  // Pyroblaze skin death explosion OR stacked pyro tags chain explosion (lazy Set allocation!)
+  if (unitHasSkin(victim, 'pyroblaze') || victim.pyroTags > 0) {
+    const visited = new Set<number>([victim.id]);
+    if (unitHasSkin(victim, 'pyroblaze')) {
+      const dmg = stats.role === 'giant' || stats.role === 'boss' ? 160 : 65;
+      triggerPyroExplosion(ctx, victim.team, victim.x, victim.y, 125, dmg, visited);
+    }
+    if (victim.pyroTags > 0) {
+      const tags = victim.pyroTags;
+      victim.pyroTags = 0;
+      const enemyOfVictim: Team = victim.team === 'player' ? 'enemy' : 'player';
+      triggerPyroExplosion(ctx, enemyOfVictim, victim.x, victim.y, 115, 36 * tags, visited);
+    }
   }
 
   // Salvage skin: BOTH dying Salvage units AND UC Salvage kills drop scaled 20g scrap!
@@ -996,6 +1115,125 @@ export function handleUnitDeath(
     const drops = getSalvageScrapDrops(victim.type);
     for (let i = 0; i < drops; i++) {
       ctx.spawnScrap(victim.x + (Math.random() - 0.5) * 50, victim.y, 20);
+    }
+  }
+
+  // Endless Deads: Treasure Zombie loot explosion, Volatile acid blast, Toxic antidote & Necrotic Frost shatter!
+  if (victim.team === 'enemy' && ctx.spawnLootPickup) {
+    if (victim.endlessAffix === 'treasure') {
+      ctx.spawnLootPickup(victim.x - 24, victim.y, 'gold_chest', 180, 0);
+      ctx.spawnLootPickup(victim.x + 12, victim.y, 'heal_orb', 0, 0);
+      ctx.spawnLootPickup(victim.x + 38, victim.y, Math.random() < 0.5 ? 'rage_scroll' : 'magikill_spark', 0, 0);
+      ctx.spawnLootPickup(victim.x - 4, victim.y, 'relic_gem', 120, 5);
+      spawnParticles(ctx, victim.x, victim.y, 28, 16, 'gold', '#ffe84d', 185, 4.8, 0.72);
+      addFloatingText(ctx, victim.x, victim.y, 64, 'JACKPOT!', '#ffe44d', 1.35, 1.15);
+      soundEngine.playVictory();
+    } else if (victim.isChampion) {
+      ctx.spawnLootPickup(victim.x - 16, victim.y, 'gold_chest', 220, 0);
+      ctx.spawnLootPickup(victim.x + 20, victim.y, 'relic_gem', 120, 5);
+    } else if (ctx.endlessMutator === 'toxic_fog' && victim.type === 'toxic_dead' && Math.random() < 0.32) {
+      ctx.spawnLootPickup(victim.x, victim.y, 'heal_orb', 0, 0);
+    } else if (Math.random() < 0.045) {
+      const roll = Math.random();
+      ctx.spawnLootPickup(
+        victim.x,
+        victim.y,
+        roll < 0.42 ? 'gold_chest' : roll < 0.74 ? 'heal_orb' : roll < 0.9 ? 'rage_scroll' : 'magikill_spark',
+        roll < 0.42 ? 95 : 0,
+        0
+      );
+    }
+  }
+  if (victim.team === 'enemy' && victim.endlessAffix === 'banner_bearer') {
+    victim.endlessAffix = undefined;
+    soundEngine.playWarHorn('reinforce');
+    ctx.shakeCamera(6.5);
+    ctx.onGainEndlessEnergy?.(18);
+    ctx.spawnLootPickup?.(victim.x, victim.y, 'gold_chest', 120, 0);
+    addFloatingText(ctx, victim.x, victim.y, 62, 'BANNER DOWN!', '#d99bff', 1.2, 1.05);
+    ctx.particles.push({
+      x: victim.x,
+      y: victim.y,
+      z: 20,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      size: 260,
+      color: '#d99bff',
+      alpha: 0.9,
+      life: 0.5,
+      maxLife: 0.5,
+      gravity: 0,
+      kind: 'ring',
+    });
+    spawnParticles(ctx, victim.x, victim.y, 32, 14, 'spark', '#ffe888', 175, 4.2, 0.55);
+    for (let i = 0; i < ctx.units.length; i++) {
+      const u = ctx.units[i];
+      if (u.state === 'dead' || u.state === 'garrisoned') continue;
+      if (Math.abs(u.x - victim.x) <= 260) {
+        if (u.team === 'enemy') {
+          u.stunTimer = Math.max(u.stunTimer, 2.2);
+          u.slowTimer = Math.max(u.slowTimer, 3.2);
+        } else {
+          u.hp = Math.min(u.maxHp, u.hp + 60);
+        }
+      }
+    }
+  }
+  if (victim.team === 'enemy' && victim.endlessAffix === 'volatile') {
+    victim.endlessAffix = undefined; // prevent re-triggering
+    ctx.particles.push({
+      x: victim.x,
+      y: victim.y,
+      z: 18,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      size: 112,
+      color: '#a3ff38',
+      alpha: 0.9,
+      life: 0.4,
+      maxLife: 0.4,
+      gravity: 0,
+      kind: 'ring',
+    });
+    spawnParticles(ctx, victim.x, victim.y, 24, 14, 'spark', '#b6ff38', 165, 4.4, 0.55);
+    addFloatingText(ctx, victim.x, victim.y, 58, 'BOOM!', '#b6ff38', 1.25, 0.85);
+    ctx.shakeCamera(4.5);
+    for (let i = 0; i < ctx.units.length; i++) {
+      const other = ctx.units[i];
+      if (other.id === victim.id || other.state === 'dead' || other.state === 'garrisoned') continue;
+      if (Math.abs(other.x - victim.x) <= 108) {
+        const hitDmg = other.team === 'enemy' ? 95 : 22;
+        applyDamageToUnit(ctx, null, other, hitDmg, {
+          isMagic: true,
+          fromSkinProc: true,
+          knockback: other.team === 'enemy' ? 120 : 55,
+          knockbackDir: other.x >= victim.x ? 1 : -1,
+          deathCause: 'pyro',
+        });
+      }
+    }
+  }
+  if (
+    victim.team === 'enemy' &&
+    ctx.endlessMutator === 'necrotic_frost' &&
+    (victim.slowTimer > 0 || victim.freezeTimer > 0)
+  ) {
+    victim.slowTimer = 0;
+    victim.freezeTimer = 0;
+    spawnParticles(ctx, victim.x, victim.y, 24, 10, 'ice', '#b0f4ff', 145, 4.2, 0.5);
+    for (let i = 0; i < ctx.units.length; i++) {
+      const other = ctx.units[i];
+      if (other.team !== 'enemy' || other.id === victim.id || other.state === 'dead' || other.state === 'garrisoned') continue;
+      if (Math.abs(other.x - victim.x) <= 88) {
+        other.slowTimer = Math.max(other.slowTimer, 2.0);
+        applyDamageToUnit(ctx, null, other, 38, {
+          isMagic: true,
+          fromSkinProc: true,
+          deathCause: 'shock',
+        });
+      }
     }
   }
 

@@ -7,7 +7,11 @@ import {
   SkinId,
   UnitType,
 } from '../types/game';
-import { generateEndlessDeadsWaves } from '../data/missions';
+import {
+  generateEndlessDeadsWaves,
+  getEndlessDifficultyMultipliers,
+  getEndlessSpeartonDeadBaseHp,
+} from '../data/missions';
 import { computeUnitEffectiveStats, createUpgradesAtTier } from '../data/units';
 
 export interface EndlessSkipEvaluation {
@@ -20,6 +24,7 @@ export interface EndlessSkipEvaluation {
   combatUnitCount: number;
   minCombatUnits: number;
   remainingEnemies: number;
+  allWavesSpawned?: boolean;
   reasonKey: 'ready' | 'no_army' | 'low_power';
 }
 
@@ -140,13 +145,13 @@ function computeScaledEnemyWaveStats(
   enemyUpgrades: ArmoryUpgrades
 ): { hp: number; damage: number; attackCooldown: number } {
   const eff = computeUnitEffectiveStats(type, enemyUpgrades, 'classic', false);
-  const baseHp = type === 'spearton_dead' ? 2000 : eff.hp;
-  const diffMult = difficulty === 'insane' ? 1.6 : difficulty === 'hard' ? 1.3 : 1.0;
+  const baseHp = type === 'spearton_dead' ? getEndlessSpeartonDeadBaseHp(night) : eff.hp;
+  const { hpMult, dmgMult } = getEndlessDifficultyMultipliers(difficulty);
   const nightHpMult = 1 + (night - 1) * 0.12;
   const nightDmgMult = 1 + (night - 1) * 0.08;
   return {
-    hp: Math.round(baseHp * diffMult * nightHpMult),
-    damage: eff.damage * diffMult * nightDmgMult,
+    hp: Math.round(baseHp * hpMult * nightHpMult),
+    damage: eff.damage * dmgMult * nightDmgMult,
     attackCooldown: eff.attackCooldown,
   };
 }
@@ -278,6 +283,7 @@ export function evaluateEndlessSkipFromBattle(params: {
   playerStatueModel: string;
   playerStatueHp: number;
   playerBarricadeHp: number;
+  queuedEnemies?: { type: UnitType; isChampion?: boolean }[];
 }): EndlessSkipEvaluation {
   const {
     night,
@@ -290,6 +296,7 @@ export function evaluateEndlessSkipFromBattle(params: {
     playerStatueModel,
     playerStatueHp,
     playerBarricadeHp,
+    queuedEnemies,
   } = params;
 
   const isGiantStatue = playerStatueModel === 'giant';
@@ -363,9 +370,21 @@ export function evaluateEndlessSkipFromBattle(params: {
     );
   }
 
-  const { enemyPower, remainingEnemies } = computeWavesThreat(waves, night, difficulty, liveEnemies);
-
-  return finalizeEvaluation(
+  const allWaves = queuedEnemies && queuedEnemies.length > 0
+    ? [
+        ...waves,
+        {
+          time: 0,
+          spawned: false,
+          units: queuedEnemies.reduce<Partial<Record<UnitType, number>>>((acc, item) => {
+            acc[item.type] = (acc[item.type] || 0) + 1;
+            return acc;
+          }, {}),
+        },
+      ]
+    : waves;
+  const { enemyPower, remainingEnemies } = computeWavesThreat(allWaves, night, difficulty, liveEnemies);
+  const res = finalizeEvaluation(
     night,
     rawArmyPower,
     hasFrontline,
@@ -377,13 +396,14 @@ export function evaluateEndlessSkipFromBattle(params: {
     enemyPower,
     remainingEnemies
   );
+  res.allWavesSpawned = waves.every((w) => w.spawned);
+  return res;
 }
 
 export function evaluateEndlessSkipFromSave(save: GlobalSaveData): EndlessSkipEvaluation {
   const es = save.endlessSave;
   const night = es.night || 1;
   const isGiantStatue = save.equippedStatueModel === 'giant';
-  const fullHealTonight = night > 1 && night % 5 === 0;
 
   let rawArmyPower = 0;
   let combatUnitCount = 0;
@@ -394,7 +414,7 @@ export function evaluateEndlessSkipFromSave(save: GlobalSaveData): EndlessSkipEv
     const type = savedUnit.type;
     const skin = savedUnit.skin || (save.equippedSkins as Partial<Record<UnitType, SkinId>>)[type] || 'classic';
     const eff = computeUnitEffectiveStats(type, es.upgrades, skin, isGiantStatue);
-    const hpRatio = fullHealTonight ? 1 : Math.min(1, Math.max(0.05, savedUnit.hpRatio ?? 1));
+    const hpRatio = es.barricadeActiveTonight ? 1 : Math.min(1, Math.max(0.05, savedUnit.hpRatio ?? 1));
     if (type !== 'miner' && type !== 'minion') {
       combatUnitCount += 1;
     }
@@ -433,7 +453,7 @@ export function evaluateEndlessSkipFromSave(save: GlobalSaveData): EndlessSkipEv
   const { enemyPower, remainingEnemies } = computeWavesThreat(waves, night, es.difficulty);
   const barricadeHp = es.barricadeActiveTonight ? es.barricadeHp || 0 : 0;
 
-  return finalizeEvaluation(
+  const res = finalizeEvaluation(
     night,
     rawArmyPower,
     hasFrontline,
@@ -445,4 +465,6 @@ export function evaluateEndlessSkipFromSave(save: GlobalSaveData): EndlessSkipEv
     enemyPower,
     remainingEnemies
   );
+  res.allWavesSpawned = false;
+  return res;
 }

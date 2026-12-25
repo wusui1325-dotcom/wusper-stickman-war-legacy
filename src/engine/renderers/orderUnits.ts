@@ -12,6 +12,7 @@ import {
   smoothstep,
 } from './kinematics';
 import { smoothArmsPose } from './poseRig';
+import { drawRadialGlow } from './perfCache';
 import { drawSingleStuckArrow } from './vfx';
 
 // ============================================================================
@@ -523,15 +524,15 @@ export function drawMinerArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArm
     let backBend: 1 | -1 = -1;
 
     if (isChopping) {
-      // Two-handed heavy overhead pickaxe swing (in shoulder-relative coords, rotated cleanly!)
+      // Two-handed heavy overhead pickaxe swing (hoists clear above & behind head on windup!)
       const rot = swingAngle - impactShudder;
       const cosR = Math.cos(rot);
       const sinR = Math.sin(rot);
-      targetBackX = sx + 2 + (12.5 * cosR - 4.5 * sinR);
-      targetBackY = sy + 2 + (12.5 * sinR + 4.5 * cosR);
-      targetFrontX = sx + 2 + (15.5 * cosR - 1.5 * sinR);
-      targetFrontY = sy + 2 + (15.5 * sinR + 1.5 * cosR);
-      targetPickRot = rot + 0.16;
+      targetBackX = sx + 1 + (13.0 * cosR - 5.5 * sinR);
+      targetBackY = sy - 1 + (13.0 * sinR + 5.5 * cosR);
+      targetFrontX = sx + 2 + (16.5 * cosR - 2.5 * sinR);
+      targetFrontY = sy - 1 + (16.5 * sinR + 2.5 * cosR);
+      targetPickRot = rot + 0.08;
       backBend = 1;
     } else if (depositP > 0) {
       const heave = Math.sin(depositP * Math.PI);
@@ -546,13 +547,13 @@ export function drawMinerArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArm
       const breathDrift = Math.sin(rig.breathPhase) * 0.7;
       targetBackX = sx - 10 + walkCycle * (2.4 + run * 4.2) + (isReturning ? 2.5 : 0);
       targetBackY = sy + 18 - run * loco * 4.5 + Math.abs(walkCycle) * (1.2 + run * 2.0);
-      targetFrontX = sx + 11.5 + walkCycle * (1.8 + run * 3.8);
+      targetFrontX = sx + 12.5 + walkCycle * (1.8 + run * 3.8);
       targetFrontY = sy + 11.5 - ucSaluteP * 11 - run * loco * 2.8 + breathDrift;
       targetPickRot =
-        -0.78 -
+        -0.68 -
         ucSaluteP * 0.42 +
-        run * loco * 0.34 +
-        walkCycle * (0.11 + run * 0.18) +
+        run * loco * 0.28 +
+        walkCycle * (0.10 + run * 0.16) +
         Math.sin(rig.breathPhase) * 0.03 * (1 - loco);
       backBend = -1;
     }
@@ -569,7 +570,9 @@ export function drawMinerArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArm
       isChopping ? 36 : 18
     );
 
+    ctx.strokeStyle = args.backBodyColor || args.bodyColor;
     drawIKArm(ctx, sx - 1, sy + 2, arms.backHandX, arms.backHandY, upperArm, foreArm, backBend);
+    ctx.strokeStyle = args.bodyColor;
     drawIKArm(ctx, sx + 2, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
     drawPickaxeAtHand(
       arms.frontHandX,
@@ -652,36 +655,35 @@ export function drawArchidonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
         ? '#ff7b1a'
         : '#101010';
 
-    // Blend seamlessly between relaxed carry pose (aimBlend = 0) and full aiming pose (aimBlend = 1)!
-    const carrySway = walkCycle * (0.07 + rig.runBlend * 0.08);
-    const carryBowX = 9.5 + walkCycle * (1.8 + rig.runBlend * 2.2);
-    const carryBowY = 9.5 - ucSaluteP * 9 + Math.sin(rig.breathPhase) * 0.6;
-    const carryBackX = -4 - walkCycle * (4.2 + rig.runBlend * 3.5);
-    const carryBackY = 15.5 - rig.runBlend * rig.locoBlend * 3.2;
-    const carryRot = 0.16 + carrySway - ucSaluteP * 0.32;
+    // Blend seamlessly between poised upright carry (aimBlend = 0) and full aiming pose (aimBlend = 1)!
+    const carrySway = walkCycle * (0.06 + rig.runBlend * 0.08);
+    const carryBowX = 12.8 + walkCycle * (1.8 + rig.runBlend * 2.2);
+    const carryBowY = 5.5 - ucSaluteP * 9 + Math.sin(rig.breathPhase) * 0.6;
+    const carryBackX = -5.5 - walkCycle * (4.0 + rig.runBlend * 3.5);
+    const carryBackY = 16.5 - rig.runBlend * rig.locoBlend * 2.8;
+    const carryRot = 0.04 + carrySway - ucSaluteP * 0.32;
 
     const targetAimRot = -(u.aimAngle ?? 0.12) + recoilKick;
     const blendedRot = lerp(carryRot, targetAimRot, smoothstep(aimBlend));
-    const bowLocalX = lerp(carryBowX, 18.2, smoothstep(aimBlend));
+    const bowLocalX = lerp(carryBowX, 18.8, smoothstep(aimBlend));
     const bowLocalY = lerp(carryBowY, -1.0 + fullTensionTremor, smoothstep(aimBlend));
 
-    let aimBackX = 8.2 - drawBack;
+    let aimBackX = 7.8 - drawBack;
     let aimBackY = -1.0 + fullTensionTremor;
     let backElbowBend: 1 | -1 = 1;
     if (isReachingQuiver) {
-      aimBackX = lerp(6, -11.5, quiverCurve);
-      aimBackY = lerp(-1, -11.5, quiverCurve);
+      aimBackX = lerp(5, -9.5, quiverCurve);
+      aimBackY = lerp(-1, -10.5, quiverCurve);
       backElbowBend = -1;
     } else if (isStringTwang) {
-      // Crisp follow-through snap backward past cheek on arrow release!
       const twP = (ap - 0.44) / 0.16;
       aimBackX = lerp(-4.5, 4.5, easeOutCubic(twP));
-      aimBackY = -2.2 - Math.sin(twP * Math.PI) * 2.0;
+      aimBackY = -2.0 - Math.sin(twP * Math.PI) * 1.8;
     }
 
     const backLocalX = lerp(carryBackX, aimBackX, smoothstep(aimBlend));
     const backLocalY = lerp(carryBackY, aimBackY, smoothstep(aimBlend));
-    if (aimBlend < 0.35) backElbowBend = -1;
+    if (aimBlend < 0.35) backElbowBend = 1;
 
     const arms = smoothArmsPose(
       rig,
@@ -700,11 +702,13 @@ export function drawArchidonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
     ctx.translate(sx, sy + 2);
     ctx.rotate(arms.weaponRot);
 
-    // Front bow arm gripping bow handle cleanly
-    drawIKArm(ctx, 0, 0, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
-
     // Back drawing / nocking / counterbalance arm
+    ctx.strokeStyle = args.backBodyColor || args.bodyColor;
     drawIKArm(ctx, 0, 0, arms.backHandX, arms.backHandY, upperArm, foreArm, backElbowBend);
+
+    // Front bow arm gripping bow handle cleanly
+    ctx.strokeStyle = args.bodyColor;
+    drawIKArm(ctx, 0, 0, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
 
     // Deep curved SW:L bow matching archidon_full.png (~52px tip-to-tip) flexing realistically under draw!
     const gripX = arms.frontHandX;
@@ -920,9 +924,9 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
     targetShieldRot = -fT * 0.20 + recoilRot;
   } else {
     // Continuous smooth blend across Idle <-> Walk <-> Charge Run <-> Shield Wall <-> Overhead Testudo!
-    const idleWalkShX = sx + lerp(4.5 + walkCycle * 1.1, 9.0 + walkCycle * 2.6, run * loco);
-    const idleWalkShY = sy + lerp(11.0 + Math.abs(walkCycle) * 0.9, 10.4 + Math.abs(walkCycle) * 1.8, run * loco);
-    const idleWalkRot = lerp(walkCycle * 0.035, 0.18 + walkCycle * 0.07, run * loco);
+    const idleWalkShX = sx + lerp(6.8 + walkCycle * 1.1, 10.2 + walkCycle * 2.4, run * loco);
+    const idleWalkShY = sy + lerp(11.8 + Math.abs(walkCycle) * 0.9, 10.8 + Math.abs(walkCycle) * 1.6, run * loco);
+    const idleWalkRot = lerp(walkCycle * 0.035, 0.16 + walkCycle * 0.06, run * loco);
 
     const openAtk = isNormalAttacking ? Math.sin(ap * Math.PI) : 0;
     const freeShX = idleWalkShX - openAtk * 7.0;
@@ -932,7 +936,7 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
     const blockStepBob = loco * Math.abs(walkCycle) * 1.7;
     const blockAtkBrace = isBlockAttacking ? Math.sin(ap * Math.PI) * 1.8 : 0;
     const wallX = sx + 16.5 - blockAtkBrace;
-    const wallY = sy + 4.4 + blockStepBob;
+    const wallY = sy + 4.8 + blockStepBob;
     const roofX = headX + 3.5;
     const roofY = headY - 17.5 + blockStepBob * 0.5;
     const blkShX = lerp(wallX, roofX, overheadBlend);
@@ -945,7 +949,7 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
   }
 
   // ---- 3. SMOOTH WEAPON HAND TARGETS (SPEAR / IMPALE-FLING / THROW / KOPIS) ----
-  let targetHandX = 16.5;
+  let targetHandX = 15.5;
   let targetHandY = 4.0;
   let targetWeaponRot = 0;
   let elbowBend: 1 | -1 = 1;
@@ -954,18 +958,18 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
   if (spearThrowActive) {
     if (safeThrowP < 0.44) {
       const t = smoothstep(safeThrowP / 0.44);
-      targetHandX = lerp(15, -15.5, t);
-      targetHandY = lerp(1, -15.5, t);
+      targetHandX = lerp(15, -14.5, t);
+      targetHandY = lerp(1, -14.5, t);
       targetWeaponRot = Math.PI * 0.44 * t;
     } else if (safeThrowP < 0.58) {
       const t = easeInQuad((safeThrowP - 0.44) / 0.14);
-      targetHandX = lerp(-15.5, 22.5, t);
-      targetHandY = lerp(-15.5, -5.0, t);
+      targetHandX = lerp(-14.5, 20.5, t);
+      targetHandY = lerp(-14.5, -4.5, t);
       targetWeaponRot = lerp(Math.PI * 0.44, Math.PI * 0.54, t);
     } else {
       const t = smoothstep((safeThrowP - 0.58) / 0.42);
-      targetHandX = lerp(22.5, 8.0, t);
-      targetHandY = lerp(-5.0, 12.5, t);
+      targetHandX = lerp(20.5, 8.0, t);
+      targetHandY = lerp(-4.5, 12.5, t);
       targetWeaponRot = Math.PI * 0.54;
     }
     elbowBend = -1;
@@ -973,49 +977,45 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
     if (isHeadbutt) {
       const flare =
         hbP < 0.26 ? smoothstep(hbP / 0.26) : hbP < 0.54 ? 1.0 : 1.0 - smoothstep((hbP - 0.54) / 0.46);
-      targetHandX = 15 - flare * 23.5;
-      targetHandY = 4 + flare * 8.5;
-      targetWeaponRot = -0.34 - flare * 0.44;
+      targetHandX = 15 - flare * 22.0;
+      targetHandY = 4 + flare * 8.0;
+      targetWeaponRot = -0.34 - flare * 0.42;
       elbowBend = 1;
     } else if (isFlinging) {
-      // IMPALE-LIFT & VIOLENT WHIP-FLING KILL ANIMATION (synced to victim launch at flingP ≈ 0.58!)
       if (flingP < 0.52) {
-        // Phase 1: Spear buried through victim, heaving UPWARD lifting victim off feet!
         const t = smoothstep(flingP / 0.52);
-        targetHandX = lerp(26, 29, t);
-        targetHandY = lerp(-3, -13.5, t);
+        targetHandX = lerp(19, 21.5, t);
+        targetHandY = lerp(-2, -11.5, t);
         targetWeaponRot = lerp(Math.PI * 0.48, Math.PI * 0.34, t);
         elbowBend = -1;
       } else if (flingP < 0.78) {
-        // Phase 2: VIOLENT UP-OUTWARD WHIP FLICK shaking the impaled corpse cleanly off the blade!
         const t = (flingP - 0.52) / 0.26;
         const flick = Math.sin(t * Math.PI);
-        targetHandX = lerp(29, 24, t) - flick * 7;
-        targetHandY = lerp(-13.5, -2, easeOutCubic(t)) - flick * 7;
-        targetWeaponRot = lerp(Math.PI * 0.34, Math.PI * 0.62, easeOutCubic(t)) - flick * 0.26;
+        targetHandX = lerp(21.5, 18.5, t) - flick * 5.5;
+        targetHandY = lerp(-11.5, -2, easeOutCubic(t)) - flick * 5.5;
+        targetWeaponRot = lerp(Math.PI * 0.34, Math.PI * 0.62, easeOutCubic(t)) - flick * 0.24;
         elbowBend = -1;
       } else {
-        // Phase 3: Crisp martial recovery back into poised spear guard
         const t = smoothstep((flingP - 0.78) / 0.22);
-        targetHandX = lerp(24, 16.5, t);
+        targetHandX = lerp(18.5, 15.5, t);
         targetHandY = lerp(-2, 4, t);
         targetWeaponRot = lerp(Math.PI * 0.62, 0.05, t);
         elbowBend = 1;
       }
     } else if (isThrusting) {
-      targetHandX = (isBlockAttacking ? 15 : 17) + jab;
-      targetHandY = (isBlockAttacking ? -8.5 : -5) + thrustHandYOff;
+      // Keep spear hand within authentic arm envelope (max 21.5px from shoulder -> crisp elbow snap, zero noodle!)
+      targetHandX = Math.min(21.5, (isBlockAttacking ? 12 : 12.5) + jab * 0.52);
+      targetHandY = (isBlockAttacking ? -6.5 : -3.5) + thrustHandYOff * 0.72;
       targetWeaponRot = Math.PI * 0.48 + thrustTilt;
       elbowBend = isLowLunge ? 1 : -1;
     } else {
-      // Smooth continuous blend across Idle <-> Walk <-> Charge Run <-> Shield Wall <-> Overhead Testudo!
-      const idleWalkX = 16.5 - haltTap * 5.2;
+      const idleWalkX = 15.5 - haltTap * 4.8;
       const idleWalkY = 4.0 - ucSaluteP * 11 - haltTap * 2 + walkCycle * 1.2 + Math.sin(rig.breathPhase) * 0.45;
       const idleWalkRot = walkCycle * 0.038 - haltTap * 0.18;
 
-      const runX = 14.5 - walkCycle * 4.2;
-      const runY = 6.2 + Math.abs(walkCycle) * 2.0;
-      const runRot = 0.60 + walkCycle * 0.09;
+      const runX = 14.2 - walkCycle * 3.8;
+      const runY = 6.2 + Math.abs(walkCycle) * 1.8;
+      const runRot = 0.60 + walkCycle * 0.08;
 
       const freeX = lerp(idleWalkX, runX, run * loco);
       const freeY = lerp(idleWalkY, runY, run * loco);
@@ -1023,7 +1023,7 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
 
       const stepBob = loco * walkCycle * 1.5;
       const blkX = 13.5 - overheadBlend * 2.5 + stepBob * 0.5;
-      const blkY = -7.5 + overheadBlend * 9.5 + Math.abs(stepBob) * 0.6;
+      const blkY = -7.0 + overheadBlend * 9.0 + Math.abs(stepBob) * 0.6;
       const blkRot = lerp(Math.PI * 0.46, 0.16, overheadBlend) + loco * walkCycle * 0.04;
 
       targetHandX = lerp(freeX, blkX, blk);
@@ -1034,13 +1034,13 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
   } else {
     // GREEK KOPIS SHORT-SWORD (post spear-throw) — silky transitions across all combat states!
     kopisMode = true;
-    targetHandX = 15 - haltTap * 3.5;
+    targetHandX = 14.8 - haltTap * 3.5;
     targetHandY = 2 - haltTap * 1.5;
     if (isHeadbutt) {
       const flare =
         hbP < 0.26 ? smoothstep(hbP / 0.26) : hbP < 0.54 ? 1.0 : 1.0 - smoothstep((hbP - 0.54) / 0.46);
       targetWeaponRot = 0.85 * flare;
-      targetHandX = 14 - flare * 18;
+      targetHandX = 14 - flare * 16;
       targetHandY = 3 + flare * 8;
     } else if (isBlockAttacking) {
       targetWeaponRot =
@@ -1049,12 +1049,10 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
           : ap < 0.54
           ? lerp(-0.92, 0.68, easeInQuad((ap - 0.28) / 0.26))
           : 0.68 * (1 - smoothstep((ap - 0.54) / 0.46));
-      targetHandX = 16;
-      targetHandY = -3;
+      targetHandX = 15.8;
+      targetHandY = -2.5;
     } else if (isThrusting) {
-      // 2 distinct Greek Kopis slash arcs!
       if (u.attackVariant === 1) {
-        // Rising curved gut-hook cut
         targetWeaponRot =
           ap < 0.28
             ? lerp(0.18, 1.12, smoothstep(ap / 0.28))
@@ -1070,7 +1068,7 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
         0.46 + walkCycle * 0.20,
         run * loco
       );
-      const freeX = lerp(15 - haltTap * 3.5, 14 - walkCycle * 3.4, run * loco);
+      const freeX = lerp(14.8 - haltTap * 3.5, 13.8 - walkCycle * 3.2, run * loco);
       const freeY = lerp(2 - haltTap * 1.5, 5.2, run * loco);
       const blkRot = -0.54 + loco * walkCycle * 0.06;
       targetWeaponRot = lerp(freeRot, blkRot, blk);
@@ -1094,7 +1092,8 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
     crisp
   );
 
-  // Back shield-gripping arm
+  // Back shield-gripping arm (subtle rear-limb depth shading!)
+  ctx.strokeStyle = args.backBodyColor || args.bodyColor;
   if (shieldRollActive) {
     const relaxHandX = sx + 5 + Math.sin(rollCycle * Math.PI) * 5;
     const relaxHandY = sy + 18;
@@ -1104,21 +1103,32 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
   } else {
     drawIKArm(ctx, sx - 2, sy + 3, arms.shieldX - 3, arms.shieldY, upperArm, foreArm, 1);
   }
+  ctx.strokeStyle = args.bodyColor;
 
   // Front weapon arm & weapon rendering
   ctx.save();
   ctx.translate(sx, sy + 2);
 
   if (kopisMode) {
+    const grip = drawIKArm(ctx, 0, 0, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
+    ctx.save();
+    ctx.translate(grip.ex, grip.ey);
     ctx.rotate(arms.weaponRot);
-    drawIKArm(ctx, 0, 0, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
+    ctx.translate(-14, -2);
     drawGreekKopisSword(ctx, visualSkin, isGoldUnit, accentColor);
+    ctx.restore();
     if (isThrusting && ap >= 0.28 && ap <= 0.66) {
-      ctx.strokeStyle = isGoldUnit ? 'rgba(255, 224, 96, 0.86)' : 'rgba(255, 250, 220, 0.76)';
-      ctx.lineWidth = isBlockAttacking ? 3.2 : 4.2;
-      ctx.beginPath();
-      ctx.arc(13, 1, isBlockAttacking ? 22 : 27, -1.3, 0.52);
-      ctx.stroke();
+      drawTaperedCrescentSmear(
+        ctx,
+        grip.ex - 4,
+        grip.ey,
+        isBlockAttacking ? 26 : 31,
+        15,
+        arms.weaponRot - 1.35,
+        arms.weaponRot + 0.15,
+        true,
+        isGoldUnit ? 'rgba(255, 224, 96, 0.86)' : 'rgba(255, 250, 220, 0.78)'
+      );
     }
     if (haltP > 0.25 && haltP < 0.78) {
       ctx.strokeStyle = '#fff3a8';
@@ -1146,12 +1156,12 @@ export function drawSpeartonArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
       ctx.lineWidth = isBlockAttacking ? 2.4 : 3.0;
       ctx.beginPath();
       ctx.moveTo(arms.frontHandX + 12, arms.frontHandY);
-      ctx.lineTo(arms.frontHandX + (isBlockAttacking ? 36 : 44), arms.frontHandY);
+      ctx.lineTo(arms.frontHandX + (isBlockAttacking ? 38 : 48), arms.frontHandY);
       ctx.stroke();
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.moveTo(arms.frontHandX + 16, arms.frontHandY - 3.5);
-      ctx.lineTo(arms.frontHandX + 36, arms.frontHandY - 3.5);
+      ctx.lineTo(arms.frontHandX + 40, arms.frontHandY - 3.5);
       ctx.stroke();
     }
 
@@ -1278,8 +1288,8 @@ export function drawMericArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArm
     const waveSin = u.state === 'attack' ? Math.sin(ap * Math.PI) : 0;
     const barrierLift = u.mericBarrierActive ? 5.5 + Math.sin(time * 5.2 + u.id) * 1.2 : 0;
     const waveRaise = waveSin * 15 + ucSaluteP * 8 + barrierLift;
-    const waveFwd = waveSin * 6.5 + walkCycle * 1.8 + (u.mericBarrierActive ? 2.5 : 0);
-    const targetTilt = waveSin * 0.17 + walkCycle * 0.032 + (u.mericBarrierActive ? 0.08 : 0);
+    const waveFwd = waveSin * 6.5 + walkCycle * 2.2 + (u.mericBarrierActive ? 2.5 : 0);
+    const targetTilt = waveSin * 0.17 + walkCycle * 0.048 + (u.mericBarrierActive ? 0.08 : 0);
 
     const targetHandX = sx + 12 + waveFwd;
     const targetHandY = -34.7 - waveRaise + Math.sin(rig.breathPhase) * 0.65;
@@ -1340,23 +1350,27 @@ export function drawMericArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArm
     const orbX = handX + Math.sin(staffTilt) * (-orbOffsetY);
     const orbY = handY + Math.cos(staffTilt) * orbOffsetY;
 
-    // Green & gold `+` healing cross sparkles on heal staff wave
+    // Cached green & gold `+` healing cross sparkles on heal staff wave
     if (u.state === 'attack' && ap >= 0.14 && ap <= 0.90) {
       const ht = (ap - 0.14) / 0.76;
-      ctx.save();
-      ctx.globalAlpha = Math.sin(ht * Math.PI);
-      const bloom = ctx.createRadialGradient(orbX, orbY, 2, orbX, orbY, 24);
-      bloom.addColorStop(0, 'rgba(255, 248, 160, 0.90)');
-      bloom.addColorStop(0.5, 'rgba(82, 242, 146, 0.52)');
-      bloom.addColorStop(1, 'rgba(82, 242, 146, 0)');
-      ctx.fillStyle = bloom;
-      ctx.beginPath();
-      ctx.arc(orbX, orbY, 24, 0, Math.PI * 2);
-      ctx.fill();
+      const prevAlpha = ctx.globalAlpha;
+      const bloomAlpha = Math.sin(ht * Math.PI);
+      drawRadialGlow(
+        ctx,
+        orbX,
+        orbY,
+        25,
+        'rgba(255, 248, 160, 0.90)',
+        'rgba(82, 242, 146, 0.52)',
+        'rgba(82, 242, 146, 0)',
+        0.5,
+        bloomAlpha
+      );
+      ctx.globalAlpha = prevAlpha * bloomAlpha;
       drawPlusCross(ctx, orbX + 9 + ht * 10, orbY - 7 - ht * 10, 5.2, '#42f584', '#105428');
       drawPlusCross(ctx, orbX - 7 - ht * 6, orbY - 11 - ht * 8, 4.2, '#ffe44d', '#735406');
       drawPlusCross(ctx, orbX + 14 + ht * 14, orbY + 5 - ht * 6, 3.8, '#5ef59b', '#105428');
-      ctx.restore();
+      ctx.globalAlpha = prevAlpha;
     }
     return;
   }
@@ -1441,12 +1455,16 @@ export function drawMagikillArms(ctx: CanvasRenderingContext2D, args: WeaponsAnd
   const staffTilt = arms.weaponRot;
   const effectiveRaise = Math.max(0, sy - 5 - upperHandY);
 
-  drawIKArm(ctx, sx, sy + 1, upperHandX, upperHandY, upperArm, foreArm, 1);
+  ctx.strokeStyle = args.backBodyColor || args.bodyColor;
   drawIKArm(ctx, sx - 2, sy + 4, lowerHandX, lowerHandY, upperArm, foreArm, 1);
+  ctx.strokeStyle = args.bodyColor;
+  drawIKArm(ctx, sx, sy + 1, upperHandX, upperHandY, upperArm, foreArm, 1);
 
   const staffButtY = -1 - effectiveRaise;
-  const staffTopX = upperHandX + 1;
-  const staffTopY = staffButtY - 70;
+  // Track true rotated staff tip along `staffTilt` so blast orbs stay locked onto the staff!
+  const localTopOffset = staffButtY - 66 - upperHandY;
+  const staffTopX = upperHandX - Math.sin(staffTilt) * localTopOffset + 1;
+  const staffTopY = upperHandY + Math.cos(staffTilt) * localTopOffset;
 
   const castColor =
     visualSkin === 'voltaic'
@@ -1756,7 +1774,9 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
       isThrusting || isFlinging ? 36 : 20
     );
 
+    ctx.strokeStyle = args.backBodyColor || args.bodyColor;
     drawIKArm(ctx, -3, 1, arms.shieldX - 2, arms.shieldY, upperArm, foreArm, 1);
+    ctx.strokeStyle = args.bodyColor;
     drawIKArm(ctx, 0, 0, arms.frontHandX, arms.frontHandY, upperArm, foreArm, elbowBend);
 
     const nSpearImg = getLoadedImage(ASSETS.equip.nativeSpear);
@@ -2186,54 +2206,61 @@ export function drawSwordFamilyArms(ctx: CanvasRenderingContext2D, args: Weapons
   const drawBladeAngle = isWristSpin ? targetBladeAngle : arms.weaponRot;
 
   // Back arm (naturally hangs/pumps/counterbalances, or reinforces grip during Parry / Leap / Two-hand attacks!)
+  ctx.strokeStyle = args.backBodyColor || args.bodyColor;
   drawIKArm(ctx, -2, 1.2, arms.backHandX, arms.backHandY, upperArm, foreArm, backElbowBend);
+  ctx.strokeStyle = args.bodyColor;
 
-  // ---- MULTI-LAYERED CRISP TAPERED CRESCENT SLASH SMEAR IN SHOULDER SPACE ----
+  // Front sword-wielding 2-bone IK arm directly in shoulder space!
+  const grip = drawIKArm(ctx, 0, 0, arms.frontHandX, arms.frontHandY, upperArm, foreArm, frontElbowBend);
+
+  // ---- MULTI-LAYERED CRISP TAPERED CRESCENT SLASH SMEAR LOCKED TO ACTUAL BLADE TIP! ----
   if (
-    (isSwordwrath && ((u.state === 'attack' && ap >= 0.28 && ap <= 0.62) || (u.state === 'leap' && ap >= 0.48 && ap <= 0.84))) ||
+    (isSwordwrath && ((u.state === 'attack' && ap >= 0.28 && ap <= 0.62) || (u.state === 'leap' && ap >= 0.48 && ap <= 84 / 100))) ||
     (isMinion && u.state === 'attack' && ap >= 0.28 && ap <= 0.62) ||
     (isClubman && u.state === 'attack' && ap >= 0.30 && ap <= 0.62)
   ) {
-    const smearR = isMinion ? 30 : isClubman ? 32 : 41 + u.weaponTier * 2.3;
-    const leadAngle = drawBladeAngle - Math.PI / 2;
-    const sweepSpan = u.state === 'leap' ? 1.68 : u.attackVariant === 2 ? 1.42 : isMinion ? 1.15 : 1.26;
+    const bladeLen = isMinion ? 25 : isClubman ? 26 : 33 + u.weaponTier * 1.9;
+    const tipX = grip.ex + Math.sin(drawBladeAngle) * bladeLen;
+    const tipY = grip.ey - Math.cos(drawBladeAngle) * bladeLen;
+    const pivotX = grip.ex * 0.42;
+    const pivotY = grip.ey * 0.42;
+    const smearR = Math.hypot(tipX - pivotX, tipY - pivotY) + 1.5;
+    const leadAngle = Math.atan2(tipY - pivotY, tipX - pivotX);
+    const sweepSpan = u.state === 'leap' ? 1.68 : u.attackVariant === 2 ? 1.42 : isMinion ? 1.15 : 1.24;
     const trailAngle = isUpwardSlash ? leadAngle + sweepSpan : leadAngle - sweepSpan;
     const smearColor = isMinion
       ? 'rgba(220, 226, 236, 0.64)'
       : isClubman
-      ? 'rgba(215, 185, 138, 0.48)'
+      ? 'rgba(215, 185, 138, 0.50)'
       : u.state === 'leap'
-      ? 'rgba(255, 232, 76, 0.90)'
+      ? 'rgba(255, 232, 76, 0.92)'
       : visualSkin === 'vamp'
-      ? 'rgba(53, 243, 255, 0.84)'
+      ? 'rgba(53, 243, 255, 0.86)'
       : visualSkin === 'voltaic'
-      ? 'rgba(77, 230, 255, 0.88)'
+      ? 'rgba(77, 230, 255, 0.90)'
       : visualSkin === 'pyroblaze' || visualSkin === 'lava'
-      ? 'rgba(255, 134, 28, 0.86)'
+      ? 'rgba(255, 134, 28, 0.88)'
       : u.rageTimer > 0
-      ? 'rgba(255, 48, 28, 0.88)'
+      ? 'rgba(255, 48, 28, 0.90)'
       : u.weaponTier >= 3
-      ? 'rgba(255, 224, 96, 0.84)'
-      : 'rgba(255, 252, 236, 0.76)';
+      ? 'rgba(255, 224, 96, 0.86)'
+      : 'rgba(255, 252, 236, 0.78)';
 
-    drawTaperedCrescentSmear(ctx, 4, 1, smearR, smearR * 0.54, trailAngle, leadAngle, !isUpwardSlash, smearColor);
+    drawTaperedCrescentSmear(ctx, pivotX, pivotY, smearR, Math.max(14, smearR * 0.54), trailAngle, leadAngle, !isUpwardSlash, smearColor);
     if (isSwordwrath) {
       drawTaperedCrescentSmear(
         ctx,
-        4,
-        1,
-        smearR + 1.5,
-        smearR * 0.86,
-        isUpwardSlash ? leadAngle + sweepSpan * 0.55 : leadAngle - sweepSpan * 0.55,
+        pivotX,
+        pivotY,
+        smearR + 1.2,
+        Math.max(18, smearR * 0.84),
+        isUpwardSlash ? leadAngle + sweepSpan * 0.52 : leadAngle - sweepSpan * 0.52,
         leadAngle,
         !isUpwardSlash,
-        'rgba(255, 255, 255, 0.64)'
+        'rgba(255, 255, 255, 0.68)'
       );
     }
   }
-
-  // Front sword-wielding 2-bone IK arm directly in shoulder space!
-  const grip = drawIKArm(ctx, 0, 0, arms.frontHandX, arms.frontHandY, upperArm, foreArm, frontElbowBend);
 
   if (isClubman) {
     drawClubmanClub(grip.ex, grip.ey, drawBladeAngle);

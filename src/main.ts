@@ -87,6 +87,7 @@ class StickWarApp {
   private selectedStageModal: StageConfig | null = null;
   private showSaveSlots = false;
   private showSettings = false;
+  private showWarCamp = false;
   private showPause = false;
   private skinsTab: 'units' | 'statues' = 'units';
   private selectedSkinUnit: OrderUnitType = 'spearton';
@@ -243,6 +244,22 @@ class StickWarApp {
             } else eng.queueUnit('player', unitType);
           }
           return;
+        }
+
+        // Endless Deads Tactical Support hotkeys: Z / X / C
+        if (eng.config.mode === 'endless_deads' && !e.repeat) {
+          if (e.code === 'KeyZ') {
+            eng.triggerEndlessSupport('solar_beam');
+            return;
+          }
+          if (e.code === 'KeyX') {
+            eng.triggerEndlessSupport('dawn_rally');
+            return;
+          }
+          if (e.code === 'KeyC') {
+            eng.triggerEndlessSupport('royal_airdrop');
+            return;
+          }
         }
 
         // Local 1v1 P2 hotkeys: 7/8/9/0/-/= (or Numpad 1-6) train enemy units; U/I/O set enemy command!
@@ -435,6 +452,12 @@ class StickWarApp {
         this.dragPointerId = null;
         if (moved < 14 && dt < 360) {
           this.camVelX = 0;
+          const s = eng.viewScale || 1;
+          const wx = e.clientX / s + eng.cameraX;
+          const wy = e.clientY / s;
+          if (eng.tryClickEndlessInteractive(wx, wy)) {
+            return;
+          }
           const hit = this.hitTestFriendlyUnit(e.clientX, e.clientY);
           if (hit) {
             eng.selectUnitForControl(hit.id);
@@ -672,11 +695,18 @@ class StickWarApp {
     const save = saveManager.data;
     const es = save.endlessSave;
     if (!es.active) return;
+    this.showWarCamp = false;
     this.prevMetaScreen = 'endless_hub';
     this.startBattle({
       mode: 'endless_deads',
       difficulty: es.difficulty,
+      language: save.language,
       endlessNight: es.night,
+      endlessBlessings: es.blessings ? [...es.blessings] : [],
+      endlessHeroicStandUsed: Boolean(es.heroicStandUsed),
+      endlessVeteranRank: es.veteranRank || 0,
+      endlessSilverCoating: Boolean(es.silverCoatingTonight),
+      endlessGriffonTonight: Boolean(es.griffonTonight),
       playerUpgrades: { ...es.upgrades },
       playerUnlockedUnits: [...ORDER_UNIT_LIST],
       playerEquippedSkins: { ...save.equippedSkins },
@@ -820,7 +850,12 @@ class StickWarApp {
     if (this.screen === 'endless_hub' && saveManager.data.endlessSave.active) {
       this.showSettings = false;
       this.launchEndlessNight();
-      this.engine?.releaseAllEndlessEnemies();
+      if (this.engine) {
+        this.engine.introPanTimer = 0;
+        this.engine.cameraX = 0;
+        this.engine.targetCameraX = 0;
+        this.engine.releaseAllEndlessEnemies();
+      }
     }
   }
 
@@ -1136,7 +1171,7 @@ class StickWarApp {
       html = `
         <div class="screen-full ${endlessActive ? 'swl-armory-screen is-endless-armory' : ''}">
           ${this.renderWoodenTopBar('modes', endlessActive ? `<div class="swl-wood-title-sign">${svgIcon('moon', 17)} ${t(UI_TEXT.endlessDeads, lang)} · Night ${save.endlessSave.night}</div>` : '')}
-          ${renderEndlessHubHTML(save, this.selectedArmoryKey, this.lastUpgradedKey)}
+          ${renderEndlessHubHTML(save, this.selectedArmoryKey, this.lastUpgradedKey, this.showWarCamp)}
         </div>
       `;
     } else if (this.screen === 'tournament_hub') {
@@ -1619,6 +1654,49 @@ class StickWarApp {
     document.getElementById('btn-play-endless-night')?.addEventListener('click', () => {
       soundEngine.playClick();
       this.launchEndlessNight();
+    });
+    this.uiRoot.querySelectorAll<HTMLElement>('[data-pick-blessing]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const bid = el.dataset.pickBlessing;
+        if (bid && saveManager.pickEndlessBlessing(bid as import('./data/endlessExtras').EndlessBlessingId)) {
+          soundEngine.playVictory();
+          this.renderUI();
+        }
+      });
+    });
+    document.getElementById('btn-toggle-war-camp')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      this.showWarCamp = !this.showWarCamp;
+      this.renderUI();
+    });
+    document.getElementById('btn-close-war-camp')?.addEventListener('click', () => {
+      soundEngine.playClick();
+      this.showWarCamp = false;
+      this.renderUI();
+    });
+    document.getElementById('war-camp-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) {
+        soundEngine.playClick();
+        this.showWarCamp = false;
+        this.renderUI();
+      }
+    });
+    this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-buy-camp]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const cid = el.dataset.buyCamp as import('./data/endlessExtras').EndlessCampContractId | undefined;
+        if (!cid) return;
+        const res = saveManager.buyEndlessCampContract(cid);
+        if (res.ok) {
+          soundEngine.playGoldClink();
+          if (res.rewardSpell) {
+            const spName = t(SPELLS[res.rewardSpell].name, saveManager.data.language);
+            this.showToast(`⚡ ${spName} +1!`);
+          }
+          this.renderUI();
+        } else {
+          soundEngine.playClick();
+        }
+      });
     });
 
     this.uiRoot.querySelectorAll<HTMLElement>('[data-select-contestant]').forEach((el) => {

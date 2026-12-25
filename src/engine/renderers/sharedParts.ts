@@ -54,7 +54,8 @@ function simulateBounceArc(
   const ct = Math.max(0, t);
   const h0 = Math.max(0, floorY - y0);
   const disc = Math.max(0, vyUp * vyUp + 2 * g * h0);
-  const t1 = (vyUp + Math.sqrt(disc)) / g;
+  const sqrtDisc = Math.sqrt(disc);
+  const t1 = (vyUp + sqrtDisc) / g;
 
   if (ct <= t1) {
     const h = h0 + vyUp * ct - 0.5 * g * ct * ct;
@@ -70,7 +71,7 @@ function simulateBounceArc(
 
   const x1 = x0 + vx * t1;
   const r1 = spinSpeed * t1;
-  const vImp1 = Math.sqrt(disc);
+  const vImp1 = sqrtDisc;
   const v1 = vImp1 * bounce1;
   const vx1 = vx * 0.62;
   const spin1 = spinSpeed * 0.66;
@@ -130,24 +131,30 @@ function getDeathStartPose(u: BattleUnit, isGiantClass: boolean): SkeletonPose {
   if (rig && rig.deathCaptured) {
     return rig.deathSnap;
   }
-  const hipY = isGiantClass ? -30.5 : -28.5;
-  const shY = hipY - (isGiantClass ? 23.5 : 23.0);
+  const hipY = isGiantClass ? -33.6 : -31.8;
+  const torsoLen = isGiantClass ? 24.5 : 23.0;
+  const shY = hipY - torsoLen;
   const headR = isGiantClass ? 10.2 : 7.6;
+  const neckLen = headR + 3.0;
   return {
-    hipX: -1.2,
+    hipX: -1.0,
     hipY,
     shoulderX: 1.8,
     shoulderY: shY,
-    headX: 2.8,
-    headY: shY - headR - 3,
+    headX: 2.6,
+    headY: shY - neckLen,
     headRot: 0,
-    spineArch: 2.2,
+    spineArch: isGiantClass ? 2.5 : 1.4,
     backFootX: -7.5,
     backFootY: -2.8,
     backFootAngle: 0,
     frontFootX: 7.0,
     frontFootY: -2.8,
     frontFootAngle: 0,
+    torsoLen,
+    torsoAngle: 0.12,
+    neckLen,
+    neckAngle: 0.08,
   };
 }
 

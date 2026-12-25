@@ -23,6 +23,36 @@ function ensureEndlessLightningListener(): void {
   );
 }
 
+type BackdropZombieSpec = { url: string | undefined; scale: number; isRiser?: boolean; depth: number };
+let cachedZombieSpecs: BackdropZombieSpec[] | null = null;
+const cachedHordeIndicesByCount = new Map<number, number[]>();
+
+function getEndlessBackdropZombieSpecs(): BackdropZombieSpec[] {
+  if (cachedZombieSpecs) return cachedZombieSpecs;
+  const extraSprites = ASSETS.unitSprites as Record<string, string | undefined>;
+  cachedZombieSpecs = [
+    { url: ASSETS.unitSprites.dead, scale: 1.0, depth: 0.94 },
+    { url: ASSETS.unitSprites.riser_dead, scale: 0.80, isRiser: true, depth: 0.90 },
+    { url: ASSETS.unitSprites.toxic_dead, scale: 1.05, depth: 0.95 },
+    { url: ASSETS.unitSprites.pouncer_dead, scale: 1.00, depth: 0.92 },
+    { url: ASSETS.unitSprites.spearton_dead, scale: 1.14, depth: 0.97 },
+    { url: extraSprites.giant_dead, scale: 1.48, depth: 0.86 },
+    { url: ASSETS.unitSprites.deadkai, scale: 1.18, depth: 0.98 },
+    { url: ASSETS.unitSprites.giant_spearton_dead, scale: 1.54, depth: 0.88 },
+  ].filter((spec) => Boolean(spec.url));
+  return cachedZombieSpecs;
+}
+
+function getEndlessBackdropHordeIndices(zombieCount: number, specs: BackdropZombieSpec[]): number[] {
+  let cached = cachedHordeIndicesByCount.get(zombieCount);
+  if (cached) return cached;
+  cached = Array.from({ length: zombieCount }, (_, idx) => idx).sort(
+    (a, b) => specs[a % specs.length].depth - specs[b % specs.length].depth
+  );
+  cachedHordeIndicesByCount.set(zombieCount, cached);
+  return cached;
+}
+
 // Exact quadratic Bezier evaluator for anchoring tents/props flush to curved hills
 function evalQuadBezierY(u: number, y0: number, y1: number, y2: number): number {
   const clamped = Math.max(0, Math.min(1, u));
@@ -287,15 +317,31 @@ function renderArmoryCampBackdrop(
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, horizonY + 42);
 
-  // Twinkling night starfield
+  // Twinkling night starfield (batched into 3 alpha buckets to minimize draw calls)
+  const starBuckets: Array<{ alpha: string; pts: Array<[number, number, number]> }> = [
+    { alpha: 'rgba(232, 244, 255, 0.36)', pts: [] },
+    { alpha: 'rgba(232, 244, 255, 0.62)', pts: [] },
+    { alpha: 'rgba(232, 244, 255, 0.88)', pts: [] },
+  ];
+  const starMaxY = Math.max(40, horizonY * 0.78);
   for (let i = 0; i < 58; i++) {
-    const sx = ((i * 197 + 41) % 1000) / 1000 * w;
-    const sy = ((i * 89 + 17) % 1000) / 1000 * Math.max(40, horizonY * 0.78);
+    const sx = (((i * 197 + 41) % 1000) / 1000) * w;
+    const sy = (((i * 89 + 17) % 1000) / 1000) * starMaxY;
     const twinkle = 0.45 + 0.55 * Math.sin(t * (1.8 + (i % 5) * 0.45) + i * 2.1);
     const r = i % 7 === 0 ? 1.8 : 1.1;
-    ctx.fillStyle = `rgba(232, 244, 255, ${(twinkle * 0.85).toFixed(3)})`;
+    const bucketIdx = twinkle < 0.62 ? 0 : twinkle < 0.84 ? 1 : 2;
+    starBuckets[bucketIdx].pts.push([sx, sy, r]);
+  }
+  for (let b = 0; b < 3; b++) {
+    const pts = starBuckets[b].pts;
+    if (pts.length === 0) continue;
+    ctx.fillStyle = starBuckets[b].alpha;
     ctx.beginPath();
-    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    for (let j = 0; j < pts.length; j++) {
+      const [sx, sy, r] = pts[j];
+      ctx.moveTo(sx + r, sy);
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    }
     ctx.fill();
   }
 
@@ -567,24 +613,12 @@ function renderEndlessDeadsBackdrop(
     ctx.fill();
   }
 
-  // Official Stick War: Legacy Endless Deads Zombie Horde along bottom edge (no non-canon Kai Rider!)
-  const extraSprites = ASSETS.unitSprites as Record<string, string | undefined>;
-  const zombieSprites: Array<{ url: string | undefined; scale: number; isRiser?: boolean; depth: number }> = [
-    { url: ASSETS.unitSprites.dead, scale: 1.0, depth: 0.94 },
-    { url: ASSETS.unitSprites.riser_dead, scale: 0.80, isRiser: true, depth: 0.90 },
-    { url: ASSETS.unitSprites.toxic_dead, scale: 1.05, depth: 0.95 },
-    { url: ASSETS.unitSprites.pouncer_dead, scale: 1.00, depth: 0.92 },
-    { url: ASSETS.unitSprites.spearton_dead, scale: 1.14, depth: 0.97 },
-    { url: extraSprites.giant_dead, scale: 1.48, depth: 0.86 },
-    { url: ASSETS.unitSprites.deadkai, scale: 1.18, depth: 0.98 },
-    { url: ASSETS.unitSprites.giant_spearton_dead, scale: 1.54, depth: 0.88 },
-  ].filter((spec) => Boolean(spec.url));
+  // Official Stick War: Legacy Endless Deads Zombie Horde along bottom edge (cached across frames!)
+  const zombieSprites = getEndlessBackdropZombieSpecs();
   const zombieCount = Math.max(8, Math.floor(w / 140));
-  // Draw back giants slightly before foreground shamblers so silhouettes layer cleanly
-  const hordeIndices = Array.from({ length: zombieCount }, (_, idx) => idx).sort(
-    (a, b) => zombieSprites[a % zombieSprites.length].depth - zombieSprites[b % zombieSprites.length].depth
-  );
-  for (const i of hordeIndices) {
+  const hordeIndices = getEndlessBackdropHordeIndices(zombieCount, zombieSprites);
+  for (let idx = 0; idx < hordeIndices.length; idx++) {
+    const i = hordeIndices[idx];
     const spec = zombieSprites[i % zombieSprites.length];
     if (!spec.url) continue;
     const zImg = getLoadedImage(spec.url);

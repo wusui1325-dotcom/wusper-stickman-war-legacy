@@ -7,6 +7,12 @@ import { ASSETS } from '../assets/AssetLoader';
 import { svgIcon } from './Icons';
 import { GameEngine, MAX_POPULATION, WORLD_WIDTH } from '../engine/GameEngine';
 import { EndlessSkipEvaluation } from '../engine/endlessSkip';
+import {
+  ENDLESS_MUTATORS,
+  ENDLESS_SUPPORT_LIST,
+  ENDLESS_SUPPORTS,
+  EndlessSupportId,
+} from '../data/endlessExtras';
 
 // Authentic crisp black SVG silhouettes for the 6 golden circular unit train buttons (matching Battle_to_death.png & Lavish_Attacking_SWL.png!)
 function unitSilhouetteSvg(u: OrderUnitType, useClubmen: boolean): string {
@@ -63,14 +69,80 @@ export class BattleHUDController {
   private spellDrawerOpen = false;
   private spellDrawerTab: 'order' | 'chaos' = 'order';
   private minimapCanvas: HTMLCanvasElement | null = null;
+  private minimapCtx: CanvasRenderingContext2D | null = null;
+  private lastMinimapWallMs = 0;
   private goldEl: HTMLElement | null = null;
   private popEl: HTMLElement | null = null;
   private objectiveEl: HTMLElement | null = null;
+  private mutatorEl: HTMLElement | null = null;
+  private comboEl: HTMLElement | null = null;
+  private supportEnergyFillEl: HTMLElement | null = null;
+  private supportEnergyTxtEl: HTMLElement | null = null;
+  private supportBtnRefs: Partial<
+    Record<EndlessSupportId, { btn: HTMLButtonElement | null; cd: HTMLElement | null; lastKey: string }>
+  > = {};
+  private lastEnergyTxt = '';
   private bannersEl: HTMLElement | null = null;
+  private netPillEl: HTMLElement | null = null;
   private ucLayerEl: HTMLElement | null = null;
   private ucExitTabEl: HTMLElement | null = null;
   private spellDrawerEl: HTMLElement | null = null;
+  private cmdBtnEls: Record<'garrison' | 'defend' | 'attack', HTMLElement | null> = {
+    garrison: null,
+    defend: null,
+    attack: null,
+  };
+  private trainRefs: Partial<
+    Record<
+      OrderUnitType,
+      {
+        btn: HTMLButtonElement | null;
+        cost: HTMLElement | null;
+        badge: HTMLElement | null;
+        cancel: HTMLElement | null;
+        fill: HTMLElement | null;
+        lastCost: string;
+        lastBadge: string;
+        lastFillDeg: number;
+        lastFillVis: boolean;
+        lastDisabled: boolean | null;
+        lastCancelVis: boolean;
+      }
+    >
+  > = {};
+  private spellRefs: Array<{
+    id: SpellId;
+    btn: HTMLButtonElement;
+    qty: HTMLElement | null;
+    sweep: HTMLElement | null;
+    num: HTMLElement | null;
+    lastDeg: number;
+    lastNum: string;
+    lastOnCd: boolean;
+    lastHasStock: boolean;
+    lastQty: string;
+  }> = [];
+  private lastGoldTxt = '';
+  private lastPopTxt = '';
+  private lastObjHtml = '';
+  private lastMutTxt = '';
+  private lastComboTxt = '';
+  private lastBannerHtml = '';
+  private lastNetHtml = '';
+  private lastNetVis = false;
   private lastUcKey = '';
+  private ucCdSpcEl: HTMLElement | null = null;
+  private ucCdSpcBtn: HTMLElement | null = null;
+  private ucCdHbEl: HTMLElement | null = null;
+  private ucCdHbBtn: HTMLElement | null = null;
+  private ucCdAtkEl: HTMLElement | null = null;
+  private ucCdAtkBtn: HTMLElement | null = null;
+  private lastSpcDeg = -1;
+  private lastSpcTxt = '';
+  private lastHbDeg = -1;
+  private lastHbTxt = '';
+  private lastAtkDeg = -1;
+  private lastAtkTxt = '';
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -222,6 +294,8 @@ export class BattleHUDController {
             </button>
           </div>
           <div class="swl-objective-tag" id="hud-objective"></div>
+          <div class="swl-endless-mutator-pill" id="hud-endless-mutator" style="display:none;"></div>
+          <div class="swl-endless-combo-pill" id="hud-endless-combo" style="display:none;"></div>
           <div class="swl-net-pill" id="hud-net-pill" style="display:none;"></div>
         </div>
 
@@ -250,6 +324,30 @@ export class BattleHUDController {
             <canvas id="hud-minimap" width="260" height="36" style="width:100%; height:100%; display:block;"></canvas>
           </div>
         </div>
+        ${
+          engine.config.mode === 'endless_deads'
+            ? `<div class="swl-support-bar hud-interactive" id="hud-endless-support-bar">
+                <div class="swl-support-energy">
+                  <span class="swl-support-energy-lbl">⚡</span>
+                  <div class="swl-support-energy-track">
+                    <div class="swl-support-energy-fill" id="hud-support-energy-fill" style="width:0%;"></div>
+                  </div>
+                  <strong class="swl-support-energy-txt" id="hud-support-energy-txt">0%</strong>
+                </div>
+                <div class="swl-support-btns">
+                  ${ENDLESS_SUPPORT_LIST.map((sid) => {
+                    const s = ENDLESS_SUPPORTS[sid];
+                    return `<button type="button" class="swl-support-btn" id="btn-support-${sid}" data-endless-support="${sid}" style="--sup-accent:${s.accent};" title="${s.name[lang]} (${s.hotkey}) — ${s.shortDesc[lang]}">
+                      <span class="swl-sup-ico">${s.icon}</span>
+                      <span class="swl-sup-cost">${s.cost}</span>
+                      <span class="swl-sup-key">${s.hotkey}</span>
+                      <span class="swl-sup-cd" id="cd-support-${sid}"></span>
+                    </button>`;
+                  }).join('')}
+                </div>
+              </div>`
+            : ''
+        }
         ${p2DockHtml}
       </div>
     `;
@@ -257,12 +355,78 @@ export class BattleHUDController {
     this.goldEl = document.getElementById('hud-gold');
     this.popEl = document.getElementById('hud-pop');
     this.objectiveEl = document.getElementById('hud-objective');
+    this.mutatorEl = document.getElementById('hud-endless-mutator');
+    this.comboEl = document.getElementById('hud-endless-combo');
+    this.supportEnergyFillEl = document.getElementById('hud-support-energy-fill');
+    this.supportEnergyTxtEl = document.getElementById('hud-support-energy-txt');
+    this.supportBtnRefs = {};
+    this.lastEnergyTxt = '';
+    for (const sid of ENDLESS_SUPPORT_LIST) {
+      this.supportBtnRefs[sid] = {
+        btn: document.getElementById(`btn-support-${sid}`) as HTMLButtonElement | null,
+        cd: document.getElementById(`cd-support-${sid}`),
+        lastKey: '',
+      };
+    }
+    this.container.querySelectorAll<HTMLButtonElement>('[data-endless-support]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        btn.blur();
+        const sid = btn.dataset.endlessSupport as EndlessSupportId;
+        if (sid) engine.triggerEndlessSupport(sid);
+      });
+    });
     this.bannersEl = document.getElementById('hud-banners');
+    this.netPillEl = document.getElementById('hud-net-pill');
     this.ucLayerEl = document.getElementById('hud-uc-layer');
     this.ucExitTabEl = document.getElementById('btn-uc-exit-wheel');
     this.spellDrawerEl = document.getElementById('hud-spell-drawer');
     this.minimapCanvas = document.getElementById('hud-minimap') as HTMLCanvasElement | null;
+    this.minimapCtx = this.minimapCanvas?.getContext('2d') ?? null;
+    this.lastMinimapWallMs = 0;
+    this.cmdBtnEls = {
+      garrison: document.getElementById('cmd-garrison'),
+      defend: document.getElementById('cmd-defend'),
+      attack: document.getElementById('cmd-attack'),
+    };
+    this.trainRefs = {};
+    for (const u of ORDER_UNIT_LIST) {
+      this.trainRefs[u] = {
+        btn: document.getElementById(`btn-train-${u}`) as HTMLButtonElement | null,
+        cost: document.getElementById(`cost-train-${u}`),
+        badge: document.getElementById(`badge-train-${u}`),
+        cancel: document.getElementById(`cancel-train-${u}`),
+        fill: document.getElementById(`fill-train-${u}`),
+        lastCost: '',
+        lastBadge: '',
+        lastFillDeg: -1,
+        lastFillVis: false,
+        lastDisabled: null,
+        lastCancelVis: false,
+      };
+    }
+    this.spellRefs = [];
+    this.lastGoldTxt = '';
+    this.lastPopTxt = '';
+    this.lastObjHtml = '';
+    this.lastMutTxt = '';
+    this.lastComboTxt = '';
+    this.lastBannerHtml = '';
+    this.lastNetHtml = '';
+    this.lastNetVis = false;
     this.lastUcKey = '';
+    this.ucCdSpcEl = null;
+    this.ucCdSpcBtn = null;
+    this.ucCdHbEl = null;
+    this.ucCdHbBtn = null;
+    this.ucCdAtkEl = null;
+    this.ucCdAtkBtn = null;
+    this.lastSpcDeg = -1;
+    this.lastSpcTxt = '';
+    this.lastHbDeg = -1;
+    this.lastHbTxt = '';
+    this.lastAtkDeg = -1;
+    this.lastAtkTxt = '';
     this.spellDrawerOpen = false;
 
     // Bind Train buttons
@@ -474,8 +638,21 @@ export class BattleHUDController {
     `;
 
     const tipEl = this.spellDrawerEl.querySelector<HTMLElement>('#swl-spell-drawer-tip');
+    this.spellRefs = [];
     this.spellDrawerEl.querySelectorAll<HTMLButtonElement>('[data-cast-spell]').forEach((btn) => {
       const sid = btn.dataset.castSpell as SpellId;
+      this.spellRefs.push({
+        id: sid,
+        btn,
+        qty: btn.querySelector<HTMLElement>(`[data-spell-qty="${sid}"]`),
+        sweep: btn.querySelector<HTMLElement>(`[data-spell-cd-sweep="${sid}"]`),
+        num: btn.querySelector<HTMLElement>(`[data-spell-cd-num="${sid}"]`),
+        lastDeg: -1,
+        lastNum: '',
+        lastOnCd: false,
+        lastHasStock: false,
+        lastQty: '',
+      });
       const showTip = () => {
         if (!tipEl) return;
         const sp = SPELLS[sid];
@@ -502,50 +679,56 @@ export class BattleHUDController {
   }
 
   private syncSpellDrawerCooldowns(engine: GameEngine, save: GlobalSaveData): void {
-    if (!this.spellDrawerOpen || !this.spellDrawerEl) return;
-    const lang = save.language;
-    this.spellDrawerEl.querySelectorAll<HTMLButtonElement>('[data-cast-spell]').forEach((btn) => {
-      const id = btn.dataset.castSpell as SpellId;
+    if (!this.spellDrawerOpen || this.spellRefs.length === 0) return;
+    for (let i = 0; i < this.spellRefs.length; i++) {
+      const ref = this.spellRefs[i];
+      const id = ref.id;
       const sp = SPELLS[id];
       const rem = engine.spellCooldowns[id] || 0;
       const inv = save.spellInventory[id] || 0;
       const onCd = rem > 0;
       const hasStock = inv > 0;
-      btn.disabled = onCd;
-      btn.classList.toggle('on-cd', onCd);
-      btn.classList.toggle('has-stock', hasStock);
-
-      const qtyEl = btn.querySelector<HTMLElement>(`[data-spell-qty="${id}"]`);
-      if (qtyEl) {
-        qtyEl.classList.toggle('has-stock', hasStock);
-        const wantTxt = String(hasStock ? inv : sp.cost);
-        if (qtyEl.textContent !== wantTxt) qtyEl.textContent = wantTxt;
+      if (ref.lastOnCd !== onCd) {
+        ref.lastOnCd = onCd;
+        ref.btn.disabled = onCd;
+        ref.btn.classList.toggle('on-cd', onCd);
+      }
+      if (ref.lastHasStock !== hasStock) {
+        ref.lastHasStock = hasStock;
+        ref.btn.classList.toggle('has-stock', hasStock);
+        ref.qty?.classList.toggle('has-stock', hasStock);
       }
 
-      const sweep = btn.querySelector<HTMLElement>(`[data-spell-cd-sweep="${id}"]`);
-      if (sweep) {
-        if (onCd) {
-          const deg = Math.min(360, (rem / sp.cooldown) * 360);
-          sweep.style.opacity = '1';
-          sweep.style.background = `conic-gradient(rgba(10,14,24,0.78) ${deg}deg, transparent 0deg)`;
-        } else {
-          sweep.style.opacity = '0';
+      if (ref.qty) {
+        const wantTxt = String(hasStock ? inv : sp.cost);
+        if (ref.lastQty !== wantTxt) {
+          ref.lastQty = wantTxt;
+          ref.qty.textContent = wantTxt;
         }
       }
-      const num = btn.querySelector<HTMLElement>(`[data-spell-cd-num="${id}"]`);
-      if (num) {
-        num.style.display = onCd ? 'flex' : 'none';
-        if (onCd) num.textContent = `${Math.ceil(rem)}s`;
+
+      if (ref.sweep) {
+        if (onCd) {
+          const deg = Math.min(360, Math.round((rem / sp.cooldown) * 360));
+          if (ref.lastDeg !== deg) {
+            ref.lastDeg = deg;
+            ref.sweep.style.opacity = '1';
+            ref.sweep.style.background = `conic-gradient(rgba(10,14,24,0.78) ${deg}deg, transparent 0deg)`;
+          }
+        } else if (ref.lastDeg !== 0) {
+          ref.lastDeg = 0;
+          ref.sweep.style.opacity = '0';
+        }
       }
-      const costEl = btn.querySelector<HTMLElement>(`[data-spell-cost="${id}"]`);
-      if (costEl) {
-        costEl.classList.toggle('owned', hasStock);
-        const wantHtml = hasStock
-          ? (lang === 'zh-TW' ? '施放' : 'CAST')
-          : `<img src="${ASSETS.ui.gemIcon}" class="swl-pill-gem-ico" alt="" /><span class="swl-pill-cost-num">${sp.cost}</span>`;
-        if (costEl.innerHTML !== wantHtml) costEl.innerHTML = wantHtml;
+      if (ref.num) {
+        const wantNum = onCd ? `${Math.ceil(rem)}s` : '';
+        if (ref.lastNum !== wantNum) {
+          ref.lastNum = wantNum;
+          ref.num.style.display = onCd ? 'flex' : 'none';
+          if (onCd) ref.num.textContent = wantNum;
+        }
       }
-    });
+    }
   }
 
   public sync(engine: GameEngine, save: GlobalSaveData, netInfo?: { rttMs: number; quality: 'good' | 'fair' | 'poor'; status: string }): void {
@@ -558,71 +741,166 @@ export class BattleHUDController {
     const localCmd = localTeam === 'enemy' ? engine.enemyCommand : engine.playerCommand;
     const localQueue = localTeam === 'enemy' ? engine.enemyQueue : engine.playerQueue;
 
-    if (this.goldEl) this.goldEl.textContent = String(Math.floor(localGold));
+    if (this.goldEl) {
+      const gTxt = String(Math.floor(localGold));
+      if (this.lastGoldTxt !== gTxt) {
+        this.lastGoldTxt = gTxt;
+        this.goldEl.textContent = gTxt;
+      }
+    }
     const pop = engine.getPopulation(localTeam);
-    if (this.popEl) this.popEl.textContent = String(pop);
+    if (this.popEl) {
+      const pTxt = String(pop);
+      if (this.lastPopTxt !== pTxt) {
+        this.lastPopTxt = pTxt;
+        this.popEl.textContent = pTxt;
+      }
+    }
 
-    // Objective / Night / PvP readout cleanly tucked under top-right wheel!
+    // Objective / Night / PvP readout cleanly tucked under top-right wheel (dirty-checked!)
     if (this.objectiveEl) {
+      let wantHtml = '';
+      let isHtml = false;
       if (isMp) {
-        if (isMpLocal) {
-          this.objectiveEl.innerHTML = `${svgIcon('gamepad', 14)} ${lang === 'zh-TW' ? '本機雙人 1v1' : 'Local 1v1 PvP'}`;
-        } else {
-          this.objectiveEl.innerHTML = `${svgIcon('globe', 14)} ${lang === 'zh-TW' ? '線上 PvP · 己方(黑) VS 對手(紅)' : 'Online PvP · YOU(BLK) VS OPP(RED)'}`;
-        }
+        isHtml = true;
+        wantHtml = isMpLocal
+          ? `${svgIcon('gamepad', 14)} ${lang === 'zh-TW' ? '本機雙人 1v1' : 'Local 1v1 PvP'}`
+          : `${svgIcon('globe', 14)} ${lang === 'zh-TW' ? '線上 PvP · 己方(黑) VS 對手(紅)' : 'Online PvP · YOU(BLK) VS OPP(RED)'}`;
       } else if (engine.objective === 'survive_sunset') {
         const rem = Math.max(0, Math.ceil(engine.surviveDuration - engine.elapsedTime));
-        this.objectiveEl.textContent = `${t(UI_TEXT.sunriseTimer, lang)}: ${rem}s`;
+        wantHtml = `${t(UI_TEXT.sunriseTimer, lang)}: ${rem}s`;
       } else if (engine.objective === 'endless_night') {
-        const aliveEnemies = engine.units.filter((u) => u.team === 'enemy' && u.state !== 'dead').length;
-        this.objectiveEl.textContent = `${t(UI_TEXT.nightLabel, lang).replace('{n}', String(engine.config.endlessNight || 1))} · ${aliveEnemies}`;
+        const ws = engine.getEndlessWaveStatus();
+        const nightTxt = t(UI_TEXT.nightLabel, lang).replace('{n}', String(engine.config.endlessNight || 1));
+        wantHtml =
+          lang === 'zh-TW'
+            ? `${nightTxt} · W${ws.waveCur}/${ws.waveTotal} · 餘 ${ws.remainingTotal}`
+            : `${nightTxt} · W${ws.waveCur}/${ws.waveTotal} · ${ws.remainingTotal} left`;
       } else if (engine.finalBossSpawned) {
-        this.objectiveEl.textContent = t(UI_TEXT.finalBossAwakens, lang);
+        wantHtml = t(UI_TEXT.finalBossAwakens, lang);
       } else if (engine.config.stage) {
-        this.objectiveEl.textContent = t(engine.config.stage.objectiveText, lang);
+        wantHtml = t(engine.config.stage.objectiveText, lang);
       } else if (engine.config.tournamentOpponent) {
-        this.objectiveEl.textContent = `VS ${engine.config.tournamentOpponent.name}`;
-      } else {
-        this.objectiveEl.textContent = '';
+        wantHtml = `VS ${engine.config.tournamentOpponent.name}`;
+      }
+      if (this.lastObjHtml !== wantHtml) {
+        this.lastObjHtml = wantHtml;
+        if (isHtml) this.objectiveEl.innerHTML = wantHtml;
+        else this.objectiveEl.textContent = wantHtml;
+      }
+    }
+
+    // Endless Night Mutator & Live Combo Streak pills (dirty-checked!)
+    if (this.mutatorEl) {
+      let mutTxt = '';
+      if (engine.objective === 'endless_night' && engine.endlessMutator !== 'calm') {
+        const mut = ENDLESS_MUTATORS[engine.endlessMutator];
+        mutTxt = `${mut.icon} ${mut.name[lang]}`;
+      }
+      if (this.lastMutTxt !== mutTxt) {
+        this.lastMutTxt = mutTxt;
+        this.mutatorEl.style.display = mutTxt ? 'inline-flex' : 'none';
+        if (mutTxt) {
+          this.mutatorEl.textContent = mutTxt;
+          const mut = ENDLESS_MUTATORS[engine.endlessMutator];
+          this.mutatorEl.title = `${mut.riskText[lang]} / ${mut.rewardText[lang]}`;
+          this.mutatorEl.style.borderColor = mut.accent;
+          this.mutatorEl.style.color = mut.accent;
+        }
+      }
+    }
+    if (this.comboEl) {
+      const showCombo = engine.objective === 'endless_night' && engine.endlessCombo >= 5;
+      const cTxt = showCombo ? `🔥 ×${engine.endlessCombo}` : '';
+      if (this.lastComboTxt !== cTxt) {
+        this.lastComboTxt = cTxt;
+        this.comboEl.style.display = showCombo ? 'inline-flex' : 'none';
+        if (showCombo) this.comboEl.textContent = cTxt;
+      }
+    }
+
+    // Endless Tactical Support War Energy & cooldowns (dirty-checked!)
+    if (engine.objective === 'endless_night' && this.supportEnergyFillEl) {
+      const pct = Math.max(0, Math.min(100, Math.floor(engine.endlessEnergy)));
+      const pTxt = `${pct}%`;
+      if (this.lastEnergyTxt !== pTxt) {
+        this.lastEnergyTxt = pTxt;
+        this.supportEnergyFillEl.style.width = `${pct}%`;
+        if (this.supportEnergyTxtEl) this.supportEnergyTxtEl.textContent = pTxt;
+      }
+      for (const sid of ENDLESS_SUPPORT_LIST) {
+        const ref = this.supportBtnRefs[sid];
+        if (!ref || !ref.btn) continue;
+        const cdRem = Math.ceil(engine.endlessSupportCds[sid] || 0);
+        const ready = cdRem <= 0 && engine.endlessEnergy >= ENDLESS_SUPPORTS[sid].cost;
+        const key = `${ready ? 1 : 0}:${cdRem}`;
+        if (ref.lastKey !== key) {
+          ref.lastKey = key;
+          ref.btn.classList.toggle('is-ready', ready);
+          ref.btn.classList.toggle('on-cd', cdRem > 0);
+          ref.btn.disabled = !ready;
+          if (ref.cd) ref.cd.textContent = cdRem > 0 ? `${cdRem}s` : '';
+        }
       }
     }
 
     // Active Army Command glow on wooden quarter-circle wheel
-    (['garrison', 'defend', 'attack'] as const).forEach((cmd) => {
-      document.getElementById(`cmd-${cmd}`)?.classList.toggle('active', localCmd === cmd);
-    });
+    this.cmdBtnEls.garrison?.classList.toggle('active', localCmd === 'garrison');
+    this.cmdBtnEls.defend?.classList.toggle('active', localCmd === 'defend');
+    this.cmdBtnEls.attack?.classList.toggle('active', localCmd === 'attack');
 
-    // Golden Circular Unit Buttons radial training progress, centered white queue count & red X cancel button!
-    for (const u of ORDER_UNIT_LIST) {
-      const btn = document.getElementById(`btn-train-${u}`) as HTMLButtonElement | null;
-      if (!btn) continue;
+    // Golden Circular Unit Buttons (cached DOM refs + dirty-checked conic-gradients!)
+    const activeQueueItem = localQueue[0];
+    for (let i = 0; i < ORDER_UNIT_LIST.length; i++) {
+      const u = ORDER_UNIT_LIST[i];
+      const ref = this.trainRefs[u];
+      if (!ref || !ref.btn) continue;
       const cost = engine.getTrainCost(localTeam, u);
       const popW = UNIT_STATS[u].population;
-      const costEl = document.getElementById(`cost-train-${u}`);
-      if (costEl && costEl.textContent !== String(cost)) costEl.textContent = String(cost);
-
-      btn.disabled = localGold < cost || pop + popW > MAX_POPULATION || localQueue.length >= 8;
-
-      const queuedCount = localQueue.filter((q) => q.type === u).length;
-      const badge = document.getElementById(`badge-train-${u}`);
-      if (badge) {
-        badge.style.display = queuedCount > 0 ? 'flex' : 'none';
-        badge.textContent = String(queuedCount);
-      }
-      const cancelBtn = document.getElementById(`cancel-train-${u}`);
-      if (cancelBtn) {
-        cancelBtn.style.display = queuedCount > 0 ? 'flex' : 'none';
+      const costStr = String(cost);
+      if (ref.cost && ref.lastCost !== costStr) {
+        ref.lastCost = costStr;
+        ref.cost.textContent = costStr;
       }
 
-      const fill = document.getElementById(`fill-train-${u}`);
-      if (fill) {
-        const active = localQueue[0];
-        if (active && active.type === u) {
-          const deg = Math.max(0, Math.min(360, (1 - active.remaining / active.totalTime) * 360));
-          fill.style.background = `conic-gradient(rgba(18,12,4,0.56) ${360 - deg}deg, transparent 0deg)`;
-          fill.style.opacity = '1';
-        } else {
-          fill.style.opacity = '0';
+      const disabled = localGold < cost || pop + popW > MAX_POPULATION || localQueue.length >= 8;
+      if (ref.lastDisabled !== disabled) {
+        ref.lastDisabled = disabled;
+        ref.btn.disabled = disabled;
+      }
+
+      let queuedCount = 0;
+      for (let q = 0; q < localQueue.length; q++) {
+        if (localQueue[q].type === u) queuedCount++;
+      }
+      if (ref.badge) {
+        const badgeStr = queuedCount > 0 ? String(queuedCount) : '';
+        if (ref.lastBadge !== badgeStr) {
+          ref.lastBadge = badgeStr;
+          ref.badge.style.display = queuedCount > 0 ? 'flex' : 'none';
+          if (queuedCount > 0) ref.badge.textContent = badgeStr;
+        }
+      }
+      const wantCancelVis = queuedCount > 0;
+      if (ref.cancel && ref.lastCancelVis !== wantCancelVis) {
+        ref.lastCancelVis = wantCancelVis;
+        ref.cancel.style.display = wantCancelVis ? 'flex' : 'none';
+      }
+
+      if (ref.fill) {
+        if (activeQueueItem && activeQueueItem.type === u) {
+          const deg = Math.max(0, Math.min(360, Math.round((1 - activeQueueItem.remaining / activeQueueItem.totalTime) * 360)));
+          const remDeg = 360 - deg;
+          if (!ref.lastFillVis || ref.lastFillDeg !== remDeg) {
+            ref.lastFillVis = true;
+            ref.lastFillDeg = remDeg;
+            ref.fill.style.background = `conic-gradient(rgba(18,12,4,0.56) ${remDeg}deg, transparent 0deg)`;
+            ref.fill.style.opacity = '1';
+          }
+        } else if (ref.lastFillVis) {
+          ref.lastFillVis = false;
+          ref.lastFillDeg = -1;
+          ref.fill.style.opacity = '0';
         }
       }
     }
@@ -652,12 +930,19 @@ export class BattleHUDController {
       }
     }
 
-    // Event Banners
+    // Event Banners (skip string/map alloc when empty!)
     if (this.bannersEl) {
-      const html = engine.banners
-        .map((b) => `<div class="hud-banner" style="color:${b.color};">${b.text}</div>`)
-        .join('');
-      if (this.bannersEl.innerHTML !== html) this.bannersEl.innerHTML = html;
+      let html = '';
+      if (engine.banners.length > 0) {
+        for (let i = 0; i < engine.banners.length; i++) {
+          const b = engine.banners[i];
+          html += `<div class="hud-banner" style="color:${b.color};">${b.text}</div>`;
+        }
+      }
+      if (this.lastBannerHtml !== html) {
+        this.lastBannerHtml = html;
+        this.bannersEl.innerHTML = html;
+      }
     }
 
     // Mobile/Desktop User Control Joystick, Official Action Circles & Live Cooldown Sweeps!
@@ -666,10 +951,12 @@ export class BattleHUDController {
     this.syncSpellDrawerCooldowns(engine, save);
 
     // Live Online PvP Network Signal & RTT Indicator
-    const netEl = document.getElementById('hud-net-pill');
-    if (netEl) {
+    if (this.netPillEl) {
       if (isMp && !isMpLocal && netInfo) {
-        netEl.style.display = 'inline-flex';
+        if (!this.lastNetVis) {
+          this.lastNetVis = true;
+          this.netPillEl.style.display = 'inline-flex';
+        }
         const sigIcon =
           netInfo.quality === 'good'
             ? svgIcon('signalGood', 14)
@@ -683,22 +970,30 @@ export class BattleHUDController {
               : 'Reconnecting...'
             : `${netInfo.rttMs || '--'}ms${netInfo.quality === 'poor' ? (lang === 'zh-TW' ? ' 弱網模式' : ' LOW-BW') : ''}`;
         const nextHtml = `${sigIcon}<span>${label}</span>`;
-        if (netEl.innerHTML !== nextHtml) netEl.innerHTML = nextHtml;
-      } else {
-        netEl.style.display = 'none';
+        if (this.lastNetHtml !== nextHtml) {
+          this.lastNetHtml = nextHtml;
+          this.netPillEl.innerHTML = nextHtml;
+        }
+      } else if (this.lastNetVis) {
+        this.lastNetVis = false;
+        this.netPillEl.style.display = 'none';
       }
     }
 
-    // Minimap
-    this.drawMinimap(engine);
+    // Minimap (throttled to ~15Hz for lower canvas churn)
+    const nowMs = performance.now();
+    if (nowMs - this.lastMinimapWallMs >= 66) {
+      this.lastMinimapWallMs = nowMs;
+      this.drawMinimap(engine);
+    }
   }
 
   private syncUserControlCooldowns(engine: GameEngine): void {
     const u = engine.getControlledUnit();
     if (!u) return;
 
-    const spcCdEl = document.getElementById('uc-cd-spc');
-    const spcBtn = document.getElementById('uc-spc');
+    const spcCdEl = this.ucCdSpcEl;
+    const spcBtn = this.ucCdSpcBtn;
     if (spcCdEl && spcBtn) {
       let rem = 0;
       let max = 1;
@@ -716,35 +1011,53 @@ export class BattleHUDController {
         max = 7.0;
       }
       if (rem > 0.05) {
-        const pct = Math.min(1, rem / max);
-        spcCdEl.style.display = 'flex';
-        spcCdEl.style.background = `conic-gradient(rgba(12,10,8,0.68) ${pct * 360}deg, transparent 0deg)`;
-        spcCdEl.textContent = String(Math.ceil(rem));
-        spcBtn.classList.add('on-cd');
-      } else {
+        const deg = Math.min(360, Math.round((rem / max) * 360));
+        const txt = String(Math.ceil(rem));
+        if (this.lastSpcDeg !== deg) {
+          this.lastSpcDeg = deg;
+          spcCdEl.style.display = 'flex';
+          spcCdEl.style.background = `conic-gradient(rgba(12,10,8,0.68) ${deg}deg, transparent 0deg)`;
+          spcBtn.classList.add('on-cd');
+        }
+        if (this.lastSpcTxt !== txt) {
+          this.lastSpcTxt = txt;
+          spcCdEl.textContent = txt;
+        }
+      } else if (this.lastSpcDeg !== 0) {
+        this.lastSpcDeg = 0;
+        this.lastSpcTxt = '';
         spcCdEl.style.display = 'none';
         spcBtn.classList.remove('on-cd');
       }
     }
 
-    const hbCdEl = document.getElementById('uc-cd-hb');
-    const hbBtn = document.getElementById('uc-hb');
+    const hbCdEl = this.ucCdHbEl;
+    const hbBtn = this.ucCdHbBtn;
     if (hbCdEl && hbBtn) {
       if (u.headbuttCooldown > 0.05) {
-        const pct = Math.min(1, u.headbuttCooldown / 4.0);
-        hbCdEl.style.display = 'flex';
-        hbCdEl.style.background = `conic-gradient(rgba(12,10,8,0.68) ${pct * 360}deg, transparent 0deg)`;
-        hbCdEl.textContent = String(Math.ceil(u.headbuttCooldown));
-        hbBtn.classList.add('on-cd');
-      } else {
+        const deg = Math.min(360, Math.round((u.headbuttCooldown / 4.0) * 360));
+        const txt = String(Math.ceil(u.headbuttCooldown));
+        if (this.lastHbDeg !== deg) {
+          this.lastHbDeg = deg;
+          hbCdEl.style.display = 'flex';
+          hbCdEl.style.background = `conic-gradient(rgba(12,10,8,0.68) ${deg}deg, transparent 0deg)`;
+          hbBtn.classList.add('on-cd');
+        }
+        if (this.lastHbTxt !== txt) {
+          this.lastHbTxt = txt;
+          hbCdEl.textContent = txt;
+        }
+      } else if (this.lastHbDeg !== 0) {
+        this.lastHbDeg = 0;
+        this.lastHbTxt = '';
         hbCdEl.style.display = 'none';
         hbBtn.classList.remove('on-cd');
       }
     }
 
     // Giant-class player-controlled primary attack cooldown overlay during attack interval!
-    const atkCdEl = document.getElementById('uc-cd-atk');
-    const atkBtn = document.getElementById('uc-atk');
+    const atkCdEl = this.ucCdAtkEl;
+    const atkBtn = this.ucCdAtkBtn;
     if (atkCdEl && atkBtn) {
       const isGiantUc =
         u.type === 'giant' ||
@@ -755,12 +1068,21 @@ export class BattleHUDController {
         u.type === 'giant_spearton_dead';
       if (isGiantUc && u.attackTimer > 0.05) {
         const maxCd = Math.max(0.1, u.lastAttackCooldownMax || u.attackCooldown * 0.86);
-        const pct = Math.min(1, u.attackTimer / maxCd);
-        atkCdEl.style.display = 'flex';
-        atkCdEl.style.background = `conic-gradient(rgba(12,10,8,0.72) ${pct * 360}deg, transparent 0deg)`;
-        atkCdEl.textContent = u.attackTimer >= 1.0 ? String(Math.ceil(u.attackTimer)) : u.attackTimer.toFixed(1);
-        atkBtn.classList.add('on-cd');
-      } else {
+        const deg = Math.min(360, Math.round((u.attackTimer / maxCd) * 360));
+        const txt = u.attackTimer >= 1.0 ? String(Math.ceil(u.attackTimer)) : u.attackTimer.toFixed(1);
+        if (this.lastAtkDeg !== deg) {
+          this.lastAtkDeg = deg;
+          atkCdEl.style.display = 'flex';
+          atkCdEl.style.background = `conic-gradient(rgba(12,10,8,0.72) ${deg}deg, transparent 0deg)`;
+          atkBtn.classList.add('on-cd');
+        }
+        if (this.lastAtkTxt !== txt) {
+          this.lastAtkTxt = txt;
+          atkCdEl.textContent = txt;
+        }
+      } else if (this.lastAtkDeg !== 0) {
+        this.lastAtkDeg = 0;
+        this.lastAtkTxt = '';
         atkCdEl.style.display = 'none';
         atkBtn.classList.remove('on-cd');
       }
@@ -890,6 +1212,19 @@ export class BattleHUDController {
         </button>
       </div>
     `;
+
+    this.ucCdSpcEl = document.getElementById('uc-cd-spc');
+    this.ucCdSpcBtn = document.getElementById('uc-spc');
+    this.ucCdHbEl = document.getElementById('uc-cd-hb');
+    this.ucCdHbBtn = document.getElementById('uc-hb');
+    this.ucCdAtkEl = document.getElementById('uc-cd-atk');
+    this.ucCdAtkBtn = document.getElementById('uc-atk');
+    this.lastSpcDeg = -1;
+    this.lastSpcTxt = '';
+    this.lastHbDeg = -1;
+    this.lastHbTxt = '';
+    this.lastAtkDeg = -1;
+    this.lastAtkTxt = '';
 
     // ---- MULTI-TOUCH VIRTUAL JOYSTICK HANDLER ----
     const joyBase = document.getElementById('swl-joystick-base');
@@ -1067,9 +1402,8 @@ export class BattleHUDController {
 
   private drawMinimap(engine: GameEngine): void {
     const canvas = this.minimapCanvas;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const ctx = this.minimapCtx;
+    if (!canvas || !ctx) return;
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
@@ -1077,35 +1411,70 @@ export class BattleHUDController {
     ctx.fillStyle = 'rgba(46, 30, 12, 0.88)';
     ctx.fillRect(0, 0, w, h);
 
-    const sx = (x: number) => (x / WORLD_WIDTH) * w;
+    const invW = w / WORLD_WIDTH;
+    const spanY = h - 16;
 
     ctx.fillStyle = '#ffe138';
-    for (const m of engine.mines) {
+    for (let i = 0; i < engine.mines.length; i++) {
+      const m = engine.mines[i];
       if (m.infinite || m.gold > 0) {
-        ctx.fillRect(sx(m.x) - 1.5, h - 8, 3, 5);
+        ctx.fillRect(m.x * invW - 1.5, h - 8, 3, 5);
       }
     }
 
     const flip = engine.isPerspectiveFlipped();
     ctx.fillStyle = flip ? '#f02424' : '#58e324';
-    ctx.fillRect(sx(engine.playerStatue.x) - 3, 7, 6, h - 12);
+    ctx.fillRect(engine.playerStatue.x * invW - 3, 7, 6, h - 12);
     if (engine.enemyStatue.hp > 0) {
       ctx.fillStyle = flip ? '#58e324' : '#f02424';
-      ctx.fillRect(sx(engine.enemyStatue.x) - 3, 7, 6, h - 12);
+      ctx.fillRect(engine.enemyStatue.x * invW - 3, 7, 6, h - 12);
     }
 
-    for (const u of engine.units) {
+    // Batch ally, enemy, and UC unit dots into 3 paths instead of N fill() calls
+    const allyPts: number[] = [];
+    const enemyPts: number[] = [];
+    let ucDot: [number, number, number] | null = null;
+    for (let i = 0; i < engine.units.length; i++) {
+      const u = engine.units[i];
       if (u.state === 'dead' || u.state === 'garrisoned') continue;
-      const isAlly = flip ? u.team === 'enemy' : u.team === 'player';
-      ctx.fillStyle = u.isUserControlled ? '#ffe53b' : isAlly ? '#58e324' : '#f02424';
+      const ux = u.x * invW;
+      const uy = 10 + u.y * spanY;
       const r = u.sizeScale > 1.5 ? 3 : 1.8;
+      if (u.isUserControlled) {
+        ucDot = [ux, uy, r];
+      } else if (flip ? u.team === 'enemy' : u.team === 'player') {
+        allyPts.push(ux, uy, r);
+      } else {
+        enemyPts.push(ux, uy, r);
+      }
+    }
+    if (allyPts.length > 0) {
+      ctx.fillStyle = '#58e324';
       ctx.beginPath();
-      ctx.arc(sx(u.x), 10 + u.y * (h - 16), r, 0, Math.PI * 2);
+      for (let i = 0; i < allyPts.length; i += 3) {
+        ctx.moveTo(allyPts[i] + allyPts[i + 2], allyPts[i + 1]);
+        ctx.arc(allyPts[i], allyPts[i + 1], allyPts[i + 2], 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+    if (enemyPts.length > 0) {
+      ctx.fillStyle = '#f02424';
+      ctx.beginPath();
+      for (let i = 0; i < enemyPts.length; i += 3) {
+        ctx.moveTo(enemyPts[i] + enemyPts[i + 2], enemyPts[i + 1]);
+        ctx.arc(enemyPts[i], enemyPts[i + 1], enemyPts[i + 2], 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+    if (ucDot) {
+      ctx.fillStyle = '#ffe53b';
+      ctx.beginPath();
+      ctx.arc(ucDot[0], ucDot[1], ucDot[2], 0, Math.PI * 2);
       ctx.fill();
     }
 
-    const vx = sx(engine.cameraX);
-    const vw = sx(engine.viewportWidth);
+    const vx = engine.cameraX * invW;
+    const vw = engine.viewportWidth * invW;
     ctx.strokeStyle = 'rgba(255, 240, 170, 0.92)';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(vx, 2, vw, h - 4);
@@ -1182,6 +1551,16 @@ export function renderBattleResultModalHTML(
       newAchievements.length > 0
         ? `<div class="swl-scroll-ach-line">${svgIcon('trophy', 15)} +${newAchievements.length} ${lang === 'zh-TW' ? '項成就解鎖！' : 'Achievement(s) Unlocked!'}</div>`
         : '';
+    const bonusTagsHtml =
+      result.endlessBonusTags && result.endlessBonusTags.length > 0
+        ? `<div class="swl-endless-bonus-list">${result.endlessBonusTags
+            .map((tag) => `<span class="swl-endless-bonus-tag">${tag}</span>`)
+            .join('')}</div>`
+        : '';
+    const chestPillHtml =
+      result.bonusChestsEarned && result.bonusChestsEarned > 0
+        ? `<span class="swl-reward-pill pts">🎁 +${result.bonusChestsEarned}</span>`
+        : '';
     return `
       <div class="modal-backdrop swl-endless-win-backdrop">
         <div class="swl-scroll-modal swl-result-scroll swl-endless-win-scroll">
@@ -1200,7 +1579,9 @@ export function renderBattleResultModalHTML(
           <div class="swl-result-rewards-row">
             <span class="swl-reward-pill gems"><img src="${ASSETS.ui.gemIcon}" class="mini-gem-ico" /> +${result.gemsEarned}</span>
             <span class="swl-reward-pill pts"><img src="${ASSETS.ui.upgradePoint}" class="mini-gem-ico" /> +${result.upgradePointsEarned}</span>
+            ${chestPillHtml}
           </div>
+          ${bonusTagsHtml}
           <div class="swl-result-ledger">
             <span>${svgIcon('skull', 14)} ${lang === 'zh-TW' ? '本夜擊殺' : 'Deads Killed'}: ${result.kills}</span>
             <span>${svgIcon('pop', 14)} ${lang === 'zh-TW' ? '存活部隊' : 'Survivors'}: ${survivors}</span>

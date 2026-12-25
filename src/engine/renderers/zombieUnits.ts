@@ -2,6 +2,7 @@ import { BattleUnit } from '../../types/game';
 import { ASSETS, getLoadedImage } from '../../assets/AssetLoader';
 import { WeaponsAndArmsArgs } from './types';
 import { clamp, drawIKArm, easeInCubic, easeInQuad, easeOutCubic, lerp, smoothstep } from './kinematics';
+import { drawRadialGlow } from './perfCache';
 import { getUnitRig, smoothArmsPose } from './poseRig';
 
 // ============================================================================
@@ -346,77 +347,76 @@ export function drawDeadkaiMantle(
 // ============================================================================
 
 export function drawGiantDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {
-  const { u, rig, sx, sy, walkCycle, upperArm, foreArm, armW } = args;
+  const { u, rig, sx, sy, walkCycle, upperArm, foreArm, armW, bodyColor, backBodyColor } = args;
   const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
-  const w = Math.max(armW, 9.0);
-  const ua = Math.max(upperArm, 17.5);
-  const fa = Math.max(foreArm, 17.0);
-  const scratchCol = getZombieScratchColor('giant_dead', 0.52);
+  const w = Math.max(armW, 9.2);
+  const ua = Math.max(upperArm, 18.5);
+  const fa = Math.max(foreArm, 18.0);
+  const scratchCol = getZombieScratchColor('giant_dead', 0.54);
 
   const loco = rig.locoBlend;
   const thud = clamp(rig.stepThudSpring, -1.5, 4.0);
   const atkShudder = clamp(rig.attackImpactSpring, -0.8, 1.5);
-  const idleSway = Math.sin(rig.breathPhase) * 1.8;
+  const idleSway = Math.sin(rig.breathPhase) * 2.0;
 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.lineWidth = w;
 
-  let tBackX = sx + 20 - walkCycle * 4.2 * loco;
-  let tBackY = sy + 9.5 + (-Math.abs(walkCycle) * 1.8 + thud * 0.7) * loco + idleSway * (1 - loco);
-  let tFrontX = sx + 23 + walkCycle * 4.8 * loco;
-  let tFrontY = sy + 1.5 + (walkCycle * 1.6 + thud * 0.6) * loco - idleSway * 0.7 * (1 - loco);
+  // Hulking undead brute: heavy low-hanging gorilla arms that lumber forward-down (NOT T-Rex boxer elbows!)
+  let tBackX = sx + 14.5 - walkCycle * 7.8 * loco;
+  let tBackY = sy + 27.5 + (-Math.abs(walkCycle) * 2.4 + thud * 0.8) * loco + idleSway * (1 - loco);
+  let tFrontX = sx + 18.5 + walkCycle * 8.4 * loco;
+  let tFrontY = sy + 24.5 + (walkCycle * 2.2 + thud * 0.7) * loco - idleSway * 0.7 * (1 - loco);
 
   const isAttacking = u.state === 'attack';
   const isOverheadSlam = isAttacking && u.attackVariant % 2 === 0;
   const isClawSwipe = isAttacking && u.attackVariant % 2 === 1;
 
   if (isOverheadSlam) {
-    // Variant 0: Heavy bare-handed double-arm overhead smash (windup 0..0.38, slam 0.38..0.62, hold 0.62..0.74)
     let reachX: number;
     let reachY: number;
     if (ap < 0.38) {
       const t = smoothstep(ap / 0.38);
-      reachX = lerp(sx + 15, sx - 4, t);
-      reachY = lerp(sy + 2, sy - 27, t);
+      reachX = lerp(sx + 16, sx + 2, t);
+      reachY = lerp(sy + 24, sy - 24, t);
     } else if (ap < 0.62) {
       const t = (ap - 0.38) / 0.24;
       const accel = easeInCubic(t);
-      reachX = lerp(sx - 4, sx + 23, accel);
-      reachY = lerp(sy - 27, sy + 28, accel);
+      reachX = lerp(sx + 2, sx + 26, accel);
+      reachY = lerp(sy - 24, sy + 28, accel);
     } else if (ap < 0.74) {
       const st = (ap - 0.62) / 0.12;
       const shudder = Math.sin(st * Math.PI * 3.0) * (1 - st) * 1.8;
-      reachX = sx + 23 - atkShudder * 1.8;
+      reachX = sx + 26 - atkShudder * 2.0;
       reachY = sy + 28 + shudder - atkShudder * 1.2;
     } else {
       const t = smoothstep((ap - 0.74) / 0.26);
-      reachX = lerp(sx + 23, sx + 20, t);
-      reachY = lerp(sy + 28, sy + 4, t);
+      reachX = lerp(sx + 26, sx + 18, t);
+      reachY = lerp(sy + 28, sy + 25, t);
     }
-    tBackX = reachX - 5;
-    tBackY = reachY - 2;
+    tBackX = reachX - 6;
+    tBackY = reachY - 3;
     tFrontX = reachX + 2;
     tFrontY = reachY;
   } else if (isClawSwipe) {
-    // Variant 1: Lumbering brutal diagonal claw rake (synced to hitFrame = 0.62)
     const lunge =
       ap < 0.36
-        ? -12 * smoothstep(ap / 0.36)
+        ? -13 * smoothstep(ap / 0.36)
         : ap < 0.62
-        ? lerp(-12, 27, easeInQuad((ap - 0.36) / 0.26))
-        : 27 * (1 - smoothstep((ap - 0.62) / 0.38));
+        ? lerp(-13, 30, easeInQuad((ap - 0.36) / 0.26))
+        : 30 * (1 - smoothstep((ap - 0.62) / 0.38));
     const swipeY =
       ap < 0.36
         ? -18 * smoothstep(ap / 0.36)
         : ap < 0.62
-        ? lerp(-18, 20, easeInQuad((ap - 0.36) / 0.26))
-        : 20 * (1 - smoothstep((ap - 0.62) / 0.38));
+        ? lerp(-18, 22, easeInQuad((ap - 0.36) / 0.26))
+        : 22 * (1 - smoothstep((ap - 0.62) / 0.38));
 
-    tBackX = sx + 10 - lunge * 0.28;
-    tBackY = sy + 14.5;
-    tFrontX = sx + 16 + lunge - atkShudder * 2.2;
-    tFrontY = sy - 1 + swipeY;
+    tBackX = sx + 10 - lunge * 0.25;
+    tBackY = sy + 22;
+    tFrontX = sx + 16 + lunge - atkShudder * 2.4;
+    tFrontY = sy + 6 + swipeY;
   }
 
   const arms = smoothArmsPose(
@@ -448,13 +448,15 @@ export function drawGiantDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAn
   }
 
   ctx.lineWidth = w;
+  ctx.strokeStyle = backBodyColor || bodyColor;
   drawIKArm(ctx, sx - 2, sy + 3, arms.backHandX, arms.backHandY, ua, fa, 1);
+  ctx.strokeStyle = bodyColor;
   drawIKArm(ctx, sx + 2, sy + 2, arms.frontHandX, arms.frontHandY, ua, fa, 1);
 
   if (isOverheadSlam && ap >= 0.40 && ap <= 0.67) {
-    drawClawScratchSmear(ctx, sx + 14, sy + 4, 25, 1, scratchCol, (ap - 0.40) / 0.27, 2.9);
+    drawClawScratchSmear(ctx, sx + 14, sy + 4, 27, 1, scratchCol, (ap - 0.40) / 0.27, 3.0);
   } else if (isClawSwipe && ap >= 0.38 && ap <= 0.68) {
-    drawClawScratchSmear(ctx, sx + 18, sy + 4, 24, -1, scratchCol, (ap - 0.38) / 0.30, 2.9);
+    drawClawScratchSmear(ctx, sx + 18, sy + 4, 26, -1, scratchCol, (ap - 0.38) / 0.30, 3.0);
   }
 }
 
@@ -463,9 +465,9 @@ export function drawGiantDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAn
 // ============================================================================
 
 export function drawSpeartonDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {
-  const { u, rig, sx, sy, walkCycle, upperArm, foreArm, isGiantClass } = args;
+  const { u, rig, sx, sy, walkCycle, upperArm, foreArm, isGiantClass, bodyColor, backBodyColor } = args;
   const ap = u.state === 'attack' ? u.attackAnimProgress : 0;
-  const sc = isGiantClass ? 10.2 / 7.6 : 1.0; // Proportional scaling for Giant Spearton Dead
+  const sc = isGiantClass ? 10.2 / 7.6 : 1.0;
   const loco = rig.locoBlend;
   const shieldKick = clamp(rig.shieldSpring, -1.6, 1.6);
   const atkShudder = clamp(rig.attackImpactSpring, -0.8, 1.5);
@@ -473,39 +475,39 @@ export function drawSpeartonDeadArms(ctx: CanvasRenderingContext2D, args: Weapon
   const recoilX = (-4.6 * recoilP + shieldKick * 4.0) * sc;
   const recoilY = (-1.4 * recoilP + Math.abs(shieldKick) * -1.2) * sc;
   const scratchCol = getZombieScratchColor(u.type, 0.50);
-  const hitP = isGiantClass ? 0.62 : 0.50; // Synced to engine getUnitAttackHitFrame!
+  const hitP = isGiantClass ? 0.62 : 0.50;
 
   const isAttacking = u.state === 'attack';
   const isShieldShove = isAttacking && u.attackVariant % 2 === 1;
   const idleSway = Math.sin(rig.breathPhase) * 1.2 * sc;
 
-  // Back / lead clawing arm target
-  let tBackX = sx + (21 + walkCycle * 3.8 * loco) * sc;
-  let tBackY = sy + (-2 + Math.sin(rig.stridePhase) * 2.4 * loco) * sc + idleSway * (1 - loco);
+  // Back / lead clawing arm (reaches forward-out cleanly below helm line — never pokes into plume!)
+  let tBackX = sx + (19.5 + walkCycle * 4.2 * loco) * sc;
+  let tBackY = sy + (5 + Math.sin(rig.stridePhase) * 2.6 * loco) * sc + idleSway * (1 - loco);
 
   if (isAttacking && !isShieldShove) {
     const wEnd = hitP - 0.22;
     const reachX =
       ap < wEnd
-        ? -9.5 * smoothstep(ap / wEnd)
+        ? -7.5 * smoothstep(ap / wEnd)
         : ap < hitP
-        ? lerp(-9.5, 13.5, easeInQuad((ap - wEnd) / 0.22))
+        ? lerp(-7.5, 13.5, easeInQuad((ap - wEnd) / 0.22))
         : 13.5 * (1 - smoothstep((ap - hitP) / (1 - hitP)));
     const swipeY =
       ap < wEnd
-        ? -15.5 * smoothstep(ap / wEnd)
+        ? -8.5 * smoothstep(ap / wEnd)
         : ap < hitP
-        ? lerp(-15.5, 15.5, easeInQuad((ap - wEnd) / 0.22))
-        : 15.5 * (1 - smoothstep((ap - hitP) / (1 - hitP)));
-    tBackX = sx + (19 + reachX) * sc - atkShudder * 2.2 * sc;
-    tBackY = sy + (-2 + swipeY) * sc;
+        ? lerp(-8.5, 14.5, easeInQuad((ap - wEnd) / 0.22))
+        : 14.5 * (1 - smoothstep((ap - hitP) / (1 - hitP)));
+    tBackX = sx + (18 + reachX) * sc - atkShudder * 2.2 * sc;
+    tBackY = sy + (2 + swipeY) * sc;
   } else if (isShieldShove) {
-    const backPull = Math.sin(ap * Math.PI) * 6.0 * sc;
-    tBackX = sx + 18 * sc - backPull;
-    tBackY = sy - 4 * sc;
+    const backPull = Math.sin(ap * Math.PI) * 5.0 * sc;
+    tBackX = sx + 15 * sc - backPull;
+    tBackY = sy + 6 * sc;
   }
 
-  // Front shield arm hangs LOW below helm so face stays completely visible (SW:L spec!)
+  // Front shield arm hangs LOW below helm so face stays completely visible
   const wShoveEnd = hitP - 0.22;
   const shoveX = isShieldShove
     ? ap < wShoveEnd
@@ -514,7 +516,7 @@ export function drawSpeartonDeadArms(ctx: CanvasRenderingContext2D, args: Weapon
       ? lerp(-5.0, 14.5, easeOutCubic((ap - wShoveEnd) / 0.22))
       : 14.5 * (1 - smoothstep((ap - hitP) / (1 - hitP)))
     : 0;
-  const tShX = sx + (2 + walkCycle * 2.8 * loco + shoveX) * sc + recoilX - (isShieldShove ? atkShudder * 2.5 * sc : 0);
+  const tShX = sx + (3 + walkCycle * 2.8 * loco + shoveX) * sc + recoilX - (isShieldShove ? atkShudder * 2.5 * sc : 0);
   const tShY = sy + (17 + Math.abs(walkCycle) * 1.6 * loco - shoveX * 0.24) * sc + recoilY + idleSway * 0.4 * (1 - loco);
   const tShTilt = recoilP * -0.18 + shieldKick * 0.16 + (shoveX > 4 ? 0.14 : walkCycle * 0.05 * loco);
 
@@ -530,6 +532,7 @@ export function drawSpeartonDeadArms(ctx: CanvasRenderingContext2D, args: Weapon
     isAttacking ? 34 : 16
   );
 
+  ctx.strokeStyle = backBodyColor || bodyColor;
   drawIKArm(ctx, sx, sy + 2, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
 
   if (isAttacking && !isShieldShove) {
@@ -538,7 +541,7 @@ export function drawSpeartonDeadArms(ctx: CanvasRenderingContext2D, args: Weapon
       drawClawScratchSmear(
         ctx,
         sx + 16 * sc,
-        sy + 2 * sc,
+        sy + 4 * sc,
         15.5 * sc,
         1,
         scratchCol,
@@ -548,6 +551,7 @@ export function drawSpeartonDeadArms(ctx: CanvasRenderingContext2D, args: Weapon
     }
   }
 
+  ctx.strokeStyle = bodyColor;
   drawIKArm(ctx, sx - 2, sy + 3, arms.shieldX - 2 * sc, arms.shieldY - 2 * sc, upperArm, foreArm, 1);
   drawSpeartonDeadShield(ctx, arms.shieldX, arms.shieldY, sc, arms.shieldRot);
 
@@ -587,7 +591,7 @@ export function drawSpeartonDeadShield(
 // ============================================================================
 
 export function drawDeadkaiArms(ctx: CanvasRenderingContext2D, args: WeaponsAndArmsArgs): void {
-  const { u, rig, sx, sy, walkCycle, isSummoning, summonP, time, upperArm, foreArm } = args;
+  const { u, rig, sx, sy, walkCycle, isSummoning, summonP, time, upperArm, foreArm, bodyColor, backBodyColor } = args;
   if (u.type !== 'deadkai') return;
 
   const loco = rig.locoBlend;
@@ -598,49 +602,47 @@ export function drawDeadkaiArms(ctx: CanvasRenderingContext2D, args: WeaponsAndA
   const summonArc = isSummoning ? Math.sin(clamp(summonP, 0, 1) * Math.PI) : 0;
   const summonTremor = isSummoning ? Math.sin(time * 24 + u.id) * 0.8 * summonArc : 0;
 
-  let tHandX = sx + 13 + walkCycle * 3.2 * loco;
-  let tHandY = sy + 4 + Math.abs(walkCycle) * 1.4 * loco + idleSway * (1 - loco);
-  let tScytheAngle = -0.06 + walkCycle * 0.065 * loco + idleSway * 0.02;
-  let tBackHandX = sx + 10 + walkCycle * 2.4 * loco;
-  let tBackHandY = sy + 14 + idleSway * 0.6 * (1 - loco);
+  let tHandX = sx + 12 + walkCycle * 3.0 * loco;
+  let tHandY = sy + 6 + Math.abs(walkCycle) * 1.2 * loco + idleSway * (1 - loco);
+  let tScytheAngle = -0.05 + walkCycle * 0.055 * loco + idleSway * 0.02;
+  let tBackHandX = sx + 9 + walkCycle * 2.2 * loco;
+  let tBackHandY = sy + 14.5 + idleSway * 0.6 * (1 - loco);
 
   if (isSummoning) {
-    // Kneeling ritual: heave scythe & both arms skyward with dark-magic oscillation!
     tHandX = sx + 10 + summonArc * 3.5 + summonTremor;
     tHandY = sy + 2 - summonArc * 20.5;
     tScytheAngle = -0.64 * summonArc + summonTremor * 0.05;
     tBackHandX = sx - 4 - summonArc * 5.5 - summonTremor;
     tBackHandY = sy + 4 - summonArc * 21.5;
   } else if (u.state === 'attack') {
-    // Reaper harvest cast: pull scythe high back (0..0.34), whip forward (0.34..0.60), ominous hold (0.60..0.72), recover
     if (ap < 0.34) {
       const t = smoothstep(ap / 0.34);
-      tHandX = lerp(sx + 13, sx + 7, t);
-      tHandY = lerp(sy + 4, sy - 13.5, t);
-      tScytheAngle = lerp(-0.06, -0.58, t);
-      tBackHandX = lerp(sx + 10, sx + 3, t);
-      tBackHandY = lerp(sy + 14, sy + 3, t);
+      tHandX = lerp(sx + 12, sx + 7, t);
+      tHandY = lerp(sy + 6, sy - 13, t);
+      tScytheAngle = lerp(-0.05, -0.58, t);
+      tBackHandX = lerp(sx + 9, sx + 3, t);
+      tBackHandY = lerp(sy + 14.5, sy + 3, t);
     } else if (ap < 0.60) {
       const t = (ap - 0.34) / 0.26;
       const accel = easeInQuad(t);
-      tHandX = lerp(sx + 7, sx + 25.5, accel);
-      tHandY = lerp(sy - 13.5, sy + 4.5, accel);
-      tScytheAngle = lerp(-0.58, 0.62, accel);
+      tHandX = lerp(sx + 7, sx + 22, accel);
+      tHandY = lerp(sy - 13, sy + 5.5, accel);
+      tScytheAngle = lerp(-0.58, 0.58, accel);
       tBackHandX = lerp(sx + 3, sx - 4.5, easeOutCubic(t));
       tBackHandY = lerp(sy + 3, sy + 12.5, t);
     } else if (ap < 0.72) {
-      tHandX = sx + 25.5 - atkShudder * 2.0;
-      tHandY = sy + 4.5;
-      tScytheAngle = 0.62 - atkShudder * 0.08;
+      tHandX = sx + 22 - atkShudder * 2.0;
+      tHandY = sy + 5.5;
+      tScytheAngle = 0.58 - atkShudder * 0.08;
       tBackHandX = sx - 4.5;
       tBackHandY = sy + 12.5;
     } else {
       const t = smoothstep((ap - 0.72) / 0.28);
-      tHandX = lerp(sx + 25.5, sx + 13, t);
-      tHandY = lerp(sy + 4.5, sy + 4, t);
-      tScytheAngle = lerp(0.62, -0.06, t);
-      tBackHandX = lerp(sx - 4.5, sx + 10, t);
-      tBackHandY = lerp(sy + 12.5, sy + 14, t);
+      tHandX = lerp(sx + 22, sx + 12, t);
+      tHandY = lerp(sy + 5.5, sy + 6, t);
+      tScytheAngle = lerp(0.58, -0.05, t);
+      tBackHandX = lerp(sx - 4.5, sx + 9, t);
+      tBackHandY = lerp(sy + 12.5, sy + 14.5, t);
     }
   }
 
@@ -657,28 +659,29 @@ export function drawDeadkaiArms(ctx: CanvasRenderingContext2D, args: WeaponsAndA
   );
 
   // Back support / ritual arm
+  ctx.strokeStyle = backBodyColor || bodyColor;
   drawIKArm(ctx, sx - 2, sy + 3, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
 
   // Reaper scythe crescent trail during harvest sweep
   if (u.state === 'attack' && ap >= 0.38 && ap <= 0.66) {
     const fade = Math.sin(clamp((ap - 0.38) / 0.28, 0, 1) * Math.PI);
-    ctx.save();
-    ctx.strokeStyle = `rgba(176, 86, 255, ${(0.52 * fade).toFixed(3)})`;
+    const prevAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = prevAlpha * fade;
+    ctx.strokeStyle = 'rgba(176, 86, 255, 0.58)';
     ctx.lineWidth = 4.6;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.arc(sx + 10, sy - 4, 34, -1.25, 0.55);
     ctx.stroke();
-    ctx.strokeStyle = `rgba(242, 212, 255, ${(0.68 * fade).toFixed(3)})`;
+    ctx.strokeStyle = 'rgba(242, 212, 255, 0.74)';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.arc(sx + 10, sy - 4, 36.5, -1.0, 0.55);
     ctx.stroke();
-    ctx.restore();
+    ctx.globalAlpha = prevAlpha;
   }
 
-  // Official extracted Deadkai bone/gold scythe (`eq_deadkai_scythe.png`, 141×156):
-  // Measured PIL shaft center at y=0.50 is x=0.121; shaft tilts +0.172 rad CW natively.
+  // Official extracted Deadkai bone/gold scythe (`eq_deadkai_scythe.png`) + dark reinforcing shaft
   const dkScytheImg = getLoadedImage(ASSETS.equip.deadkaiScythe);
   if (dkScytheImg) {
     const sh = 62;
@@ -688,29 +691,40 @@ export function drawDeadkaiArms(ctx: CanvasRenderingContext2D, args: WeaponsAndA
     ctx.save();
     ctx.translate(arms.frontHandX, arms.frontHandY);
     ctx.rotate(arms.weaponRot - 0.172);
+    // Subtle dark spine backing keeps pale bone shaft crisp against bright desert/sky backgrounds
+    ctx.strokeStyle = 'rgba(24, 14, 38, 0.72)';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -sh * 0.32);
+    ctx.lineTo(0, sh * 0.46);
+    ctx.stroke();
     ctx.drawImage(dkScytheImg, -gripX, -gripY, sw, sh);
 
-    // Soft radial necromantic bloom at scythe blade collar during summon / cast
+    // Cached radial necromantic bloom at scythe blade collar during summon / cast
     if (isSummoning || (u.state === 'attack' && ap >= 0.18 && ap <= 0.74)) {
       const pulse = isSummoning
         ? summonArc
         : Math.sin(((ap - 0.18) / 0.56) * Math.PI);
       const bx = sw * 0.08;
       const by = -sh * 0.30;
-      const rad = (13.5 + Math.sin(time * 16) * 2.8) * Math.max(0.45, pulse);
-      const bloom = ctx.createRadialGradient(bx, by, 1, bx, by, rad);
-      bloom.addColorStop(0, `rgba(248, 222, 255, ${(0.86 * pulse).toFixed(3)})`);
-      bloom.addColorStop(0.42, `rgba(176, 82, 255, ${(0.58 * pulse).toFixed(3)})`);
-      bloom.addColorStop(1, 'rgba(92, 24, 160, 0)');
-      ctx.fillStyle = bloom;
-      ctx.beginPath();
-      ctx.arc(bx, by, rad, 0, Math.PI * 2);
-      ctx.fill();
+      const rad = (14.5 + Math.sin(time * 16) * 2.8) * Math.max(0.45, pulse);
+      drawRadialGlow(
+        ctx,
+        bx,
+        by,
+        rad,
+        'rgba(248, 222, 255, 0.90)',
+        'rgba(176, 82, 255, 0.58)',
+        'rgba(92, 24, 160, 0)',
+        0.42,
+        pulse
+      );
     }
     ctx.restore();
   }
 
   // Front hand gripping scythe shaft directly at (arms.frontHandX, arms.frontHandY)
+  ctx.strokeStyle = bodyColor;
   drawIKArm(ctx, sx, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
 }
 
@@ -896,11 +910,11 @@ export function drawBasicDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAn
     return;
   }
 
-  // STANDARD ZOMBIE CLAW SWIPE (Dead, Riser Dead, Pouncer Dead — peaks right at ap = 0.48!)
+  // STANDARD ZOMBIE CLAW SWIPE (Dead, Riser Dead, Pouncer Dead — peaks right at ap = 0.50!)
+  const { bodyColor, backBodyColor } = args;
   if (u.state === 'attack') {
     const isPouncer = u.type === 'pouncer_dead';
     const lead: 1 | -1 = u.attackVariant % 2 === 0 ? 1 : -1;
-    // Pouncer Dead gets a ferocious double-paw cross shred!
     const swipeY =
       ap < 0.26
         ? (isPouncer ? -15 : -13.5) * smoothstep(ap / 0.26)
@@ -909,30 +923,32 @@ export function drawBasicDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAn
         : (isPouncer ? 15 : 13.5) * (1 - smoothstep((ap - 0.50) / 0.50));
     const reachX =
       ap < 0.26
-        ? -3.5 * smoothstep(ap / 0.26)
+        ? -2.5 * smoothstep(ap / 0.26)
         : ap < 0.52
-        ? lerp(-3.5, isPouncer ? 12.5 : 10, easeInQuad((ap - 0.26) / 0.26))
-        : (isPouncer ? 12.5 : 10) * (1 - smoothstep((ap - 0.52) / 0.48));
+        ? lerp(-2.5, isPouncer ? 13 : 11, easeInQuad((ap - 0.26) / 0.26))
+        : (isPouncer ? 13 : 11) * (1 - smoothstep((ap - 0.52) / 0.48));
     const topY = lead === 1 ? swipeY : -swipeY * (isPouncer ? 0.68 : 0.42);
     const botY = lead === 1 ? -swipeY * (isPouncer ? 0.68 : 0.42) : swipeY;
 
     const arms = smoothArmsPose(
       rig,
       {
-        backHandX: sx + 15 + reachX * 0.82 - atkShudder * 1.6,
-        backHandY: sy + 5 + botY,
-        frontHandX: sx + 18 + reachX - atkShudder * 2.2,
-        frontHandY: sy - 2 + topY,
+        backHandX: sx + 17 + reachX * 0.82 - atkShudder * 1.6,
+        backHandY: sy + 6 + botY,
+        frontHandX: sx + 20 + reachX - atkShudder * 2.2,
+        frontHandY: sy + 1 + topY,
       },
       36
     );
+    ctx.strokeStyle = backBodyColor || bodyColor;
     drawIKArm(ctx, sx - 1, sy + 5, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+    ctx.strokeStyle = bodyColor;
     drawIKArm(ctx, sx + 1, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
     if (ap >= 0.28 && ap <= 0.60) {
       drawClawScratchSmear(
         ctx,
-        sx + 14.5,
-        sy + 2,
+        sx + 15.5,
+        sy + 3,
         isPouncer ? 16.5 : 15,
         lead,
         scratchCol,
@@ -943,42 +959,46 @@ export function drawBasicDeadArms(ctx: CanvasRenderingContext2D, args: WeaponsAn
     return;
   }
 
-  // IDLE / WALK / BOUNDING RUN: continuous smooth blend from idle sway <-> shamble / feral pouncer bound!
+  // IDLE / WALK / BOUNDING RUN: eerie outstretched zombie reach (NOT tucked T-Rex boxer arms!)
   const idle1 = Math.sin(rig.breathPhase + 0.3) * 1.5;
   const idle2 = Math.sin(rig.breathPhase + 1.8) * 1.5;
 
   if (u.type === 'pouncer_dead') {
-    const b = walkCycle * lerp(5.2, 7.6, run) * loco + idle1 * (1 - loco);
-    const lift = Math.abs(walkCycle) * lerp(3.4, 5.2, run) * loco;
+    const b = walkCycle * lerp(5.0, 7.2, run) * loco + idle1 * (1 - loco);
+    const lift = Math.abs(walkCycle) * lerp(3.0, 4.6, run) * loco;
     const arms = smoothArmsPose(
       rig,
       {
-        backHandX: sx + 15 - b * 0.72,
-        backHandY: sy + 8.5 - lift * 0.65,
-        frontHandX: sx + 20.5 + b,
-        frontHandY: sy + 1 - lift,
+        backHandX: sx + 17.5 - b * 0.65,
+        backHandY: sy + 11.5 - lift * 0.6,
+        frontHandX: sx + 22.0 + b * 0.85,
+        frontHandY: sy + 5.0 - lift * 0.9,
       },
       18
     );
-    drawIKArm(ctx, sx - 1, sy + 4, arms.backHandX, arms.backHandY, upperArm, foreArm, -1);
+    ctx.strokeStyle = backBodyColor || bodyColor;
+    drawIKArm(ctx, sx - 1, sy + 4, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+    ctx.strokeStyle = bodyColor;
     drawIKArm(ctx, sx + 1, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
     return;
   }
 
-  // Shambling outstretched zombie reach with eerie asymmetric arm bob
-  const r1 = walkCycle * 4.2 * loco + idle1 * (1 - loco);
-  const r2 = -walkCycle * 3.5 * loco + idle2 * (1 - loco);
+  // Classic Stick War outstretched shambling zombie arms reaching eagerly forward
+  const r1 = walkCycle * 4.0 * loco + idle1 * (1 - loco);
+  const r2 = -walkCycle * 3.4 * loco + idle2 * (1 - loco);
   const arms = smoothArmsPose(
     rig,
     {
-      backHandX: sx + 16 + r2,
-      backHandY: sy + 6 + r2 * 0.38,
-      frontHandX: sx + 18.5 + r1,
-      frontHandY: sy - 2 + r1 * 0.44,
+      backHandX: sx + 19.5 + r2,
+      backHandY: sy + 10.5 + r2 * 0.42,
+      frontHandX: sx + 21.8 + r1,
+      frontHandY: sy + 4.0 + r1 * 0.46,
     },
     15
   );
-  drawIKArm(ctx, sx - 1, sy + 5, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+  ctx.strokeStyle = backBodyColor || bodyColor;
+  drawIKArm(ctx, sx - 1, sy + 4, arms.backHandX, arms.backHandY, upperArm, foreArm, 1);
+  ctx.strokeStyle = bodyColor;
   drawIKArm(ctx, sx + 1, sy + 2, arms.frontHandX, arms.frontHandY, upperArm, foreArm, 1);
 }
 

@@ -24,6 +24,16 @@ import { t, UI_TEXT } from '../data/i18n';
 import { EndlessSkipEvaluation } from '../engine/endlessSkip';
 import { ASSETS, getPortraitUrl } from '../assets/AssetLoader';
 import { saveManager } from '../state/SaveManager';
+import {
+  countBlessingStacks,
+  ENDLESS_BLESSINGS,
+  ENDLESS_CAMP_CONTRACTS,
+  ENDLESS_CAMP_LIST,
+  ENDLESS_MUTATORS,
+  EndlessBlessingId,
+  getEndlessAlliedScalingMult,
+  getEndlessNightMutator,
+} from '../data/endlessExtras';
 
 export type ArmorySelectionKey = keyof ArmoryUpgrades | 'endlessBarricade';
 
@@ -394,15 +404,33 @@ export function renderArmoryHTML(
         .map((i) => `<span class="pip ${i < selLv ? 'filled' : ''}"></span>`)
         .join('');
 
+  const nextMut = ENDLESS_MUTATORS[getEndlessNightMutator(es.night)];
+  const bStacks = countBlessingStacks(es.blessings);
+  const bChipsHtml = Object.entries(bStacks)
+    .map(([id, cnt]) => {
+      const b = ENDLESS_BLESSINGS[id as EndlessBlessingId];
+      if (!b) return '';
+      return `<span class="swl-blessing-chip" title="${b.name[lang]}: ${b.desc[lang]}" style="border-color:${b.color};">${b.icon}${cnt > 1 ? `×${cnt}` : ''}</span>`;
+    })
+    .join('');
+
+  const aScale = getEndlessAlliedScalingMult(es.night, es.veteranRank || 0, bStacks);
+  const vetBonusPct = Math.round((aScale.dmgMult - 1) * 100);
   const endlessStatusBarHtml =
     target === 'endless'
       ? `
         <div class="swl-endless-armory-pill">
           <span class="eap-night">Night ${es.night} · ${es.difficulty.toUpperCase()}</span>
+          <span class="swl-endless-mut-chip" style="border-color:${nextMut.accent}; color:${nextMut.accent};" title="${nextMut.riskText[lang]}｜${nextMut.rewardText[lang]}">${nextMut.icon} ${nextMut.name[lang]}</span>
           <span>🪙 ${es.gold}</span>
           <span>🗿 ${es.statueHp}</span>
           <span>👥 ${es.survivingArmy.length}</span>
+          ${vetBonusPct > 0 ? `<span class="swl-vet-chip" title="${lang === 'zh-TW' ? '黎明淬鍊／老兵階級／神恩疊加增幅' : 'Dawn Temper + Veteran + Blessing scaling'}">🎖️ +${vetBonusPct}%</span>` : ''}
           ${es.barricadeActiveTonight ? `<span class="eap-wall-on">🪵 ${lang === 'zh-TW' ? '路障已備' : 'Wall Ready'}</span>` : ''}
+          ${es.silverCoatingTonight ? `<span class="swl-buff-chip">🥈 ${lang === 'zh-TW' ? '白銀' : 'Silver'}</span>` : ''}
+          ${es.griffonTonight ? `<span class="swl-buff-chip">🦁 ${lang === 'zh-TW' ? '獅鷲' : 'Griffon'}</span>` : ''}
+          ${bChipsHtml}
+          <button type="button" class="swl-warcamp-open-btn" id="btn-toggle-war-camp">🏕️ ${lang === 'zh-TW' ? '軍需支援' : 'War Camp'}</button>
         </div>
       `
       : '';
@@ -840,7 +868,8 @@ export function renderShopHTML(
 export function renderEndlessHubHTML(
   save: GlobalSaveData,
   selectedArmoryKey: ArmorySelectionKey = 'minerPickaxe',
-  lastUpgradedKey: ArmorySelectionKey | null = null
+  lastUpgradedKey: ArmorySelectionKey | null = null,
+  warCampOpen = false
 ): string {
   const lang = save.language;
   const es = save.endlessSave;
@@ -889,7 +918,98 @@ export function renderEndlessHubHTML(
 
   // 1:1 Official Stick War: Legacy Endless Deads Between-Nights Armory!
   // Clicking the big red READY button launches the next Night directly.
-  return renderArmoryHTML(save, 'endless', selectedArmoryKey, lastUpgradedKey, 'endless_launch');
+  const pendingChoices = es.pendingBlessingChoices || [];
+  const ownedStacks = countBlessingStacks(es.blessings);
+  const blessingModalHtml =
+    pendingChoices.length > 0
+      ? `
+        <div class="modal-backdrop" id="blessing-picker-backdrop">
+          <div class="swl-wood-modal swl-blessing-modal">
+            <h2 style="font-family:var(--font-display); color:#ffe866; text-shadow:0 2px 4px #000; margin-bottom:6px;">
+              ✨ ${lang === 'zh-TW' ? '黎明神恩 — 擇一強化' : 'Dawn Blessing — Choose One'}
+            </h2>
+            <p style="font-size:13px; color:#eedcb5; margin:0;">
+              ${lang === 'zh-TW' ? '恭喜守住暗夜！選擇一項永久陪伴本局無盡挑戰的強化神恩：' : 'Night survived! Pick a blessing to empower the rest of this Endless run:'}
+            </p>
+            <div class="swl-blessing-grid">
+              ${pendingChoices
+                .map((bid) => {
+                  const b = ENDLESS_BLESSINGS[bid as EndlessBlessingId];
+                  if (!b) return '';
+                  const st = ownedStacks[bid] || 0;
+                  return `
+                    <button type="button" class="swl-blessing-card" data-pick-blessing="${b.id}" style="border-color:${b.color};">
+                      <span class="swl-blessing-card-ico">${b.icon}</span>
+                      <strong class="swl-blessing-card-name" style="color:${b.color};">${b.name[lang]}${st > 0 ? ` (${st + 1})` : ''}</strong>
+                      <span class="swl-blessing-card-desc">${b.desc[lang]}</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `
+      : '';
+  const maxStatueHp = saveManager.getEndlessStatueMaxHp();
+  const aScale = getEndlessAlliedScalingMult(es.night, es.veteranRank || 0, ownedStacks);
+  const warCampModalHtml =
+    warCampOpen && pendingChoices.length === 0
+      ? `
+        <div class="modal-backdrop" id="war-camp-backdrop">
+          <div class="swl-wood-modal swl-warcamp-modal">
+            <div class="swl-warcamp-head">
+              <h2>🏕️ ${lang === 'zh-TW' ? '遠征軍需站 — 夜間戰略支援' : 'War Camp — Tactical Aid'}</h2>
+              <button type="button" class="swl-warcamp-close" id="btn-close-war-camp" aria-label="Close">✕</button>
+            </div>
+            <div class="swl-warcamp-bal">
+              <span>🪙 <strong>${es.gold}</strong></span>
+              <span>⬆️ <strong>${es.upgradePoints}</strong> ${lang === 'zh-TW' ? '強化點' : 'Pts'}</span>
+              <span>🗿 <strong>${es.statueHp}</strong>/${maxStatueHp}</span>
+              <span>🎖️ ${lang === 'zh-TW' ? `老兵 Lv.${es.veteranRank || 0}（全軍傷害 +${Math.round((aScale.dmgMult - 1) * 100)}%）` : `Veteran Lv.${es.veteranRank || 0} (+${Math.round((aScale.dmgMult - 1) * 100)}% DMG)`}</span>
+            </div>
+            <div class="swl-warcamp-grid">
+              ${ENDLESS_CAMP_LIST.map((cid) => {
+                const c = ENDLESS_CAMP_CONTRACTS[cid];
+                const locked = Boolean(c.minNight && es.night < c.minNight);
+                const owned =
+                  (cid === 'silver_coating' && Boolean(es.silverCoatingTonight)) ||
+                  (cid === 'summon_griffon' && Boolean(es.griffonTonight)) ||
+                  (cid === 'field_spell' && Boolean(es.fieldSpellBoughtTonight));
+                const fullHp = cid === 'repair_statue' && es.statueHp >= maxStatueHp;
+                const canAfford = c.currency === 'gold' ? es.gold >= c.cost : es.upgradePoints >= c.cost;
+                const disabled = locked || owned || fullHp || !canAfford;
+                const costTxt = c.currency === 'gold' ? `🪙 ${c.cost}` : `⬆️ ${c.cost} ${lang === 'zh-TW' ? '點' : 'Pt'}`;
+                const statusTxt = locked
+                  ? lang === 'zh-TW'
+                    ? `第 ${c.minNight} 夜解鎖`
+                    : `Night ${c.minNight}+`
+                  : owned
+                  ? lang === 'zh-TW'
+                    ? '✓ 已備妥'
+                    : '✓ Ready'
+                  : fullHp
+                  ? lang === 'zh-TW'
+                    ? '生命已滿'
+                    : 'Full HP'
+                  : costTxt;
+                return `
+                  <button type="button" class="swl-warcamp-card ${owned ? 'is-ready' : ''}" data-buy-camp="${c.id}" style="border-color:${c.accent};" ${disabled ? 'disabled' : ''}>
+                    <span class="swl-warcamp-ico">${c.icon}</span>
+                    <div class="swl-warcamp-info">
+                      <strong style="color:${c.accent};">${c.name[lang]}</strong>
+                      <span>${c.desc[lang]}</span>
+                    </div>
+                    <span class="swl-warcamp-price">${statusTxt}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `
+      : '';
+  return renderArmoryHTML(save, 'endless', selectedArmoryKey, lastUpgradedKey, 'endless_launch') + blessingModalHtml + warCampModalHtml;
 }
 
 // 1:1 OFFICIAL CROWN OF INAMORTA TOURNAMENT (6 Official Avatars + 24 Contestants 1★-10★ + 5 Official Rule Sets + Crown Ceremony!)
@@ -1515,7 +1635,7 @@ export function renderSettingsModalHTML(save: GlobalSaveData, endlessSkip?: Endl
               ⏭ ${t(UI_TEXT.skipTonight, lang)}（${lang === 'zh-TW' ? `第 ${endlessSkip.night} 夜` : `Night ${endlessSkip.night}`}）
             </button>
             <div class="swl-skip-night-hint">${statusMsg}</div>
-            <button class="swl-btn-red swl-release-all-btn" id="btn-release-all-endless-enemies" style="width:100%;">
+            <button class="swl-btn-red swl-release-all-btn" id="btn-release-all-endless-enemies" ${endlessSkip.allWavesSpawned ? 'disabled' : ''} style="width:100%;">
               💀 ${t(UI_TEXT.releaseAllEnemies, lang)}
             </button>
           </div>`;

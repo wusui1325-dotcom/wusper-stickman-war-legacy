@@ -399,6 +399,13 @@ export interface EndlessDeadsSave {
   upgradePoints: number;
   upgrades: ArmoryUpgrades;
   survivingArmy: SurvivingUnitEntry[];
+  blessings?: string[];
+  pendingBlessingChoices?: string[];
+  heroicStandUsed?: boolean;
+  veteranRank?: number;
+  silverCoatingTonight?: boolean;
+  griffonTonight?: boolean;
+  fieldSpellBoughtTonight?: boolean;
 }
 
 export type EndlessRunState = EndlessDeadsSave;
@@ -601,6 +608,8 @@ export interface BattleUnit {
   summonerId?: number; // for Minions
   isChampion?: boolean;
   isSummonedSpell?: boolean;
+  endlessAffix?: 'volatile' | 'swift' | 'armored' | 'treasure' | 'banner_bearer';
+  isGhostAlly?: boolean;
   customColor?: string;
 }
 
@@ -672,6 +681,8 @@ export interface ScrapPickup {
   y: number;
   goldValue: number;
   life: number;
+  kind?: 'scrap' | 'gold_chest' | 'heal_orb' | 'rage_scroll' | 'relic_gem' | 'magikill_spark';
+  bonusGems?: number;
 }
 
 export interface GroundDecal {
@@ -757,6 +768,7 @@ export interface FinalBossQTE {
 export interface BattleConfig {
   mode: GameModeId;
   difficulty: Difficulty;
+  language?: Language;
   stage?: StageConfig;
   weeklyMission?: WeeklyMissionConfig;
   tournamentOpponent?: TournamentContestant;
@@ -775,6 +787,12 @@ export interface BattleConfig {
   barricadeLevel?: number;
   barricadeHp?: number;
   barricadeActiveTonight?: boolean;
+  endlessBlessings?: string[];
+  endlessMutator?: string;
+  endlessHeroicStandUsed?: boolean;
+  endlessVeteranRank?: number;
+  endlessSilverCoating?: boolean;
+  endlessGriffonTonight?: boolean;
   enemyUnitSkins?: Partial<Record<UnitType, SkinId>>;
   enemyCosmeticSkin?: SkinId;
   enemyHasStatueTurret?: boolean;
@@ -815,4 +833,13 @@ export interface BattleResult {
   stageTitle?: string;
   endlessNight?: number;
   endlessTotalKills?: number;
+  endlessMutator?: string;
+  endlessBonusTags?: string[];
+  endlessHeroicStandUsed?: boolean;
+  bonusChestsEarned?: number;
+  comboBest?: number;
+  magikillAwakened?: boolean;
+  endlessSupportUses?: number;
+  dawnShrineActivated?: boolean;
+  statuePrayerUsed?: boolean;
 }

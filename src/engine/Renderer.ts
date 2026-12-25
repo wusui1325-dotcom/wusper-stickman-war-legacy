@@ -17,6 +17,8 @@ import { saveManager } from '../state/SaveManager';
 import { GameEngine, WORLD_WIDTH, getBattleViewScale, getGroundMetrics } from './GameEngine';
 import { getUnitBloodColor } from './Combat';
 import { drawStickmanUnit } from './StickmanRenderer';
+import { drawEllipticalGlow, drawRadialGlow } from './renderers/perfCache';
+import { ENDLESS_MUTATORS } from '../data/endlessExtras';
 
 type EngineWithEnvFX = GameEngine & {
   groundDecals?: GroundDecal[];
@@ -257,6 +259,7 @@ export class BattleRenderer {
   private statueCache = new Map<string, CachedStatue>();
   private skyGradCache: { key: string; grad: CanvasGradient } | null = null;
   private groundGradCache: { key: string; grad: CanvasGradient } | null = null;
+  private fontCache = new Map<number, string>();
   private qteSpeartonUnit: BattleUnit | null = null;
 
   public render(
@@ -348,7 +351,7 @@ export class BattleRenderer {
       });
     }
 
-    // 6b. Endless Deads Magikill Grave Easter Egg beside Player Statue (y = 0.14)
+    // 6b. Endless Deads Magikill Grave Easter Egg beside Player Statue (y = 0.14; clickable 3x!)
     if (engine.config.mode === 'endless_deads') {
       const graveX = engine.playerStatue.x + 122 - engine.cameraX;
       const graveY = groundStartY + groundBandH * 0.14;
@@ -356,7 +359,23 @@ export class BattleRenderer {
         queue.push({
           depthY: 0.14,
           order: order++,
-          draw: () => this.drawMagikillGrave(ctx, graveX, graveY, engine.config.endlessNight || 1),
+          draw: () => {
+            if (!engine.magikillAwakened) {
+              const pulse = 0.55 + 0.45 * Math.sin(time * 3.8);
+              const boost = 1 + engine.magikillGraveClicks * 0.35;
+              drawEllipticalGlow(
+                ctx,
+                graveX,
+                graveY - 4,
+                42 * boost,
+                16 * boost,
+                `rgba(198, 128, 255, ${(0.36 * pulse).toFixed(3)})`,
+                `rgba(145, 82, 235, ${(0.16 * pulse).toFixed(3)})`,
+                'rgba(100, 50, 180, 0)'
+              );
+            }
+            this.drawMagikillGrave(ctx, graveX, graveY, engine.config.endlessNight || 1);
+          },
         });
       }
     }
@@ -465,7 +484,7 @@ export class BattleRenderer {
       });
     }
 
-    // 6g. Salvage Scrap Pickups (y = sc.y)
+    // 6g. Salvage Scrap & Endless Loot Pickups (y = sc.y)
     for (const sc of engine.scraps) {
       const sx = sc.x - engine.cameraX;
       if (sx < -60 || sx > width + 60) continue;
@@ -473,7 +492,7 @@ export class BattleRenderer {
       queue.push({
         depthY: sc.y,
         order: order++,
-        draw: () => this.drawScrapPickup(ctx, sx, sy, time, sc.id),
+        draw: () => this.drawScrapPickup(ctx, sx, sy, time, sc.id, sc.kind || 'scrap'),
       });
     }
 
@@ -495,6 +514,166 @@ export class BattleRenderer {
       queue[i].draw();
     }
 
+    // 6i. Endless Deads telegraphed lightning strike warning rings
+    if (engine.pendingLightningStrikes.length > 0) {
+      for (let i = 0; i < engine.pendingLightningStrikes.length; i++) {
+        const bolt = engine.pendingLightningStrikes[i];
+        const bx = bolt.x - engine.cameraX;
+        if (bx < -160 || bx > width + 160) continue;
+        const by = groundStartY + bolt.y * groundBandH;
+        const prog = clamp(1 - bolt.timer / Math.max(0.05, bolt.maxTimer), 0, 1);
+        const strokeCol = bolt.friendlySafe ? 'rgba(255, 224, 96, 0.92)' : 'rgba(116, 232, 255, 0.92)';
+        const fillCol = bolt.friendlySafe ? 'rgba(255, 224, 96, 0.16)' : 'rgba(116, 232, 255, 0.18)';
+        ctx.fillStyle = fillCol;
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(bx, by, bolt.radius, bolt.radius * 0.28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Expanding inner charge ellipse showing exact strike moment
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(bx, by, bolt.radius * prog, bolt.radius * 0.28 * prog, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        // Faint vertical sky beam warning
+        ctx.fillStyle = bolt.friendlySafe ? 'rgba(255, 238, 130, 0.12)' : 'rgba(160, 238, 255, 0.14)';
+        ctx.fillRect(bx - 6 - prog * 10, 0, 12 + prog * 20, by);
+      }
+    }
+
+    // 6j. Endless v3 Dawn Shrine Obelisk (interactive charge monument!)
+    if (engine.dawnShrine && engine.dawnShrine.active) {
+      const sh = engine.dawnShrine;
+      const sx = sh.x - engine.cameraX;
+      if (sx > -120 && sx < width + 120) {
+        const sy = groundStartY + sh.y * groundBandH;
+        const pct = sh.progress / 100;
+        // Ground aura ellipse
+        ctx.save();
+        ctx.strokeStyle = sh.completed ? 'rgba(255, 238, 130, 0.55)' : `rgba(255, 214, 72, ${(0.38 + Math.sin(time * 3) * 0.14).toFixed(2)})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, 68, 20, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        // Obelisk body
+        ctx.fillStyle = sh.completed ? '#ffe985' : '#4e485c';
+        ctx.strokeStyle = '#1b1620';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sx - 14, sy);
+        ctx.lineTo(sx - 9, sy - 58);
+        ctx.lineTo(sx, sy - 74);
+        ctx.lineTo(sx + 9, sy - 58);
+        ctx.lineTo(sx + 14, sy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Inner golden rune glow
+        ctx.fillStyle = sh.completed ? '#ffffff' : `rgba(255, 224, 96, ${(0.45 + pct * 0.55).toFixed(2)})`;
+        ctx.fillRect(sx - 2.5, sy - 52, 5, 36);
+        if (!sh.completed) {
+          // Circular charge progress ring above obelisk
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(sx, sy - 90, 14, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffe259';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(sx, sy - 90, 14, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#fff8d4';
+          ctx.font = 'bold 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`${Math.round(sh.progress)}%`, sx, sy - 86.5);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 6k. Endless v3 Parachute Sky Supply Drops & Royal Airdrops
+    if (engine.skyDrops.length > 0) {
+      for (let i = 0; i < engine.skyDrops.length; i++) {
+        const d = engine.skyDrops[i];
+        const dx = d.x - engine.cameraX;
+        if (dx < -120 || dx > width + 120) continue;
+        const groundY = groundStartY + d.y * groundBandH;
+        const sway = d.landed ? 0 : Math.sin(d.swayPhase) * 14;
+        const cy = groundY - d.altitude - 14;
+        ctx.save();
+        // Target beam & shadow ring
+        const targetCol = d.isAirdrop ? 'rgba(124, 212, 255, 0.25)' : 'rgba(255, 224, 102, 0.22)';
+        ctx.fillStyle = targetCol;
+        ctx.beginPath();
+        ctx.ellipse(dx, groundY, 26, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (!d.landed) {
+          ctx.fillStyle = d.isAirdrop ? 'rgba(124, 212, 255, 0.08)' : 'rgba(255, 228, 110, 0.08)';
+          ctx.fillRect(dx - 18, 0, 36, groundY);
+          // Canopy cords
+          ctx.strokeStyle = 'rgba(245, 236, 210, 0.85)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(dx + sway - 24, cy - 36);
+          ctx.lineTo(dx + sway * 0.35 - 10, cy - 10);
+          ctx.moveTo(dx + sway + 24, cy - 36);
+          ctx.lineTo(dx + sway * 0.35 + 10, cy - 10);
+          ctx.stroke();
+          // Canopy dome
+          ctx.fillStyle = d.isAirdrop ? '#45b6ff' : '#f5d76e';
+          ctx.strokeStyle = '#2a1d10';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(dx + sway, cy - 36, 25, Math.PI, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        // Crate body
+        const cx = dx + sway * 0.35;
+        ctx.fillStyle = d.isAirdrop ? '#1f4f78' : '#784e18';
+        ctx.strokeStyle = d.isAirdrop ? '#9ae4ff' : '#ffe866';
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(cx - 15, cy - 14, 30, 26);
+        ctx.strokeRect(cx - 15, cy - 14, 30, 26);
+        ctx.fillStyle = d.isAirdrop ? '#9ae4ff' : '#ffe866';
+        ctx.fillRect(cx - 15, cy - 3, 30, 4);
+        ctx.fillRect(cx - 2, cy - 14, 4, 26);
+        ctx.restore();
+      }
+    }
+
+    // 6l. Endless v3 Orbital Solar Beams (piercing golden anti-sponge laser!)
+    if (engine.solarBeams.length > 0) {
+      for (let i = 0; i < engine.solarBeams.length; i++) {
+        const b = engine.solarBeams[i];
+        const bx = b.x - engine.cameraX;
+        if (bx < -b.width || bx > width + b.width) continue;
+        const by = groundStartY + b.y * groundBandH;
+        const fade = clamp(b.timer / 0.45, 0, 1);
+        const pulse = 0.92 + Math.sin(time * 28) * 0.1;
+        const halfW = b.width * 0.5 * pulse;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const grad = ctx.createLinearGradient(bx - halfW, 0, bx + halfW, 0);
+        grad.addColorStop(0, 'rgba(255, 190, 40, 0)');
+        grad.addColorStop(0.28, `rgba(255, 210, 75, ${(0.38 * fade).toFixed(2)})`);
+        grad.addColorStop(0.5, `rgba(255, 252, 215, ${(0.88 * fade).toFixed(2)})`);
+        grad.addColorStop(0.72, `rgba(255, 210, 75, ${(0.38 * fade).toFixed(2)})`);
+        grad.addColorStop(1, 'rgba(255, 190, 40, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(bx - halfW, 0, halfW * 2, by + 16);
+        ctx.fillStyle = `rgba(255, 240, 150, ${(0.55 * fade).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.ellipse(bx, by, halfW * 0.92, 24, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     // 7. ARCHIDON PARABOLIC AIMING ARC PREVIEW
     const controlled = engine.getControlledUnit();
     if (
@@ -513,25 +692,41 @@ export class BattleRenderer {
     // 9. PARTICLES
     this.drawParticles(ctx, engine, groundStartY, groundBandH);
 
-    // 10. BOLD OFFICIAL FLOATING DAMAGE & HEADSHOT NUMBERS
-    for (const f of engine.floatingTexts) {
-      const fx = f.x - engine.cameraX;
-      const fy = groundStartY + f.y * groundBandH - f.z;
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, f.life / (f.maxLife * 0.45));
-      ctx.font = `900 ${Math.round(18 * f.scale)}px "Barlow Condensed", "Noto Sans TC", sans-serif`;
+    // 10. BOLD OFFICIAL FLOATING DAMAGE & HEADSHOT NUMBERS (culled + zero save/restore + cached fonts)
+    if (engine.floatingTexts.length > 0) {
       ctx.textAlign = 'center';
       ctx.strokeStyle = '#000000';
       ctx.lineWidth = 4.2;
       ctx.lineJoin = 'round';
-      ctx.strokeText(f.text, fx, fy);
-      ctx.fillStyle = f.color;
-      ctx.fillText(f.text, fx, fy);
-      ctx.restore();
+      for (let i = 0; i < engine.floatingTexts.length; i++) {
+        const f = engine.floatingTexts[i];
+        const fx = f.x - engine.cameraX;
+        if (fx < -160 || fx > width + 160) continue;
+        const fy = groundStartY + f.y * groundBandH - f.z;
+        const fontSize = Math.round(18 * f.scale);
+        let fontStr = this.fontCache.get(fontSize);
+        if (!fontStr) {
+          fontStr = `900 ${fontSize}px "Barlow Condensed", "Noto Sans TC", sans-serif`;
+          this.fontCache.set(fontSize, fontStr);
+        }
+        ctx.globalAlpha = Math.min(1, f.life / (f.maxLife * 0.45));
+        ctx.font = fontStr;
+        ctx.strokeText(f.text, fx, fy);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, fx, fy);
+      }
+      ctx.globalAlpha = 1;
     }
 
-    // 11. AMBIENT BIOME WEATHER
+    // 11. AMBIENT BIOME WEATHER + ENDLESS MUTATOR ATMOSPHERE GLAZE
     this.drawWeather(ctx, engine.biome, width, height, groundStartY, groundBandH, time, lightningFlash);
+    if (engine.config.mode === 'endless_deads' && engine.endlessMutator !== 'calm') {
+      const mut = ENDLESS_MUTATORS[engine.endlessMutator];
+      if (mut) {
+        ctx.fillStyle = mut.skyTint;
+        ctx.fillRect(0, 0, width, height);
+      }
+    }
 
     // 12. OVERHAULED FINAL BOSS QTE CINEMATIC OVERLAY
     if (engine.finalBossQTE.active) {
@@ -559,13 +754,14 @@ export class BattleRenderer {
     sunsetRatio: number,
     lightningFlash: number
   ): void {
-    // Smooth Continuous Sunset color stops (no hard snap at 0.55!)
+    // Smooth Continuous Sunset color stops (quantized to 1% steps so skyGradCache hits smoothly)
     let topCol = pal.skyTop;
     let midCol = pal.skyMid;
     let botCol = pal.skyBottom;
     if (sunsetRatio > 0) {
-      const goldenT = clamp(sunsetRatio / 0.55, 0, 1);
-      const duskT = clamp((sunsetRatio - 0.45) / 0.55, 0, 1);
+      const qSunset = Math.round(sunsetRatio * 100) / 100;
+      const goldenT = clamp(qSunset / 0.55, 0, 1);
+      const duskT = clamp((qSunset - 0.45) / 0.55, 0, 1);
       const gTop = lerpColor(pal.skyTop, '#2d2d6b', goldenT);
       const gMid = lerpColor(pal.skyMid, '#b85038', goldenT);
       const gBot = lerpColor(pal.skyBottom, '#f29b44', goldenT);
@@ -591,12 +787,16 @@ export class BattleRenderer {
     // Periodic distant lightning sky flash in Endless Deads
     if (lightningFlash > 0.02) {
       const boltX = w * (0.28 + ((Math.floor(time / 11.6) * 31) % 44) / 100);
-      const flashGrad = ctx.createRadialGradient(boltX, horizonY * 0.25, 16, boltX, horizonY * 0.35, w * 0.72);
-      flashGrad.addColorStop(0, `rgba(215, 238, 255, ${(lightningFlash * 0.52).toFixed(3)})`);
-      flashGrad.addColorStop(0.55, `rgba(140, 190, 235, ${(lightningFlash * 0.22).toFixed(3)})`);
-      flashGrad.addColorStop(1, 'rgba(90, 130, 180, 0)');
-      ctx.fillStyle = flashGrad;
-      ctx.fillRect(0, 0, w, horizonY + 24);
+      drawEllipticalGlow(
+        ctx,
+        boltX,
+        horizonY * 0.32,
+        w * 0.72,
+        horizonY * 1.15,
+        `rgba(215, 238, 255, ${(lightningFlash * 0.52).toFixed(3)})`,
+        `rgba(140, 190, 235, ${(lightningFlash * 0.22).toFixed(3)})`,
+        'rgba(90, 130, 180, 0)'
+      );
 
       if (lightningFlash > 0.22) {
         ctx.save();
@@ -614,16 +814,38 @@ export class BattleRenderer {
       }
     }
 
-    // Night twinkling stars in Endless Deads (and subtle dusk stars late in Sunset survival)
+    // Night twinkling stars in Endless Deads (batched into 3 alpha buckets instead of 52 draw calls)
     const starAlpha = engine.biome === 'dead_forest' ? 1 : clamp((sunsetRatio - 0.6) / 0.4, 0, 0.7);
     if (starAlpha > 0.02) {
+      const maxSY = Math.max(40, Math.floor(horizonY * 0.72));
+      const b0: number[] = [];
+      const b1: number[] = [];
+      const b2: number[] = [];
       for (let i = 0; i < 52; i++) {
         const sx = (((i * 157 + 29) - engine.cameraX * 0.03) % w + w) % w;
-        const sy = ((i * 61 + 17) % Math.max(40, Math.floor(horizonY * 0.72)));
+        const sy = (i * 61 + 17) % maxSY;
         const tw = 0.45 + 0.55 * Math.sin(time * (1.8 + (i % 4) * 0.6) + i * 1.9);
-        ctx.fillStyle = `rgba(235, 248, 255, ${(tw * 0.85 * starAlpha).toFixed(3)})`;
+        const r = i % 6 === 0 ? 1.7 : 1.0;
+        const arr = tw < 0.62 ? b0 : tw < 0.84 ? b1 : b2;
+        arr.push(sx, sy, r);
+      }
+      const bucketDefs: [number[], number][] = [
+        [b0, 0.36],
+        [b1, 0.62],
+        [b2, 0.88],
+      ];
+      for (let k = 0; k < 3; k++) {
+        const arr = bucketDefs[k][0];
+        if (arr.length === 0) continue;
+        ctx.fillStyle = `rgba(235, 248, 255, ${(bucketDefs[k][1] * starAlpha).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(sx, sy, i % 6 === 0 ? 1.7 : 1.0, 0, Math.PI * 2);
+        for (let j = 0; j < arr.length; j += 3) {
+          const sx = arr[j];
+          const sy = arr[j + 1];
+          const r = arr[j + 2];
+          ctx.moveTo(sx + r, sy);
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        }
         ctx.fill();
       }
     }
@@ -1837,14 +2059,16 @@ export class BattleRenderer {
         ctx.globalAlpha = fade;
       } else if (d.kind === 'scorch') {
         const r = 28 * (d.scale || 1);
-        const sg = ctx.createRadialGradient(0, 0, 3, 0, 0, r);
-        sg.addColorStop(0, 'rgba(18, 14, 12, 0.76)');
-        sg.addColorStop(0.6, 'rgba(38, 28, 22, 0.45)');
-        sg.addColorStop(1, 'rgba(20, 16, 14, 0)');
-        ctx.fillStyle = sg;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, r, r * 0.36, 0, 0, Math.PI * 2);
-        ctx.fill();
+        drawEllipticalGlow(
+          ctx,
+          0,
+          0,
+          r,
+          r * 0.36,
+          'rgba(18, 14, 12, 0.78)',
+          'rgba(38, 28, 22, 0.38)',
+          'rgba(20, 16, 14, 0)'
+        );
       } else if (d.kind === 'crater') {
         const r = 34 * (d.scale || 1);
         ctx.fillStyle = 'rgba(22, 16, 12, 0.62)';
@@ -2573,7 +2797,7 @@ export class BattleRenderer {
     let isBeingMined = false;
     for (let i = 0; i < mine.minerIds.length; i++) {
       const mid = mine.minerIds[i];
-      const u = engine.units.find((unit) => unit.id === mid);
+      const u = engine.getUnitById(mid);
       if (u && u.state === 'mine') {
         isBeingMined = true;
         break;
@@ -3172,13 +3396,11 @@ export class BattleRenderer {
         const orbAng = time * (3.6 + r * 1.4) * (r === 0 ? 1 : -1);
         const ox = Math.cos(orbAng) * rx;
         const oy = Math.sin(orbAng) * 11;
+        drawRadialGlow(ctx, ox, oy, 11.5, 'rgba(77, 232, 255, 0.72)', 'rgba(77, 232, 255, 0.24)', 'rgba(77, 232, 255, 0)');
         ctx.fillStyle = '#ffffff';
-        ctx.shadowColor = '#4de8ff';
-        ctx.shadowBlur = 10;
         ctx.beginPath();
-        ctx.arc(ox, oy, 3.8, 0, Math.PI * 2);
+        ctx.arc(ox, oy, 3.6, 0, Math.PI * 2);
         ctx.fill();
-        ctx.shadowBlur = 0;
 
         // Mini lightning arc jumping to statue body
         ctx.strokeStyle = '#b5f6ff';
@@ -3676,31 +3898,102 @@ export class BattleRenderer {
     sx: number,
     sy: number,
     time: number,
-    id: number
+    id: number,
+    kind: string = 'scrap'
   ): void {
+    const bob = kind === 'scrap' ? 0 : Math.sin(time * 5 + id * 1.4) * 3.5;
     const glint = 0.65 + Math.sin(time * 6 + id * 1.7) * 0.35;
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(0, 4, 9, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 4, kind === 'scrap' ? 9 : 12, 3.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#d9a432';
-    ctx.strokeStyle = '#422a06';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(-7, 2);
-    ctx.lineTo(-5, -5);
-    ctx.lineTo(4, -6);
-    ctx.lineTo(8, 1);
-    ctx.lineTo(2, 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    ctx.translate(0, bob);
+    if (kind === 'gold_chest') {
+      drawRadialGlow(ctx, 0, -4, 22, 'rgba(255, 220, 72, 0.55)', 'rgba(255, 175, 20, 0.2)', 'rgba(255, 175, 20, 0)');
+      ctx.fillStyle = '#754614';
+      ctx.strokeStyle = '#2d1804';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(-10, -11, 20, 13);
+      ctx.strokeRect(-10, -11, 20, 13);
+      ctx.fillStyle = '#f2c138';
+      ctx.fillRect(-10, -6, 20, 2.6);
+      ctx.fillRect(-2.5, -8, 5, 5);
+    } else if (kind === 'heal_orb') {
+      drawRadialGlow(ctx, 0, -6, 22, 'rgba(98, 255, 152, 0.6)', 'rgba(54, 220, 118, 0.22)', 'rgba(54, 220, 118, 0)');
+      ctx.fillStyle = '#4ef088';
+      ctx.strokeStyle = '#144d26';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, -6, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-1.5, -10.5, 3, 9);
+      ctx.fillRect(-4.5, -7.5, 9, 3);
+    } else if (kind === 'rage_scroll') {
+      drawRadialGlow(ctx, 0, -6, 22, 'rgba(255, 98, 52, 0.58)', 'rgba(255, 62, 24, 0.2)', 'rgba(255, 62, 24, 0)');
+      ctx.fillStyle = '#f0dbb0';
+      ctx.strokeStyle = '#5c280c';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(-8, -11, 16, 11);
+      ctx.strokeRect(-8, -11, 16, 11);
+      ctx.fillStyle = '#e02d1d';
+      ctx.fillRect(-2, -9, 4, 7);
+      ctx.fillRect(-9, -12.5, 18, 2.5);
+      ctx.fillRect(-9, -1, 18, 2.5);
+    } else if (kind === 'relic_gem') {
+      drawRadialGlow(ctx, 0, -8, 26, 'rgba(195, 128, 255, 0.72)', 'rgba(140, 76, 245, 0.25)', 'rgba(140, 76, 245, 0)');
+      ctx.fillStyle = '#c47dff';
+      ctx.strokeStyle = '#331052';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -17);
+      ctx.lineTo(8.5, -8);
+      ctx.lineTo(0, 1);
+      ctx.lineTo(-8.5, -8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.beginPath();
+      ctx.moveTo(0, -14);
+      ctx.lineTo(3.5, -8);
+      ctx.lineTo(0, -6);
+      ctx.closePath();
+      ctx.fill();
+    } else if (kind === 'magikill_spark') {
+      drawRadialGlow(ctx, 0, -7, 25, 'rgba(140, 215, 255, 0.7)', 'rgba(175, 105, 255, 0.25)', 'rgba(140, 70, 255, 0)');
+      ctx.fillStyle = '#e8c4ff';
+      ctx.strokeStyle = '#3d1566';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, -7, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-2, -9, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#d9a432';
+      ctx.strokeStyle = '#422a06';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-7, 2);
+      ctx.lineTo(-5, -5);
+      ctx.lineTo(4, -6);
+      ctx.lineTo(8, 1);
+      ctx.lineTo(2, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
 
-    ctx.fillStyle = `rgba(255, 248, 175, ${glint.toFixed(3)})`;
-    ctx.fillRect(-3, -3, 5, 2.2);
+      ctx.fillStyle = `rgba(255, 248, 175, ${glint.toFixed(3)})`;
+      ctx.fillRect(-3, -3, 5, 2.2);
+    }
     ctx.restore();
   }
 
@@ -4140,64 +4433,63 @@ export class BattleRenderer {
           }
           ctx.globalAlpha = 1;
         } else if (isGoldenGlowArrow) {
-          // Golden luminous glow trail for Castle Archers & Arrow Rain spell arrows
-          ctx.save();
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          const pts = p.trail.map((pt) => ({
-            x: pt.x - engine.cameraX,
-            y: groundStartY + p.y * groundBandH - pt.z,
-          }));
-          pts.push({ x: px, y: py });
+          // Golden luminous glow trail (zero shadowBlur, zero p.trail.map allocations!)
+          const trail = p.trail;
+          const tLen = trail.length;
+          if (tLen > 0) {
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
 
-          // Outer warm golden bloom
-          ctx.shadowColor = 'rgba(255, 196, 28, 0.9)';
-          ctx.shadowBlur = 12;
-          for (let i = 1; i < pts.length; i++) {
-            const ratio = i / (pts.length - 1);
-            ctx.strokeStyle = `rgba(255, 192, 24, ${(0.08 + ratio * 0.34).toFixed(3)})`;
-            ctx.lineWidth = 2.4 + ratio * 5.8;
-            ctx.beginPath();
-            ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
-            ctx.lineTo(pts[i].x, pts[i].y);
+            const buildTrailPath = () => {
+              ctx.beginPath();
+              for (let i = 0; i < tLen; i++) {
+                const tx = trail[i].x - engine.cameraX;
+                const ty = groundStartY + p.y * groundBandH - trail[i].z;
+                if (i === 0) ctx.moveTo(tx, ty);
+                else ctx.lineTo(tx, ty);
+              }
+              ctx.lineTo(px, py);
+            };
+
+            // Outer warm golden bloom
+            ctx.strokeStyle = 'rgba(255, 192, 24, 0.22)';
+            ctx.lineWidth = 7.4;
+            buildTrailPath();
             ctx.stroke();
-          }
 
-          // Mid radiant gold ribbon
-          ctx.shadowBlur = 6;
-          for (let i = 1; i < pts.length; i++) {
-            const ratio = i / (pts.length - 1);
-            ctx.strokeStyle = `rgba(255, 224, 72, ${(0.18 + ratio * 0.65).toFixed(3)})`;
-            ctx.lineWidth = 1.2 + ratio * 2.8;
-            ctx.beginPath();
-            ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
-            ctx.lineTo(pts[i].x, pts[i].y);
+            // Mid radiant gold ribbon
+            ctx.strokeStyle = 'rgba(255, 224, 72, 0.56)';
+            ctx.lineWidth = 3.4;
+            buildTrailPath();
             ctx.stroke();
-          }
 
-          // Inner bright white-gold core streak
-          ctx.shadowBlur = 0;
-          ctx.strokeStyle = 'rgba(255, 252, 214, 0.92)';
-          ctx.lineWidth = 1.35;
-          ctx.beginPath();
-          for (let i = Math.max(0, pts.length - 6); i < pts.length; i++) {
-            if (i === Math.max(0, pts.length - 6)) ctx.moveTo(pts[i].x, pts[i].y);
-            else ctx.lineTo(pts[i].x, pts[i].y);
-          }
-          ctx.stroke();
-
-          // Shimmering gold motes along the trail
-          for (let i = 1; i < pts.length - 1; i += 2) {
-            const ratio = i / pts.length;
-            const jitterY = Math.sin(time * 20 + i * 2.7 + p.id) * 2.5;
-            ctx.fillStyle = `rgba(255, 242, 150, ${(ratio * 0.85).toFixed(3)})`;
+            // Inner bright white-gold core streak (last 6 points)
+            const startCore = Math.max(0, tLen - 5);
+            ctx.strokeStyle = 'rgba(255, 252, 214, 0.92)';
+            ctx.lineWidth = 1.35;
             ctx.beginPath();
-            ctx.arc(pts[i].x, pts[i].y + jitterY, 1.0 + ratio * 1.4, 0, Math.PI * 2);
+            for (let i = startCore; i < tLen; i++) {
+              const tx = trail[i].x - engine.cameraX;
+              const ty = groundStartY + p.y * groundBandH - trail[i].z;
+              if (i === startCore) ctx.moveTo(tx, ty);
+              else ctx.lineTo(tx, ty);
+            }
+            ctx.lineTo(px, py);
+            ctx.stroke();
+
+            // Shimmering gold motes batched into one fill path
+            ctx.fillStyle = 'rgba(255, 242, 150, 0.72)';
+            ctx.beginPath();
+            for (let i = 1; i < tLen; i += 2) {
+              const tx = trail[i].x - engine.cameraX;
+              const ty = groundStartY + p.y * groundBandH - trail[i].z + Math.sin(time * 20 + i * 2.7 + p.id) * 2.4;
+              const r = 1.0 + (i / tLen) * 1.25;
+              ctx.moveTo(tx + r, ty);
+              ctx.arc(tx, ty, r, 0, Math.PI * 2);
+            }
             ctx.fill();
           }
-          ctx.restore();
         } else {
-          ctx.save();
           ctx.lineCap = 'round';
           ctx.strokeStyle =
             p.kind === 'fire_arrow'
@@ -4209,15 +4501,15 @@ export class BattleRenderer {
               : 'rgba(255, 255, 255, 0.30)';
           ctx.lineWidth = p.kind === 'spear' ? 2.8 : p.kind === 'fire_arrow' ? 2.2 : 1.5;
           ctx.beginPath();
-          p.trail.forEach((pt, idx) => {
+          for (let idx = 0; idx < p.trail.length; idx++) {
+            const pt = p.trail[idx];
             const tx = pt.x - engine.cameraX;
             const ty = groundStartY + p.y * groundBandH - pt.z;
             if (idx === 0) ctx.moveTo(tx, ty);
             else ctx.lineTo(tx, ty);
-          });
+          }
           ctx.lineTo(px, py);
           ctx.stroke();
-          ctx.restore();
         }
       }
 
@@ -4307,11 +4599,9 @@ export class BattleRenderer {
         const isVoltaic = p.skin === 'voltaic';
 
         if (isGoldenGlowArrow) {
-          ctx.shadowColor = 'rgba(255, 206, 48, 0.9)';
-          ctx.shadowBlur = 10;
+          drawRadialGlow(ctx, 2, 0, 14, 'rgba(255, 224, 96, 0.52)', 'rgba(255, 196, 28, 0.22)', 'rgba(255, 196, 28, 0)');
         } else if (isFire) {
-          ctx.shadowColor = 'rgba(255, 110, 20, 0.7)';
-          ctx.shadowBlur = 6;
+          drawRadialGlow(ctx, 10, 0, 11, 'rgba(255, 180, 60, 0.5)', 'rgba(255, 96, 20, 0.2)', 'rgba(255, 80, 10, 0)');
         }
 
         // 1. Dual swept-back feather fletching at tail (-19 to -11)
@@ -5267,12 +5557,13 @@ export class BattleRenderer {
     lightningFlash: number
   ): void {
     if (biome === 'ice_hills') {
-      // 2-layer sinusoidal windblown snow!
+      // 2-layer sinusoidal windblown snow (2 batched fills instead of 66!)
       for (let layer = 0; layer < 2; layer++) {
         const count = layer === 0 ? 36 : 30;
         const speedX = layer === 0 ? 28 : 56;
         const speedY = layer === 0 ? 38 : 68;
         ctx.fillStyle = layer === 0 ? 'rgba(235, 248, 255, 0.52)' : 'rgba(255, 255, 255, 0.86)';
+        ctx.beginPath();
         for (let i = 0; i < count; i++) {
           const sx =
             (((i * 97 + layer * 43 + time * speedX + Math.sin(time * (1.8 + layer * 0.7) + i) * 26) %
@@ -5282,14 +5573,13 @@ export class BattleRenderer {
             25;
           const sy = (i * 61 + layer * 37 + time * (speedY + (i % 4) * 11)) % h;
           const r = layer === 0 ? 1.4 + (i % 2) * 0.7 : 2.3 + (i % 3) * 0.9;
-          ctx.beginPath();
+          ctx.moveTo(sx + r, sy);
           ctx.arc(sx, sy, r, 0, Math.PI * 2);
-          ctx.fill();
         }
+        ctx.fill();
       }
     } else if (biome === 'dead_forest') {
-      // 2-layer angled rain streaks + subtle rain splash rings on battlefield floor
-      ctx.save();
+      // 2-layer angled rain streaks + batched rain splash rings on battlefield floor
       for (let layer = 0; layer < 2; layer++) {
         const count = layer === 0 ? 28 : 34;
         const vx = layer === 0 ? 120 : 175;
@@ -5309,62 +5599,82 @@ export class BattleRenderer {
         }
         ctx.stroke();
       }
-      // Subtle raindrop ripple rings on the wet slate-moss floor
+      // Subtle raindrop ripple rings batched into one stroke
       ctx.strokeStyle = 'rgba(180, 228, 240, 0.24)';
       ctx.lineWidth = 1.1;
+      const maxRW = Math.max(100, Math.floor(w));
+      const maxRH = Math.max(40, Math.floor(groundBandH * 0.85));
+      ctx.beginPath();
       for (let i = 0; i < 10; i++) {
         const rp = (time * 2.4 + i * 0.27) % 1;
-        const rx = ((i * 193 + Math.floor(time * 2.4 + i * 0.27) * 79) % Math.max(100, Math.floor(w)));
-        const ry = groundStartY + 18 + ((i * 53) % Math.max(40, Math.floor(groundBandH * 0.85)));
-        ctx.beginPath();
-        ctx.ellipse(rx, ry, 2 + rp * 8, 1 + rp * 2.8, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        const rx = (i * 193 + Math.floor(time * 2.4 + i * 0.27) * 79) % maxRW;
+        const ry = groundStartY + 18 + ((i * 53) % maxRH);
+        const radX = 2 + rp * 8;
+        ctx.moveTo(rx + radX, ry);
+        ctx.ellipse(rx, ry, radX, 1 + rp * 2.8, 0, 0, Math.PI * 2);
       }
-      ctx.restore();
+      ctx.stroke();
     } else if (biome === 'desert') {
-      // Drifting golden sand motes sweeping across the desert air
+      // Drifting golden sand motes batched into one fill
       ctx.fillStyle = 'rgba(248, 212, 138, 0.44)';
+      const sandSpanH = Math.max(80, h - groundStartY * 0.4);
+      ctx.beginPath();
       for (let i = 0; i < 38; i++) {
         const sx = (((i * 107 + time * (88 + (i % 4) * 24)) % (w + 40)) + (w + 40)) % (w + 40) - 20;
-        const sy =
-          groundStartY * 0.4 +
-          ((i * 71 + Math.sin(time * 2.2 + i) * 22) % Math.max(80, h - groundStartY * 0.4));
-        ctx.beginPath();
-        ctx.ellipse(sx, sy, 3.2 + (i % 3), 1.1, 0, 0, Math.PI * 2);
-        ctx.fill();
+        const sy = groundStartY * 0.4 + ((i * 71 + Math.sin(time * 2.2 + i) * 22) % sandSpanH);
+        const radX = 3.2 + (i % 3);
+        ctx.moveTo(sx + radX, sy);
+        ctx.ellipse(sx, sy, radX, 1.1, 0, 0, Math.PI * 2);
       }
+      ctx.fill();
     } else if (biome === 'red_highlands') {
-      // Drifting warm ochre canyon dust
+      // Drifting warm ochre canyon dust batched into one fill
       ctx.fillStyle = 'rgba(222, 146, 86, 0.36)';
+      ctx.beginPath();
       for (let i = 0; i < 32; i++) {
         const sx = (((i * 123 + time * (52 + (i % 4) * 16)) % (w + 40)) + (w + 40)) % (w + 40) - 20;
         const sy = ((i * 79 + Math.sin(time * 1.6 + i) * 24) % h + h) % h;
-        ctx.beginPath();
-        ctx.arc(sx, sy, 1.5 + (i % 2) * 1.1, 0, Math.PI * 2);
-        ctx.fill();
+        const r = 1.5 + (i % 2) * 1.1;
+        ctx.moveTo(sx + r, sy);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
       }
+      ctx.fill();
     } else if (biome === 'dark_barrens') {
-      // Drifting dark grey ash flakes
+      // Drifting dark grey ash flakes batched into one fill
       ctx.fillStyle = 'rgba(182, 186, 194, 0.44)';
+      ctx.beginPath();
       for (let i = 0; i < 34; i++) {
         const sx =
           (((i * 113 + time * 26 + Math.sin(time * 1.9 + i) * 28) % (w + 40)) + (w + 40)) % (w + 40) - 20;
         const sy = (i * 67 + time * (24 + (i % 4) * 8)) % h;
-        ctx.beginPath();
-        ctx.arc(sx, sy, 1.4 + (i % 3) * 0.7, 0, Math.PI * 2);
-        ctx.fill();
+        const r = 1.4 + (i % 3) * 0.7;
+        ctx.moveTo(sx + r, sy);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
       }
+      ctx.fill();
     } else if (biome === 'volcanic') {
-      // Rising glowing lava embers + floating dark ash
-      for (let i = 0; i < 38; i++) {
-        const isAsh = i % 3 === 0;
+      // Rising glowing lava embers + floating dark ash (2 batched fills instead of 38!)
+      ctx.fillStyle = 'rgba(42, 28, 26, 0.62)';
+      ctx.beginPath();
+      for (let i = 0; i < 38; i += 3) {
         const sx = (((i * 113 + Math.sin(time * 2.1 + i) * 35) % w) + w) % w;
-        const sy = h - ((i * 73 + time * (isAsh ? 32 : 52 + (i % 4) * 16)) % h);
-        ctx.fillStyle = isAsh ? 'rgba(42, 28, 26, 0.62)' : 'rgba(255, 165, 38, 0.8)';
-        ctx.beginPath();
-        ctx.arc(sx, sy, isAsh ? 2.2 : 1.8 + (i % 2), 0, Math.PI * 2);
-        ctx.fill();
+        const sy = h - ((i * 73 + time * 32) % h);
+        ctx.moveTo(sx + 2.2, sy);
+        ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
       }
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255, 165, 38, 0.8)';
+      ctx.beginPath();
+      for (let i = 0; i < 38; i++) {
+        if (i % 3 === 0) continue;
+        const sx = (((i * 113 + Math.sin(time * 2.1 + i) * 35) % w) + w) % w;
+        const sy = h - ((i * 73 + time * (52 + (i % 4) * 16)) % h);
+        const r = 1.8 + (i % 2);
+        ctx.moveTo(sx + r, sy);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
   }
 }
